@@ -9,7 +9,7 @@ geçmişi sıfırlanacağı için burada duran şey "ne var" değil, **"neden ö
 | Belge | Ne anlatır |
 |---|---|
 | **DEVIR.md** (bu) | Durum, sıradaki iş, tuzaklar, çalışma ritmi |
-| [`MIMARI.md`](MIMARI.md) | 63 tasarım kararı ve gerekçesi (K1–K63) |
+| [`MIMARI.md`](MIMARI.md) | 66 tasarım kararı ve gerekçesi (K1–K66) |
 | [`CALISTIRMA.md`](CALISTIRMA.md) | Kurulum, çalıştırma, seçici doğrulama, canlıya alma |
 
 ---

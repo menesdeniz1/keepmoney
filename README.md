@@ -24,9 +24,10 @@ Start with [architecture notes](docs/MIMARI.md), [setup instructions](docs/CALIS
 > migration ve container kontrolleri içerir. Güncel sonuçlar için
 > [Actions](https://github.com/menesdeniz1/keepmoney/actions) sayfasına bakın.
 > Testlerin geçmesi güvenlik sertifikası veya üretim garantisi değildir.
-> **Henüz canlıda çalışmadı** — site seçicileri gerçek sayfalara karşı
-> doğrulanmayı bekliyor ([`betikler/kaynak_dene.py`](betikler/kaynak_dene.py)
-> bunu tek komuta indiriyor).
+> **Henüz canlıda çalışmadı** — site seçicileri yalnızca tek seferlik bir
+> gerçek link denemesiyle sınandı (sonuçlar: [`docs/DEVIR.md`](docs/DEVIR.md) §2)
+> ve worker hiç günlerce çalıştırılmadı. Seçici doğrulamasını
+> [`betikler/kaynak_dene.py`](betikler/kaynak_dene.py) tek komuta indiriyor.
 > **Projeye yeni bakıyorsan buradan başla:** [`docs/DEVIR.md`](docs/DEVIR.md)
 > — durum, sıradaki iş, gerçek denemelerde yakalanmış tuzaklar.
 >
@@ -112,7 +113,7 @@ cd arayuz && npm run build && cp -r dist ../statik
 
 ```bash
 cp .env.example .env    # JWT anahtarı + POSTGRES_PAROLA zorunlu
-docker compose up -d    # veritabanı + göçler + api + tarayıcı + bot
+docker compose up -d    # veritabanı + göçler + api + ters vekil (Caddy) + tarayıcı + bot
 ```
 
 API dokümanı: http://localhost:8000/docs
@@ -148,15 +149,18 @@ keepmoney/
   fiyat.py         TL parse ve biçimleme
   zaman.py      🇹🇷 saat dilimi politikası (DB'de UTC, gösterimde TR)
   ── UYGULAMA ───────────────────────────────────────────
-  servisler/       use-case'ler: kullanici · izleme · urun · setler · uyari
+  servisler/       use-case'ler: kullanici · izleme · urun · setler · uyari · disa_aktar
   worker.py     🔁 tarama motoru — çek, çıkar, doğrula, yaz, uyar
   ── ALTYAPI ────────────────────────────────────────────
   models.py     🗄  şema — küresel ürün / kişisel izleme ayrımı
   db.py            bağlantı (SQLite → Postgres)
   ayikla.py        HTML → fiyat (güven zinciri) + puan + başlık
-  cekici.py        requests → cloudscraper → Playwright
+  cekici.py        requests → cloudscraper → Playwright (`render: true` kuralında Playwright önce)
+  aglar.py         SSRF kapısı — iç ağ adresleri reddedilir, yönlendirmeler tek tek denetlenir
+  robots.py        robots.txt kuralları (host başına önbellek)
   siteler.py       site kuralları (siteler/*.yaml — 12 Türk sitesi)
   throttle.py      site kuyruğu + üstel geri çekilme
+  eposta.py        parola sıfırlama ve adres doğrulama e-postası (SMTP)
   ── SUNUM ──────────────────────────────────────────────
   api/             FastAPI: rotalar + bağımlılıklar
   semalar.py       Pydantic v2 API sözleşmesi
@@ -168,7 +172,7 @@ keepmoney/
   gunluk.py        structlog · olcumler.py  Prometheus
 arayuz/            React 19 + TS + Vite + TanStack Query + Recharts
 migrations/        Alembic
-betikler/          yedekle · geri-yukle · kaynak_dene (seçici doğrulama)
+betikler/          kurulum · yedekle · geri-yukle · kaynak_dene (seçici doğrulama) · yuk_testi · baglam_doldur · linkleri_ekle
 tests/             otomatik testler; güncel sonuçlar Actions sayfasında
 ```
 
@@ -180,34 +184,37 @@ hem API'yi hem Telegram botunu besleyecek — iki yerde iki tanım oluşamaz.
 
 ```
 sırası gelen ürünleri seç        ← çok izlenen önce, uyarlanabilir aralık
+  → robots.txt + host aralığı    ← izin yoksa ya da host cezalıysa kaynak atlanır
   → her kaynağı çek + çıkar      ← güven zinciri: json-ld > seçici > meta > regex
     → koruma katmanı             ← şüpheli fiyat 2. okumayla doğrulanır
       → temiz okumaları yaz      ← küresel fiyat geçmişi
         → en ucuz kaynağı seç
-          → izleyicilere uyarı   ← hedef · 30g dibi · sahte indirim · set bütçesi
+          → izleyicilere uyarı   ← hedef/acil · yüzde düşüş · 30g dibi · sahte indirim · set bütçesi · okunamayan kaynak
             → sonraki tarama zamanını ayarla
 ```
 
 Tüm zincir gerçek ağa çıkmadan test ediliyor: worker'a sahte bir çekici
-veriliyor, 25 uçtan uca test tüm yolları geçiyor.
+veriliyor, [`tests/test_worker.py`](tests/test_worker.py) yolları bu şekilde geçiyor.
 
 Çekirdek katman bilerek **saf ve bağımsız** yazıldı: analiz ve karar fonksiyonları veritabanı, ağ veya framework bilmez. Böylece tarama worker'ı, API ve bot **aynı kodu** çağırır — üç yerde üç farklı "dip" tanımı oluşamaz.
 
 ### Örnek
 
 ```python
-from datetime import datetime
+from datetime import date, datetime
 from keepmoney.analiz import Okuma, fiyat_baglami
 
 okumalar = [Okuma(datetime(2026, 8, g), f) for g, f in
             [(1, 52000), (3, 51500), (7, 49900), (10, 53000), (14, 48500)]]
 
-b = fiyat_baglami(okumalar, guncel=48500)
+# `bugun` verilmezse bugünün tarihi kullanılır; okumalar 90 günlük
+# pencerenin dışında kalırsa sonuç None olur.
+b = fiyat_baglami(okumalar, guncel=48500, bugun=date(2026, 8, 14))
 print(f"{b.emoji} {b.etiket}")             # 🟢 dip bölgesi
 print(f"90g dip: {b.dip90}")               # 48500
 print(f"günlerin %{b.yuzdelik}'inden ucuz")  # %100
 print(f"sahte indirim: {b.sahte_indirim}")   # False
-print(f"trend: {b.trend_yonu}")              # dusuyor
+print(f"trend: {b.trend_yonu}")              # sabit (3 günlük ort. 5 günlükten ~%1 düşük, eşik %3)
 ```
 
 ---
