@@ -25,8 +25,8 @@ Start with [architecture notes](docs/MIMARI.md), [setup instructions](docs/CALIS
 > [Actions](https://github.com/menesdeniz1/keepmoney/actions) sayfasına bakın.
 > Testlerin geçmesi güvenlik sertifikası veya üretim garantisi değildir.
 > **Henüz canlıda çalışmadı** — site seçicileri yalnızca tek seferlik bir
-> gerçek link denemesiyle sınandı (sonuçlar: [`docs/DEVIR.md`](docs/DEVIR.md) §2)
-> ve worker hiç günlerce çalıştırılmadı. Seçici doğrulamasını
+> gerçek link denemesiyle sınandı (sonuçlar: [`docs/DEVIR.md`](docs/DEVIR.md) §2).
+> Seçici doğrulamasını
 > [`betikler/kaynak_dene.py`](betikler/kaynak_dene.py) tek komuta indiriyor.
 > **Projeye yeni bakıyorsan buradan başla:** [`docs/DEVIR.md`](docs/DEVIR.md)
 > — durum, sıradaki iş, gerçek denemelerde yakalanmış tuzaklar.
