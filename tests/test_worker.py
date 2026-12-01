@@ -1226,3 +1226,204 @@ def test_bozuk_sebebi_erisim_ile_ayristirma_hatasini_AYIRIYOR(db):
     uyari = db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").one()
     assert "fiyat bulunamıyor" in uyari.mesaj
     assert "sayfaya erişilemiyor" not in uyari.mesaj
+
+
+# ── Üretim oturumu: autoflush=False ──────────────────────────────
+#
+# `db.SessionLocal` `autoflush=False` ile kuruluyor; bu dosyanın `db`
+# fikstürü ise varsayılan (autoflush=True) oturum açıyor. Aşağıdaki hataların
+# bir kısmı YALNIZCA üretim ayarında görünüyordu: bekleyen (henüz flush
+# edilmemiş) satır sorguya görünmüyor. Bu testler üretimdeki oturumu kurar.
+
+@pytest.fixture
+def db_uretim(motor):
+    s = sessionmaker(bind=motor, autoflush=False)()
+    yield s
+    s.close()
+
+
+def test_tur_flush_hatasinda_kalan_urunlerle_devam_eder(db_uretim):
+    """Bir üründe flush patlayınca (IntegrityError) `except` bloğu geri
+    almadan ÖNCE ORM nesnesine dokunuyordu → `PendingRollbackError` turdan
+    dışarı sızıyor, kalan ürünler taranmıyordu. Ayrıca geri alma
+    `sonraki_kontrol`'ü de geri sardığından hatalı ürün her tur yeniden ilk
+    sıraya geliyordu."""
+    from keepmoney.models import DomainHealth
+    from keepmoney.worker import ARALIK_MIN_DK as MIN_DK
+
+    db = db_uretim
+    db.add(DomainHealth(domain="patlak.com", basarili=0, basarisiz=0))
+    patlak = Product(ad="Patlak", izleyen_sayisi=9)       # önce taranır
+    saglam = Product(ad="Sağlam", izleyen_sayisi=1)
+    db.add_all([patlak, saglam])
+    db.commit()
+    db.add_all([
+        Source(product_id=patlak.id, url="https://patlak.com/u", host="patlak.com"),
+        Source(product_id=saglam.id, url="https://magaza.com/s", host="magaza.com"),
+    ])
+    db.commit()
+    patlak_id, saglam_id = patlak.id, saglam.id
+
+    t = Tarayici(db, SahteCekici({"https://patlak.com/u": urun_sayfasi("100"),
+                                  "https://magaza.com/s": urun_sayfasi("200")}),
+                 HostThrottle(min_gap=0))
+    gercek_oku = t.kaynak_oku
+
+    def patlatan_oku(kaynak):
+        if kaynak.host == "patlak.com":
+            # Var olan domain için İKİNCİ satır → flush'ta UNIQUE ihlali
+            db.add(DomainHealth(domain="patlak.com", basarili=0, basarisiz=0))
+        return gercek_oku(kaynak)
+
+    t.kaynak_oku = patlatan_oku
+
+    once = utc_simdi()
+    sonuc = t.tur_calistir()
+
+    assert any(h.startswith("Patlak: IntegrityError") for h in sonuc.hatalar), \
+        sonuc.hatalar
+    assert db.get(Product, saglam_id).guncel_fiyat == 200.0   # tur devam etti
+
+    p = db.get(Product, patlak_id)
+    assert p.sonraki_kontrol is not None
+    fark = (p.sonraki_kontrol - once).total_seconds()
+    assert abs(fark - MIN_DK * 60) < 60
+    assert patlak_id not in [u.id for u in t.taranacak_urunler()]
+
+
+def test_ayni_yeni_hosttan_iki_kaynak_domain_sagligini_tek_satira_yazar(db_uretim):
+    """autoflush=False'ta ikinci kaynak bekleyen `DomainHealth` satırını
+    göremiyor, ikinci satır ekleniyor ve flush `UNIQUE constraint failed:
+    domain_health.domain` ile patlıyordu."""
+    from keepmoney.models import DomainHealth
+
+    db = db_uretim
+    p = Product(ad="İki kaynaklı", izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    db.add_all([
+        Source(product_id=p.id, url="https://yeni.com/a", host="yeni.com"),
+        Source(product_id=p.id, url="https://yeni.com/b", host="yeni.com"),
+    ])
+    db.commit()
+
+    t = Tarayici(db, SahteCekici({"https://yeni.com/a": urun_sayfasi("100"),
+                                  "https://yeni.com/b": urun_sayfasi("110")}),
+                 HostThrottle(min_gap=0))
+    t.urun_tara(p)
+
+    d = db.query(DomainHealth).filter(DomainHealth.domain == "yeni.com").one()
+    assert d.basarili == 2
+
+
+def test_dip_uyarisi_ayni_fiyatta_her_turda_tekrarlanmaz(db_uretim):
+    """`dip_kirildi` gün boyunca True kalıyor ve DIP dalının bekleme süresi
+    yoktu: fiyat değişmeden 3 tur → 3 DIP uyarısı. Son 24 saatte DIP gittiyse
+    yenisi üretilmemeli."""
+    db = db_uretim
+    _, p, s, _, t = kur(db, fiyat="900.00")             # hedef/yüzde yok
+    _sabit_medyan_gecmisi(db, p, s)                     # 6 gün 1000 + bugün
+
+    for _ in range(3):
+        t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "DIP").count() == 1
+
+
+def test_dip_uyarisi_24_saat_sonra_yeniden_uretilebilir(db_uretim):
+    """Fren kalıcı değil: önceki DIP 24 saatten eskiyse yeni DIP çıkabilir."""
+    db = db_uretim
+    _, p, s, _, t = kur(db, fiyat="900.00")
+    _sabit_medyan_gecmisi(db, p, s)
+    t.urun_tara(p)
+    eski = db.query(Alert).filter(Alert.tur == "DIP").one()
+    eski.created_at = utc_simdi() - timedelta(hours=25)
+    db.commit()
+
+    t.urun_tara(p)
+    assert db.query(Alert).filter(Alert.tur == "DIP").count() == 2
+
+
+def _stokta_yok_set_kur(db):
+    """Yeniden üretim senaryosu: tek kaynak STOKTA_YOK, bayat guncel_fiyat
+    900, hedef 1000, son bildirim 8 gün önce, set bütçesi 950."""
+    u = User(email="sy@x.com", password_hash="x")
+    p = Product(ad="Tükenen", izleyen_sayisi=1, guncel_fiyat=900.0)
+    db.add_all([u, p])
+    db.commit()
+    url = "https://magaza.com/tukenen"
+    db.add(Source(product_id=p.id, url=url, host="magaza.com", durum="OK",
+                  son_fiyat=900.0))
+    w = Watch(user_id=u.id, product_id=p.id, hedef_fiyat=1000,
+              son_bildirim_ts=utc_simdi() - timedelta(days=8),
+              son_bildirim_fiyat=950.0)
+    db.add(w)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="Tek parça", hedef_butce=950)
+    db.add(s)
+    db.commit()
+    s.watches.append(w)
+    db.commit()
+    t = Tarayici(db, SahteCekici({url: STOK_YOK_SAYFASI}), HostThrottle(min_gap=0))
+    return u, p, w, s, t
+
+
+def test_okunamayan_urune_bayat_fiyatla_hedef_ve_set_uyarisi_gitmez(db_uretim):
+    db = db_uretim
+    _, p, _, _, t = _stokta_yok_set_kur(db)
+    t.urun_tara(p)
+
+    assert p.sources[0].durum == "STOKTA_YOK"           # önkoşul
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+
+def test_satin_alinamayan_uyeli_set_ozette_hedefte_degil(db_uretim):
+    """Worker uyarısıyla AYNI kural (`setler.uye_fiyati`): stokta olmayan
+    üye "eksik üye" sayılır."""
+    from keepmoney.servisler import setler as set_svc
+
+    db = db_uretim
+    _, p, _, s, t = _stokta_yok_set_kur(db)
+    t.urun_tara(p)
+
+    oz = set_svc.ozet(db, s)
+    assert oz["hedefte"] is False
+    assert oz["eksik_uye"] == 1
+
+
+def test_kilitli_uye_stokta_olmasa_da_toplama_katilir(db_uretim):
+    """Kilitli üye ("bunu aldım/ayırdım") mağazanın durumundan bağımsız:
+    kaynağı stokta olmasa da `kilitli_fiyat` toplama girer."""
+    from keepmoney.servisler import setler as set_svc
+
+    db = db_uretim
+    _, p, w, s, t = _stokta_yok_set_kur(db)
+    w.kilitli = True
+    w.kilitli_fiyat = 800.0
+    db.commit()
+    t.urun_tara(p)
+
+    oz = set_svc.ozet(db, s)
+    assert oz["eksik_uye"] == 0
+    assert oz["toplam"] == 800.0
+    assert oz["hedefte"] is True
+
+
+def test_uyeleri_ekle_tekrar_eden_kimligi_zaten_uye_sayar(db_uretim):
+    """`[5, 5]` gelince aynı üye iki kez ekleniyor, commit `UNIQUE
+    (watch_id, set_id)` ile patlıyordu (API'de 500)."""
+    from keepmoney.servisler import setler as set_svc
+
+    db = db_uretim
+    u, _, _, w, _ = kur(db)
+    s = WatchSet(user_id=u.id, ad="Set")
+    db.add(s)
+    db.commit()
+
+    sonuc = set_svc.uyeleri_ekle(db, u, s.id, [w.id, w.id])
+
+    assert sonuc["eklendi"] == [w.id]
+    assert sonuc["atlandi"] == [{"id": w.id, "sebep": "zaten_uye"}]
+    db.refresh(s)
+    assert [x.id for x in s.watches] == [w.id]

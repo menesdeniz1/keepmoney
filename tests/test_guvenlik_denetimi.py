@@ -259,6 +259,52 @@ def test_iki_kez_sifirlama_ilk_sifirlamanin_oturumunu_da_dusuruyor(istemci, db):
     assert k.oturum_surumu == 2
 
 
+# ══════════ Parola sınırı KARAKTER değil BAYT ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): şema 72 KARAKTER sayıyordu, `parola_hashle`
+# 72 BAYTta `ParolaCokUzun` fırlatıyordu ve bunu kimse yakalamıyordu. 40 adet
+# 'ş' (40 karakter, 80 bayt) ile kayıt → 500.
+
+_UZUN_TURKCE_PAROLA = "ş" * 40          # 40 karakter, 80 bayt
+
+
+def test_80_baytlik_turkce_parolayla_kayit_422(istemci):
+    assert len(_UZUN_TURKCE_PAROLA.encode("utf-8")) == 80
+    y = istemci.post("/api/auth/kayit",
+                     json={"eposta": "uzun@ornek.com",
+                           "parola": _UZUN_TURKCE_PAROLA})
+    assert y.status_code == 422, f"{y.status_code}: {y.text}"
+    assert "bayt" in y.text
+
+
+def test_72_baytlik_turkce_parola_kabul_ediliyor(istemci):
+    """Sınır tam 72 bayt: 36 'ş' geçer, bir fazlası değil."""
+    y = istemci.post("/api/auth/kayit",
+                     json={"eposta": "sinir@ornek.com", "parola": "ş" * 36})
+    assert y.status_code in (200, 201), f"{y.status_code}: {y.text}"
+
+
+def test_80_baytlik_turkce_parolayla_sifirlama_422(istemci, db):
+    istemci.post("/api/auth/kayit",
+                 json={"eposta": "s8@ornek.com", "parola": "parola1234"})
+    sonuc = ksvc.parola_sifirlama_iste(db, "s8@ornek.com")
+    assert sonuc is not None
+    y = istemci.post("/api/auth/parola/sifirla",
+                     json={"token": sonuc[1], "parola": _UZUN_TURKCE_PAROLA})
+    assert y.status_code == 422, f"{y.status_code}: {y.text}"
+
+
+def test_80_baytlik_turkce_parolayla_giris_500_vermiyor(istemci):
+    """Doğrulayan şemalar: `parola_dogrula` 72 baytı aşan girdide False
+    döndüğü için sıradan bir yanlış parola gibi 401 alınır."""
+    istemci.post("/api/auth/kayit",
+                 json={"eposta": "g8@ornek.com", "parola": "parola1234"})
+    y = istemci.post("/api/auth/giris",
+                     json={"eposta": "g8@ornek.com",
+                           "parola": _UZUN_TURKCE_PAROLA})
+    assert y.status_code == 401
+
+
 # ══════════ 3. /metrics kimliksiz açıktı ══════════
 #
 # ÖLÇÜLDÜ (düzeltmeden önce): token'sız `GET /metrics` 200 döndü. Sızan şey
@@ -283,6 +329,24 @@ def test_token_tanimliysa_metrics_token_istiyor(istemci, monkeypatch,
                     headers={"Authorization": "Bearer m-gizli-token-123456"})
     assert y.status_code == 200
     assert b"keepmoney_http_istek_toplam" in y.content
+
+
+def test_ascii_disi_metrics_tokeni_500_degil_404(istemci, monkeypatch,
+                                                ayar_sifirla):
+    """ÖLÇÜLDÜ (düzeltmeden önce): başlıkta `é` gibi ASCII dışı bir karakter
+    gelince `secrets.compare_digest(str, str)` TypeError fırlatıp 500
+    döndürüyordu. Yanlış token yanlış token'dır: diğerleri gibi 404."""
+    monkeypatch.setenv("KEEPMONEY_METRIK_TOKENI", "m-gizli-token-123456")
+    ayarlar.cache_clear()
+
+    # httpx str başlığı ASCII'ye zorluyor; ham bayt verip sunucuya ASCII
+    # dışı başlık ulaştırıyoruz (Starlette latin-1 çözer → 'Ã©').
+    y = istemci.get("/metrics",
+                    headers={"Authorization": "Bearer é".encode()})
+    assert y.status_code == 404
+    y = istemci.get("/metrics",
+                    headers={"Authorization": "Bearer ş".encode()})
+    assert y.status_code == 404
 
 
 def test_uretimde_tokensiz_metrics_kapali(istemci, monkeypatch, ayar_sifirla):

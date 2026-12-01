@@ -74,3 +74,25 @@ export function grafikAraligiYetersiz(
   if (!enEski) return true
   return enEski.gun >= grafikSinirTarihi(gun)
 }
+
+/**
+ * Y ekseni aralığını yatay referans çizgilerini (hedef, 90g dip) de
+ * kapsayacak şekilde genişletir. Recharts aralık dışındaki `ReferenceLine`'ı
+ * çizmez; çizginin görünmesi için değerin aralığın içinde olması gerekir.
+ *
+ * Fiyat verisi yokken (aralık 0–0) dokunulmaz: çizilecek seri olmayan
+ * grafiği yalnızca çizgilere göre ölçeklemek anlamsız bir eksen üretirdi.
+ */
+export function cizgileriAraligaKat(
+  aralik: { enDusuk: number; enYuksek: number },
+  cizgiler: (number | null | undefined)[],
+): { enDusuk: number; enYuksek: number } {
+  if (aralik.enDusuk === 0 && aralik.enYuksek === 0) return aralik
+  const gecerli = cizgiler.filter(
+    (c): c is number => typeof c === 'number' && Number.isFinite(c) && c > 0,
+  )
+  return {
+    enDusuk: Math.min(aralik.enDusuk, ...gecerli),
+    enYuksek: Math.max(aralik.enYuksek, ...gecerli),
+  }
+}

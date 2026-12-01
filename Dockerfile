@@ -28,6 +28,12 @@ RUN pip install --no-cache-dir --upgrade pip setuptools
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+# Postgres sürücüsü. compose.yaml `postgresql+psycopg://` adresi veriyor ama
+# requirements.txt'te psycopg yorum satırı (SQLite geliştirmede gerekmiyor).
+# İmaja kurulmazsa `gocler` servisi `alembic upgrade head` adımında
+# ModuleNotFoundError ile düşer ve ona bağlı api/tarayici/bot hiç kalkmaz.
+RUN pip install --no-cache-dir "psycopg[binary]>=3.2"
+
 # Tarayıcı motoru. İMAJI ~400 MB BÜYÜTÜR ve buna rağmen zorunludur: akakçe,
 # cimri, trendyol ve amazon kuralları `render: true` istiyor. Playwright
 # olmadan çekim zinciri sessizce `requests`e düşüyor ve o kaynaklardan HİÇ

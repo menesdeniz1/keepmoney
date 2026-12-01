@@ -10,7 +10,7 @@ from datetime import date
 from sqlalchemy.orm import Session, selectinload
 
 from .. import analiz
-from ..models import PriceReading, User, Watch, WatchSet
+from ..models import PriceReading, Product, User, Watch, WatchSet
 from .ortak import alanlari_uygula
 
 # PATCH ile değiştirilebilecek alanlar; gerekçe için bkz. `ortak`.
@@ -24,9 +24,11 @@ class SetHatasi(Exception):
     pass
 
 
-# Üyeler ve ürünleri birlikte yüklenir: `ozet()` her üyenin fiyatına bakıyor,
-# tembel bırakılırsa set listesi set×üye kadar sorgu açar.
-_UYELERLE = selectinload(WatchSet.watches).selectinload(Watch.product)
+# Üyeler, ürünleri ve ürünlerin kaynakları birlikte yüklenir: `ozet()` her
+# üyenin fiyatına ve (satın alınabilirlik için, bkz. `uye_fiyati`) kaynak
+# durumlarına bakıyor; tembel bırakılırsa set listesi set×üye kadar sorgu açar.
+_UYELERLE = (selectinload(WatchSet.watches).selectinload(Watch.product)
+             .selectinload(Product.sources))
 
 
 def listele(db: Session, kullanici: User) -> list[WatchSet]:
@@ -81,12 +83,60 @@ def sil(db: Session, kullanici: User, set_id: int) -> None:
     db.commit()
 
 
+# Bu durumlardan BİRİNDE olan kaynak "ürün buradan alınabilir" demeye yeter.
+# OK: fiyat son taramada okundu ve doğrulandı. BEKLEMEDE: ya hiç taranmadı
+# (şema varsayılanı) ya da okunan fiyat ikinci teyidi bekliyor — ikisinde de
+# ürünün satın alınamadığına dair bir kanıt yok. STOKTA_YOK, OLU, HATA ve
+# ENGELLI ise "şu an bu fiyattan alınamaz / fiyat doğrulanamıyor" demektir.
+_ALINABILIR_DURUMLAR = frozenset({"OK", "BEKLEMEDE"})
+
+
+def _satin_alinabilir_mi(urun: Product) -> bool:
+    """Ürünün en az bir kaynağı satın alınabilir görünüyor mu?
+
+    Kaynağı hiç olmayan ürün hakkında bilgi yok — eski davranış korunur
+    (alınabilir sayılır, karar yalnızca fiyata kalır).
+    """
+    kaynaklar = list(urun.sources)
+    if not kaynaklar:
+        return True
+    return any((k.durum or "BEKLEMEDE") in _ALINABILIR_DURUMLAR
+               for k in kaynaklar)
+
+
+def uye_fiyati(w: Watch) -> float | None:
+    """Set toplamına katılan üye fiyatı; None = "eksik üye".
+
+    TEK KURAL, iki tüketici: `ozet()` (ekrandaki "hedefte" rozeti) ve
+    worker'ın SET_HEDEF uyarısı. İkisi ayrı yazıldığında birbirinden
+    sapmıştı.
+
+    • Kilitli üye → `kilitli_fiyat` (kullanıcı "bunu aldım/ayırdım" dedi;
+      mağazanın o anki durumu bu sayıyı değiştirmez).
+    • Ürünü olmayan ya da fiyatı bilinmeyen üye → None.
+    • Şu an SATIN ALINAMAYAN üye (hiçbir kaynağı alınabilir durumda değil:
+      stokta yok, sayfa ölü, okunamıyor) → None. Ekranda duran `guncel_fiyat`
+      bayattır; o fiyatla "set bütçeye girdi" demek, alınamayacak bir sepeti
+      müjdelemek olur. "Fiyatı bilinmeyen üye" ile AYNI anlam: toplam eksik,
+      `hedefte` asla True olmaz.
+    """
+    if w.kilitli:
+        return w.kilitli_fiyat
+    urun = w.product
+    if urun is None or urun.guncel_fiyat is None:
+        return None
+    if not _satin_alinabilir_mi(urun):
+        return None
+    return urun.guncel_fiyat
+
+
 def ozet(db: Session, s: WatchSet) -> dict:
     """Canlı toplam + hedefe durum.
 
     Kilitli üye için kilitli fiyat kullanılır ("bunu şu fiyata aldım/ayırdım").
-    Fiyatı bilinmeyen üye varsa `hedefte` ASLA True dönmez — eksik toplamla
-    'bütçeye girdin' demek kullanıcıyı yanlış yönlendirir.
+    Fiyatı bilinmeyen ya da şu an satın alınamayan üye varsa (bkz.
+    `uye_fiyati`) `hedefte` ASLA True dönmez — eksik toplamla 'bütçeye
+    girdin' demek kullanıcıyı yanlış yönlendirir.
 
     BOŞ SET de hedefte SAYILMAZ, aynı sebeple: üye yokken `eksik == 0` ve
     `toplam (0) <= bütçe` sağlanıyordu, yani kullanıcı set kurar kurmaz
@@ -99,8 +149,7 @@ def ozet(db: Session, s: WatchSet) -> dict:
     uyeler = list(s.watches)
 
     for w in uyeler:
-        fiyat = w.kilitli_fiyat if w.kilitli else (
-            w.product.guncel_fiyat if w.product else None)
+        fiyat = uye_fiyati(w)
         if fiyat is None:
             eksik += 1
         else:
@@ -233,6 +282,10 @@ def uyeleri_ekle(db: Session, kullanici: User, set_id: int,
             continue
         s.watches.append(w)
         eklendi.append(izleme_id)
+        # Aynı istekte tekrar eden kimlik (`[5, 5]`) ikinci kez eklenmesin:
+        # ekleme flush'ta `UNIQUE (watch_id, set_id)` ile patlıyor, API 500
+        # dönüyordu. İkinci tekrar `zaten_uye` olarak atlanır.
+        mevcut.add(izleme_id)
 
     db.commit()
     return {"eklendi": eklendi, "atlandi": atlandi}

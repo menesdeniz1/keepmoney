@@ -10,16 +10,44 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, HttpUrl
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    HttpUrl,
+    field_validator,
+)
+
+from .guvenlik import MAKS_PAROLA_BAYT
 
 # ─────────────────────────── Kimlik ───────────────────────────
+
+
+def _parola_bayt_siniri(parola: str) -> str:
+    """Yeni parola belirleyen şemalar için BAYT sınırı.
+
+    `max_length` KARAKTER sayar, bcrypt BAYT: 40 'ş' (80 bayt) karakter
+    sınırından geçip `parola_hashle`de `ParolaCokUzun` fırlatıyor ve 500
+    dönüyordu. Burada 422 ile reddedilir.
+    """
+    if len(parola.encode("utf-8")) > MAKS_PAROLA_BAYT:
+        raise ValueError(
+            f"Parola en fazla {MAKS_PAROLA_BAYT} bayt olabilir; Türkçe "
+            "karakterler (ç, ğ, ı, ö, ş, ü) 2 bayt sayılır. Daha kısa bir "
+            "parola seç.")
+    return parola
 
 
 class KayitIstegi(BaseModel):
     eposta: EmailStr
     # Üst sınır bcrypt'in 72 baytlık sessiz kesme davranışı yüzünden;
-    # alt sınır asgari makullük.
+    # alt sınır asgari makullük. `max_length` karakter sayar — asıl bayt
+    # sınırını doğrulayıcı uygular.
     parola: str = Field(min_length=8, max_length=72)
+
+    _parola_bayt = field_validator("parola")(_parola_bayt_siniri)
 
 
 class GirisIstegi(BaseModel):
@@ -49,6 +77,8 @@ class ParolaSifirlamaIstegi(BaseModel):
 class ParolaSifirlamaUygulaIstegi(BaseModel):
     token: str = Field(min_length=16, max_length=200)
     parola: str = Field(min_length=8, max_length=72)
+
+    _parola_bayt = field_validator("parola")(_parola_bayt_siniri)
 
 
 class TokenIstegi(BaseModel):

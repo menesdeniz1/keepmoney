@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { FiyatNoktasi } from '../api/tipler'
 import {
+  cizgileriAraligaKat,
   grafikAraligaGoreSuz as araligaGoreSuz,
   grafikAraligiYetersiz as araligiYetersiz,
   grafikSinirTarihi as sinirTarihi,
@@ -67,5 +68,25 @@ describe('araligiYetersiz', () => {
   it('en eski nokta aralığın başlangıcından daha ESKİYSE yeterlidir', () => {
     const gecmis = [nokta(45, 100), nokta(1, 90)]
     expect(araligiYetersiz(gecmis, 30)).toBe(false)
+  })
+})
+
+describe('cizgileriAraligaKat', () => {
+  const aralik = { enDusuk: 45000, enYuksek: 46000 }
+
+  it('aralığın altındaki hedefi kapsayacak şekilde genişletir', () => {
+    expect(cizgileriAraligaKat(aralik, [35000, null])).toEqual({ enDusuk: 35000, enYuksek: 46000 })
+  })
+
+  it('aralığın üstündeki çizgiyi de kapsar', () => {
+    expect(cizgileriAraligaKat(aralik, [undefined, 50000])).toEqual({ enDusuk: 45000, enYuksek: 50000 })
+  })
+
+  it('aralığın içindeki ya da geçersiz çizgi aralığı değiştirmez', () => {
+    expect(cizgileriAraligaKat(aralik, [45500, null, undefined, 0, NaN])).toEqual(aralik)
+  })
+
+  it('fiyat verisi yokken (0–0) aralığa dokunmaz', () => {
+    expect(cizgileriAraligaKat({ enDusuk: 0, enYuksek: 0 }, [35000])).toEqual({ enDusuk: 0, enYuksek: 0 })
   })
 })

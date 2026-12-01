@@ -32,6 +32,62 @@ def test_gecersiz_fiyatlar(girdi):
     assert parse_tl(girdi) is None
 
 
+# ── Metindeki fiyat olmayan sayılar fiyata yapışmamalı ──────────
+# Eskiden rakam dışı her şey silinip kalanlar birleştiriliyordu:
+# '%15 indirim 1.299 TL' → 151299.0 — geçmişe yazılan zehirli değer.
+
+@pytest.mark.parametrize("girdi,beklenen", [
+    ("1.299 TL (KDV %20 dahil)", 1299.0),     # yüzde fiyat değildir
+    ("%15 indirim 1.299 TL", 1299.0),
+    ("Sepette 1.299 TL 3 taksit", 1299.0),    # TL'ye bitişik olan seçilir
+    ("1.299,90 TL", 1299.9),
+    ("₺1.299,90", 1299.9),
+    ("Fiyat: 1 299,90 TL", 1299.9),           # boşluklu binlik korunur
+    ("20% indirimle 2.499 ₺", 2499.0),
+])
+def test_metindeki_diger_sayilar_fiyata_yapismaz(girdi, beklenen):
+    assert parse_tl(girdi) == pytest.approx(beklenen)
+
+
+@pytest.mark.parametrize("girdi", [
+    # Taksit tutarı ürün fiyatı değildir (433 × 3 = 1299); hangisinin
+    # kastedildiği belli değil → None.
+    "3 x 433,00 TL",
+    "3 × 433,00 TL",
+    # İki aday da TL'ye bitişik ya da hiçbiri değil → belirsiz.
+    "1.299 TL yerine 999 TL",
+    "1.299 ve 999",
+])
+def test_belirsiz_coklu_sayi_none_doner(girdi):
+    assert parse_tl(girdi) is None
+
+
+# ── Kuruşu ayrı etikette duran fiyat ────────────────────────────
+# `52.999<sup>,90</sup> TL` → get_text(" ") → '52.999 ,90 TL'. Kuruş aynı
+# fiyatın parçasıdır; fiyatın YALNIZ kuruşu (90.0) asla dönmemeli.
+
+@pytest.mark.parametrize("girdi,beklenen", [
+    ("1.299 ,90 TL", 1299.9),
+    ("1.299, 90 TL", 1299.9),
+    ("1.299 , 90 TL", 1299.9),
+    ("1.299, 90", 1299.9),
+    ("52.999 ,90 TL", 52999.9),
+    ("52.999 ,90 TL", 52999.9),     # NBSP ile
+    (".99", 0.99),                            # tam kısmı olmayan
+])
+def test_bosluklu_kurus_ayni_fiyatin_parcasidir(girdi, beklenen):
+    assert parse_tl(girdi) == pytest.approx(beklenen)
+
+
+@pytest.mark.parametrize("girdi", [
+    "108,25 TL x 12",                         # ters yazımlı taksit
+    "108,25 TL × 12",
+    "12 x ₺108,25",
+])
+def test_ters_yazimli_carpim_none_doner(girdi):
+    assert parse_tl(girdi) is None
+
+
 def test_tl_bicimleme():
     assert tl(26450.5) == "26.450,50 TL"
     assert tl(None) == "—"

@@ -37,6 +37,55 @@ def test_halka_acik_ip_gecer():
     assert aglar.url_sorunu("https://93.184.216.34/urun") is None
 
 
+@pytest.mark.parametrize("url", [
+    # Alibaba Cloud metadata ucu — CGNAT (100.64.0.0/10), is_private kapsamaz
+    "http://100.100.100.200/x",
+    "http://100.64.0.1/",
+    "http://100.127.255.254/",
+    # IPv6 içine gömülü iç ağ IPv4'ü
+    "http://[::ffff:169.254.169.254]/",
+    "http://[::ffff:100.100.100.200]/",
+    "http://[64:ff9b::a9fe:a9fe]/",           # NAT64 → 169.254.169.254
+])
+def test_cgnat_ve_gomulu_ipv4_engellenir(url):
+    assert aglar.url_sorunu(url) is not None, url
+
+
+@pytest.mark.parametrize("url", [
+    # urlparse host'u saldirgan.example görür; requests 169.254.169.254'e bağlanır
+    r"http://169.254.169.254\@saldirgan.example/latest/",
+    r"https://127.0.0.1\@iyi.example/",
+    "http://169.254.169.254\t@saldirgan.example/",
+    "http://169.254.169.254 @saldirgan.example/",
+    "http://saldirgan.example\n/",
+])
+def test_ayristirici_farki_ile_atlatma_engellenir(url, monkeypatch):
+    """Kapının baktığı host ile istemcinin bağlandığı host farklı olamaz.
+    Sahte DNS 'saldirgan.example'ı halka açık gösterse bile reddedilmeli."""
+    monkeypatch.setattr(aglar, "_cozumle", lambda h: ["93.184.216.34"])
+    assert aglar.url_sorunu(url) is not None, url
+
+
+def test_istemci_hostu_kapi_ile_ayni():
+    import requests
+    u = r"http://169.254.169.254\@saldirgan.example/latest/"
+    hazir = requests.Request("GET", u).prepare().url
+    assert aglar._istemci_hostu(u) == "169.254.169.254"
+    assert "//169.254.169.254/" in hazir
+
+
+@pytest.mark.parametrize("url", [
+    "https://93.184.216.34:443/urun?a=b#c",
+    "https://kullanici@93.184.216.34/urun",
+    "https://[2606:4700:4700::1111]/",
+    "https://çiçeksepeti.com/urun",           # IDN: urllib3 punycode'a çevirir
+    "https://www.magaza.com/urun\\yol",       # yoldaki ters bölü host'u etkilemez
+])
+def test_normal_halka_acik_urller_gecer(url, monkeypatch):
+    monkeypatch.setattr(aglar, "_cozumle", lambda h: ["93.184.216.34"])
+    assert aglar.url_sorunu(url) is None, url
+
+
 # ── Şema kontrolü ───────────────────────────────────────────────
 
 @pytest.mark.parametrize("url", [

@@ -78,12 +78,15 @@ def metrics(istek: Request) -> Response:
     `rotalar/disa_aktar.py` — başkasının izlemesinde 403 değil 404).
 
     `compare_digest`: token karşılaştırması sabit zamanlı olmalı, yoksa
-    yanıt süresinden karakter karakter tahmin edilebilir.
+    yanıt süresinden karakter karakter tahmin edilebilir. İki taraf BAYTA
+    çevrilerek karşılaştırılır: `compare_digest(str, str)` ASCII dışı
+    karakterde TypeError fırlatır — başlıkta `é` gelince 500 dönüyordu.
     """
     a = ayarlar()
     if a.metrik_tokeni:
-        gelen = istek.headers.get("authorization", "")
-        if not secrets.compare_digest(gelen, f"Bearer {a.metrik_tokeni}"):
+        gelen = istek.headers.get("authorization", "").encode()
+        beklenen = f"Bearer {a.metrik_tokeni}".encode()
+        if not secrets.compare_digest(gelen, beklenen):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Bulunamadı")
     elif a.uretim_mi:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bulunamadı")

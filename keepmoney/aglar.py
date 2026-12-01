@@ -44,9 +44,33 @@ class GuvensizHedef(ValueError):
     """URL iç ağa/özel adrese işaret ediyor."""
 
 
+# Carrier-grade NAT (RFC 6598). `is_private` bunu KAPSAMAZ; oysa Alibaba
+# Cloud metadata ucu (100.100.100.200) ve Tailscale ağları buradadır.
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+# NAT64 (RFC 6052): son 32 bit bir IPv4 adresidir; NAT64 geçidi olan ağda
+# 64:ff9b::a9fe:a9fe doğrudan 169.254.169.254'e gider.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+# Ana makine bölümünde (authority) asla meşru olmayan karakterler. Ters bölü
+# özellikle tehlikeli: urlparse onu sıradan karakter sayar, requests/urllib3
+# (WHATWG gibi) yol başlangıcı sayar — iki taraf farklı host görür.
+_YASAK_AUTHORITY = frozenset("\\ ")
+
+
+def _gomulu_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """IPv6 adresinin içine gömülü IPv4'ler (mapped, 6to4, NAT64)."""
+    gomulu = [ip.ipv4_mapped, ip.sixtofour]
+    if ip in _NAT64:
+        gomulu.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return [g for g in gomulu if g is not None]
+
+
 def _ip_halka_acik_mi(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """`is_global` tek başına yetmez: bazı sürümlerde link-local ve reserved
-    aralıkları beklenenden farklı sınıflanıyor. Açıkça sayıyoruz."""
+    aralıkları beklenenden farklı sınıflanıyor. Açıkça sayıyoruz; üstüne
+    `is_global` olmayanları da (CGNAT, belgeleme aralıkları vb.) reddediyoruz."""
+    if ip.version == 6 and any(not _ip_halka_acik_mi(g) for g in _gomulu_ipv4(ip)):
+        return False
     return not (
         ip.is_private
         or ip.is_loopback
@@ -54,7 +78,43 @@ def _ip_halka_acik_mi(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
+        or (ip.version == 4 and ip in _CGNAT)
+        or not ip.is_global
     )
+
+
+def _ham_authority(url: str) -> str:
+    """`şema://` sonrasından ilk `/ ? #` karakterine kadar olan HAM bölüm.
+    urlparse'ın netloc'u ile aynı sınır; ama urlparse'ın sessizce sildiği
+    sekme/satır sonu gibi karakterler burada görünür kalır."""
+    _, ayrac, kalan = url.partition("//")
+    if not ayrac:
+        return ""
+    for i, c in enumerate(kalan):
+        if c in "/?#":
+            return kalan[:i]
+    return kalan
+
+
+def _istemci_hostu(url: str) -> str | None:
+    """requests'in (urllib3) bu URL'de GERÇEKTEN bağlanacağı host."""
+    try:
+        from urllib3.util import parse_url
+        host = parse_url(url).host
+    except Exception:                 # LocationParseError vb. — emin değiliz
+        return None
+    return host.strip("[]").lower() if host else None
+
+
+def _host_bicimleri(host: str) -> set[str]:
+    """Aynı host'un eşdeğer yazımları: urllib3 Türkçe karakterli (IDN) adları
+    punycode'a çevirir (çiçek.com → xn--...), urlparse çevirmez."""
+    bicimler = {host.lower()}
+    try:
+        bicimler.add(host.encode("idna").decode("ascii").lower())
+    except UnicodeError:
+        pass
+    return bicimler
 
 
 def _cozumle(host: str) -> list[str]:
@@ -84,6 +144,17 @@ def url_sorunu(url: str) -> str | None:
     host = p.hostname
     if not host:
         return "URL'de ana makine adı yok"
+
+    # Ayrıştırıcı farkı (parser differential): kapının denetlediği host ile
+    # istemcinin bağlanacağı host AYNI olmalı. Örnek saldırı:
+    #   http://169.254.169.254\@saldirgan.example/
+    # urlparse → saldirgan.example ; requests → 169.254.169.254
+    authority = _ham_authority(url)
+    if any(c in _YASAK_AUTHORITY or ord(c) < 0x20 or ord(c) == 0x7F
+           for c in authority):
+        return "ana makine bölümünde geçersiz karakter var"
+    if _istemci_hostu(url) not in _host_bicimleri(host):
+        return "URL belirsiz: ana makine adı tutarsız çözümleniyor"
 
     # Yazılı IP verilmişse doğrudan kontrol et
     try:

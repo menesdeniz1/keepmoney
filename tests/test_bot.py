@@ -250,6 +250,126 @@ def test_normal_metin_bozulmaz():
     assert kartlar.md_kacir("Kingston Beast 32GB DDR5") == "Kingston Beast 32GB DDR5"
 
 
+# ── Uyarı mesajı: Telegram'ın ESKİ Markdown ayrıştırıcısı ─────────
+# Uyarılar `parse_mode="Markdown"` (v1) ile gidiyor. Başlık ve gövde kazınmış
+# ürün adı, satıcı adı ve kullanıcının set adını HAM taşıyor. Ölçüldü:
+# "Kingston_Fury" gibi bir ad ayrıştırma hatası verip uyarıyı 5 denemeden
+# sonra düşürüyordu; `[tıkla](https://...)` ise tıklanabilir köprü üretiyordu.
+#
+# Metinde ters bölü aramak YETMEZ: v1 varlık İÇİNDE kaçış işlemez (kalın
+# başlığın içindeki `\_` ekranda ters bölüyle görünür, `\*` kalını erken
+# kapatır). Bu yüzden testler Telegram'ın (tdlib `parse_markdown`) v1
+# kurallarını taklit eden küçük bir ayrıştırıcıdan geçirip SONUCA bakıyor.
+
+def _telegram_md1_coz(metin: str) -> tuple[str, list[tuple]]:
+    """tdlib v1 Markdown ayrıştırıcısının sadeleştirilmiş kopyası.
+
+    Kurallar: varlık DIŞINDA `\\` yalnızca `_ * \\` [` önünde kaçıştır;
+    `_ * \\`` varlığı aynı karakterle kapanır ve İÇİNDE kaçış işlenmez;
+    `[metin](url)` köprüdür. Kapanmayan varlık = Telegram'ın 400 hatası.
+    (``` blokları burada gerekmediği için taklit edilmedi.)
+    """
+    duz: list[str] = []
+    varliklar: list[tuple] = []
+    i, n = 0, len(metin)
+    adlar = {"*": "kalin", "_": "italik", "`": "kod"}
+    while i < n:
+        c = metin[i]
+        if c == "\\" and i + 1 < n and metin[i + 1] in "_*`[":
+            duz.append(metin[i + 1])
+            i += 2
+            continue
+        if c not in "_*`[":
+            duz.append(c)
+            i += 1
+            continue
+        son = "]" if c == "[" else c
+        i += 1
+        bas = len(duz)
+        while i < n and metin[i] != son:
+            duz.append(metin[i])
+            i += 1
+        if i == n:
+            raise ValueError(f"Can't find end of the entity ({c!r}, {bas})")
+        i += 1
+        icerik = "".join(duz[bas:])
+        if c == "[":
+            if i < n and metin[i] == "(":
+                kapanis = metin.find(")", i)
+                if kapanis == -1:
+                    raise ValueError("köprü adresi kapanmıyor")
+                varliklar.append(("baglanti", icerik, metin[i + 1:kapanis]))
+                i = kapanis + 1
+        elif icerik:
+            varliklar.append((adlar[c], icerik))
+    return "".join(duz), varliklar
+
+
+class _SahteUyari:
+    def __init__(self, baslik: str, mesaj: str):
+        self.baslik = baslik
+        self.mesaj = mesaj
+
+
+_KOTU_BASLIK = "🎯 Kingston_Fury *Beast* [tıkla](https://kotu.example) `x`"
+_KOTU_MESAJ = ("45.000 TL · Satıcı_[Mağaza] *ucuz*\n"
+               "[tıkla](https://kotu.example) set: `benim_setim`")
+
+
+@pytest.mark.parametrize("baslik, mesaj", [
+    ("🎯 Kingston_Fury", "45.000 TL · Kingston_Store"),
+    (_KOTU_BASLIK, _KOTU_MESAJ),
+    ("*", "]"),
+    ("**a**", "\\_"),
+])
+def test_uyari_mesaji_telegram_v1_ile_gecerli_ve_kopru_uretmiyor(baslik, mesaj):
+    metin = kartlar.uyari_mesaji(_SahteUyari(baslik, mesaj))
+
+    duz, varliklar = _telegram_md1_coz(metin)   # ayrıştırma hatası = kırmızı
+
+    assert not [v for v in varliklar if v[0] == "baglanti"], (
+        "kazınmış metin tıklanabilir köprü üretti")
+    assert not [v for v in varliklar if v[0] in ("italik", "kod")], (
+        "kazınmış metin biçimlendirme üretti")
+    ilk, govde = duz.split("\n", 1)
+    assert ilk == baslik, "başlık ekranda değişmiş görünüyor"
+    # Gövde ekranda özgün metinle AYNI görünmeli — `]` dahil (v1 `\\]`'yi
+    # kaçış saymaz; kaçırılsaydı ters bölü görünürdü).
+    assert govde == mesaj, "gövde ekranda değişmiş görünüyor"
+
+
+def test_uyari_basligi_kalin_kaliyor():
+    metin = kartlar.uyari_mesaji(_SahteUyari(_KOTU_BASLIK, _KOTU_MESAJ))
+    _, varliklar = _telegram_md1_coz(metin)
+    kalin = "".join(v[1] for v in varliklar if v[0] == "kalin")
+    # `*` kalın içinde yazılamaz (v1'de kalını kapatır) — yalnızca o
+    # karakter kalın dışında, kaçışlı olarak duruyor; geri kalan HER ŞEY kalın.
+    assert kalin == _KOTU_BASLIK.replace("*", "")
+
+
+def test_sade_uyari_basligi_eskisi_gibi_kalin():
+    assert kartlar.uyari_mesaji(_SahteUyari("🎯 Ürün", "45.000 TL")) == (
+        "*🎯 Ürün*\n45.000 TL")
+
+
+@pytest.mark.asyncio
+async def test_gonderilen_uyari_kacisli_ama_vt_metni_ham(db):
+    """Kaçış YALNIZCA Telegram'a çevirirken: web aynı kaydı ham gösteriyor."""
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="7")
+    db.add(u)
+    db.commit()
+    db.add(Alert(user_id=u.id, tur="HEDEF", baslik=_KOTU_BASLIK,
+                 mesaj=_KOTU_MESAJ))
+    db.commit()
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    _, varliklar = _telegram_md1_coz(postaci.gonderilenler[0][1])
+    assert not [v for v in varliklar if v[0] == "baglanti"]
+    a = db.query(Alert).one()
+    assert (a.baslik, a.mesaj) == (_KOTU_BASLIK, _KOTU_MESAJ)
+
+
 # ── Pazar derinliği: iki yüz AYNI bilgiyi göstermeli ─────────────
 # Kullanıcı Telegram'dan "dip bölgesi" mesajı alıp web'de "tek satıcı
 # belirgin ucuz" uyarısını görüyorsa, bilgiyi eksik veren yüz güveni bozar.

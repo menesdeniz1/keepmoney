@@ -36,6 +36,7 @@ import {
 import type { Baglam, FiyatNoktasi, Kaynak, KaynakSerisi } from '../api/tipler'
 import { kisaTl, tl, yuzde } from '../yardimcilar/bicim'
 import {
+  cizgileriAraligaKat,
   GRAFIK_ARALIK_ANAHTARI,
   GRAFIK_ARALIK_SECENEKLERI,
   type GrafikAraligi,
@@ -225,9 +226,18 @@ export default function FiyatGrafigi({
   const stokBosluklari = ayrilmisMi ? [] : stokBosluklariniBul(veri)
   const herhangiBirBoslukVar = stokBosluklari.length > 0
     || suzulmusSeriler.some((s) => s.noktalar.some((n) => !n.stokta))
-  const { enDusuk, enYuksek } = ayrilmisMi
+  const fiyatAraligi = ayrilmisMi
     ? (ayrilmisAralik ?? { enDusuk: 0, enYuksek: 0 })
     : birlesikAralik
+  // Hedef ve 90g dip çizgileri de aralığa katılır: Recharts, eksen
+  // aralığının dışında kalan `ReferenceLine`'ı sessizce atar
+  // (`ifOverflow` varsayılanı "discard"). 45.000'lik ürüne 35.000 hedef
+  // koyan kullanıcı "hedefin" çizgisini hiç göremiyordu — grafiğin asıl
+  // cevapladığı soru ("hedefe ne kadar kaldı") kayboluyordu.
+  const { enDusuk, enYuksek } = cizgileriAraligaKat(
+    fiyatAraligi,
+    [hedefFiyat, baglam?.dip90],
+  )
   // Y eksenini fiyat aralığına oturt: 0'dan başlatmak, %2'lik oynamaları
   // görünmez yapar ve grafiği işe yaramaz hâle getirir.
   const pay = Math.max((enYuksek - enDusuk) * 0.15, enDusuk * 0.02)

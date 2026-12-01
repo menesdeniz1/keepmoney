@@ -212,14 +212,34 @@ def hedef_secim_klavyesi(izleme_id: int, guncel_fiyat: float | None) -> list[lis
     return satirlar
 
 
+def _kalin(metin: str) -> str:
+    """Dış kaynaklı metni ESKİ Markdown'da (v1) kalın yazar.
+
+    `md_kacir` burada İŞE YARAMAZ: v1 varlık İÇİNDE kaçış işlemez — kalının
+    içindeki `\\_` ekranda ters bölüyle görünür, `\\*` ise kalını erken
+    kapatıp mesajı ayrıştırılamaz hâle getirir. Kalının içinde `_ \\` [`
+    zaten düz metindir (köprü de üretmez); tek sorun kalını kapatan `*`.
+    O yüzden metin `*`lardan bölünür, her parça ayrı kalın yazılır ve `*`
+    kalının DIŞINDA kaçışlı olarak durur.
+    """
+    return "\\*".join(f"*{p}*" if p else "" for p in metin.split("*"))
+
+
 def uyari_mesaji(uyari) -> str:
     """Uyarı kaydını Telegram mesajına çevirir.
 
     Metnin kendisi zaten `analiz.yorum()` ile üretilmişti — burada yalnızca
     başlık ve gövde birleştirilir. Cümleyi burada yeniden kurmak, web ile
     Telegram'ın farklı şeyler söylemesi demek olurdu.
+
+    Başlık ve gövde kazınmış ürün/satıcı adını ve kullanıcının set adını HAM
+    taşır; mesaj `parse_mode="Markdown"` ile gider. Kaçış YALNIZCA burada:
+    veritabanındaki metin web'de ham gösterildiği için ona dokunulmaz.
     """
-    return f"*{uyari.baslik}*\n{uyari.mesaj}"
+    # `]` kaçırılmaz: v1 `\]`'yi kaçış saymaz, ters bölü ekranda görünürdü
+    # ("Kingston [16GB\]"). `[` kaçışlı olduğu için yalnız `]` köprü açamaz.
+    govde = md_kacir(uyari.mesaj).replace("\\]", "]")
+    return f"{_kalin(uyari.baslik)}\n{govde}"
 
 
 def callback_gecerli_mi(veri: str) -> bool:

@@ -32,6 +32,33 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+# AYNI TUZAĞIN GÖZDEN KAÇAN ÜÇÜNCÜ KURBANI: `alerts.watch_id`.
+#
+# f421f31ea3c8 bu bağa ON DELETE SET NULL ekledi. `watches` SQLite'ta
+# yeniden kurulurken (DROP TABLE) bu kural tetikleniyor ve göçten önce var
+# olan BÜTÜN uyarıların izleme bağı sessizce NULL oluyordu — `set_uyeleri`
+# ile aynı desen, yalnızca CASCADE yerine SET NULL. Çözüm de aynı: bağlar
+# tablo yeniden kurulmadan ÖNCE belleğe alınır, SONRA geri yazılır.
+#
+# O andaki şemada `watches`e başvuran başka tablo yok (`set_uyeleri` hariç;
+# o upgrade/downgrade içinde ayrıca ele alınıyor). PostgreSQL tabloyu yeniden
+# kurmadığı için orada bu adım atlanır.
+def _uyari_baglarini_oku(baglanti: sa.engine.Connection) -> list[tuple[int, int]]:
+    if baglanti.dialect.name != "sqlite":
+        return []
+    return [tuple(r) for r in baglanti.execute(sa.text(
+        "SELECT id, watch_id FROM alerts WHERE watch_id IS NOT NULL"))]
+
+
+def _uyari_baglarini_yaz(baglanti: sa.engine.Connection,
+                         baglar: list[tuple[int, int]]) -> None:
+    if baglar:
+        baglanti.execute(
+            sa.text("UPDATE alerts SET watch_id = :watch_id WHERE id = :id"),
+            [{"id": a, "watch_id": w} for a, w in baglar],
+        )
+
+
 def upgrade() -> None:
     baglanti = op.get_bind()
 
@@ -49,10 +76,12 @@ def upgrade() -> None:
     # anda silinebilecek bir tabloda beklemiyor.
     uyelikler = list(baglanti.execute(sa.text(
         "SELECT id, set_id FROM watches WHERE set_id IS NOT NULL")))
+    uyari_baglari = _uyari_baglarini_oku(baglanti)
 
     # 2) Sütun düşer (bu adım `watches`i yeniden kurabilir).
     with op.batch_alter_table("watches", schema=None) as batch:
         batch.drop_column("set_id")
+    _uyari_baglarini_yaz(baglanti, uyari_baglari)
 
     # 3) Ara tablo kurulur.
     op.create_table(
@@ -88,6 +117,7 @@ def downgrade() -> None:
     eslesme = dict(baglanti.execute(sa.text(
         "SELECT watch_id, MIN(set_id) FROM set_uyeleri GROUP BY watch_id"
     )).all())
+    uyari_baglari = _uyari_baglarini_oku(baglanti)
 
     op.drop_table("set_uyeleri")
 
@@ -95,6 +125,7 @@ def downgrade() -> None:
         batch.add_column(sa.Column("set_id", sa.Integer(), nullable=True))
         batch.create_foreign_key("fk_watches_set_id", "watch_sets",
                                  ["set_id"], ["id"])
+    _uyari_baglarini_yaz(baglanti, uyari_baglari)
 
     if eslesme:
         baglanti.execute(

@@ -139,6 +139,69 @@ def test_coklu_set_gocu_geri_alinabilir(gecici_veritabani):
     assert satir[0] in (1, 2), "geri almada üyelik tamamen kayboldu"
 
 
+def test_coklu_set_gocu_uyari_izleme_baglarini_korur(gecici_veritabani):
+    """Göç `watches`i SQLite'ta yeniden kuruyor; `alerts.watch_id` üzerindeki
+    ON DELETE SET NULL (f421f31ea3c8) o anda tetiklenirse göçten önceki
+    BÜTÜN uyarıların izleme bağı sessizce NULL olur. Bağ korunmalı."""
+    cfg, yol = gecici_veritabani
+
+    command.upgrade(cfg, ONCEKI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "INSERT INTO users (id, email, password_hash, eposta_dogrulandi) "
+            "VALUES (1, 'a@b.c', 'x', 0)"))
+        b.execute(sa.text("INSERT INTO products (id, ad) VALUES (1, 'Ürün')"))
+        b.execute(sa.text(
+            "INSERT INTO watch_sets (id, user_id, ad) VALUES (1, 1, 'Set')"))
+        b.execute(sa.text(
+            "INSERT INTO watches (id, user_id, product_id, set_id) "
+            "VALUES (10, 1, 1, 1)"))
+        # Biri izlemeye bağlı, biri değil: göç ikisini de olduğu gibi bırakmalı.
+        b.execute(sa.text(
+            "INSERT INTO alerts (id, user_id, watch_id, tur, baslik, mesaj) "
+            "VALUES (1, 1, 10, 'DIP', 'b', 'm'), (2, 1, NULL, 'DIP', 'b', 'm')"))
+
+    command.upgrade(cfg, COKLU_SET)
+
+    with motor.begin() as b:
+        uyarilar = list(b.execute(sa.text(
+            "SELECT id, watch_id FROM alerts ORDER BY id")))
+    motor.dispose()
+
+    assert uyarilar == [(1, 10), (2, None)], "uyarının izleme bağı göçte kayboldu"
+
+
+def test_coklu_set_gocu_geri_alinca_uyari_izleme_baglarini_korur(gecici_veritabani):
+    """Aynı tuzak ters yönde: downgrade da `watches`i yeniden kuruyor."""
+    cfg, yol = gecici_veritabani
+
+    command.upgrade(cfg, COKLU_SET)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "INSERT INTO users (id, email, password_hash, eposta_dogrulandi) "
+            "VALUES (1, 'a@b.c', 'x', 0)"))
+        b.execute(sa.text("INSERT INTO products (id, ad) VALUES (1, 'Ürün')"))
+        b.execute(sa.text(
+            "INSERT INTO watches (id, user_id, product_id) VALUES (10, 1, 1)"))
+        b.execute(sa.text(
+            "INSERT INTO alerts (id, user_id, watch_id, tur, baslik, mesaj) "
+            "VALUES (1, 1, 10, 'DIP', 'b', 'm'), (2, 1, NULL, 'DIP', 'b', 'm')"))
+
+    command.downgrade(cfg, ONCEKI)
+
+    with motor.begin() as b:
+        uyarilar = list(b.execute(sa.text(
+            "SELECT id, watch_id FROM alerts ORDER BY id")))
+    motor.dispose()
+
+    assert uyarilar == [(1, 10), (2, None)], \
+        "geri almada uyarının izleme bağı kayboldu"
+
+
 def test_baglam_gocu_urun_ve_set_uyeligini_korur(gecici_veritabani):
     """A1 (ürün bağlam sütunları) veriyi bozmamalı — hem ürün satırını hem de
     üzerinden geçtiği `set_uyeleri` ara tablosunu.

@@ -32,10 +32,71 @@ def parse_tl(s) -> float | None:
         v = float(s)
         return v if 0 < v < MAKUL_UST_SINIR else None
 
-    temiz = re.sub(r"[^\d.,]", "", str(s))
-    if not temiz or not any(c.isdigit() for c in temiz):
+    temiz = _fiyat_adayi(str(s))
+    if temiz is None:
         return None
+    return _sayi_coz(temiz)
 
+
+# Sayı grubu. İlk seçenek boşlukla ayrılmış binlikler ('1 299,90', NBSP ve
+# dar boşluk dahil) — eski "rakam dışı her şeyi sil" davranışının
+# kapsadığı ve korunması gereken biçim. İkincisi sıradan grup, üçüncüsü
+# tam kısmı olmayan '.99'.
+# Kuruş kuyruğu (_KURUS): kuruşu ayrı etikette duran fiyat
+# (`52.999<sup>,90</sup> TL`) get_text(" ") ile '52.999 ,90 TL' gelir.
+# Ayraç + 1-2 hane, araya yalnız boşluk girerek, AYNI fiyatın parçasıdır —
+# yoksa '90' ayrı aday sayılır ve fiyatın yalnız kuruşu dönebilir.
+_KURUS = r"(?:\s*[.,]\s*\d{1,2}(?![\d.,]))"
+_SAYI = re.compile(
+    r"(?<![\d.,])(?:"
+    rf"\d{{1,3}}(?:[   ]\d{{3}})+(?:[.,]\d+|{_KURUS})?(?![\d.,]*\d)"
+    rf"|\d+(?:[.,]\d+)*{_KURUS}?"
+    r"|[.,]\d+)"
+)
+_HARF = "A-Za-zÇĞİÖŞÜçğıöşü"
+_BIRIM_SONRA = re.compile(rf"\s*(?:TL(?![{_HARF}])|₺)")
+_BIRIM_ONCE = re.compile(rf"(?:(?<![{_HARF}])TL|₺)\s*$")
+# '3 x 433,00 TL' / '108,25 TL x 12' — taksit/adet çarpımı: hangi sayı ürün
+# fiyatı belli değil. Para birimi işareti çarpımın iki yanında da olabilir.
+_CARPIM = re.compile(
+    rf"\d\s*(?:(?:TL(?![{_HARF}])|₺)\s*)?[xX×*]\s*(?:₺\s*)?\d"
+)
+
+
+def _birim_once_mi(once: str) -> bool:
+    """'₺1.299' / 'TL 1.299' — işaret sayıdan ÖNCE. Ama '1.299 TL 3 taksit'te
+    TL zaten önündeki sayıya aittir; arkasındaki 3'e ikinci kez bağlanmaz."""
+    m = _BIRIM_ONCE.search(once)
+    return bool(m) and not re.search(r"\d\s*$", once[:m.start()])
+
+
+def _fiyat_adayi(metin: str) -> str | None:
+    """Metindeki TEK fiyat adayını (ham sayı grubu) döner; emin değilse None.
+
+    Eskiden rakam dışı her şey silinip kalanlar birleştiriliyordu:
+    '%15 indirim 1.299 TL' → 151299. Artık sayı grupları ayrı ayrı ele alınır:
+      • yüzde işaretli grup ('%20', '20 %') fiyat değildir, atılır;
+      • tek grup kalırsa o fiyattır;
+      • birden çoksa, TL/₺ işaretine bitişik TEK grup varsa o seçilir;
+      • aksi hâlde (ya da çarpım kalıbı varsa) None — tahmin yok.
+    """
+    if _CARPIM.search(metin):
+        return None
+    adaylar = []
+    for m in _SAYI.finditer(metin):
+        once, sonra = metin[:m.start()], metin[m.end():]
+        if re.search(r"%\s*$", once) or re.match(r"\s*%", sonra):
+            continue
+        birimli = bool(_BIRIM_SONRA.match(sonra) or _birim_once_mi(once))
+        adaylar.append((re.sub(r"\s", "", m.group()), birimli))
+    if len(adaylar) == 1:
+        return adaylar[0][0]
+    birimliler = [a for a, b in adaylar if b]
+    return birimliler[0] if len(birimliler) == 1 else None
+
+
+def _sayi_coz(temiz: str) -> float | None:
+    """Tek sayı grubunu ('53.599,50', '2,399.00', '599.5') float'a çevirir."""
     if "," in temiz and "." in temiz:
         if temiz.rfind(",") > temiz.rfind("."):      # 53.599,50
             temiz = temiz.replace(".", "").replace(",", ".")
