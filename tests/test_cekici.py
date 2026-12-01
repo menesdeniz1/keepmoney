@@ -376,10 +376,16 @@ def test_tarayici_acilamazsa_surucu_temizlenir(monkeypatch):
     """`start()` başarılı, `launch` başarısız: `_pw` dolu, `_sayfa` None
     kalıyordu. `_cokmusse_at` `_sayfa is None` görüp çıkıyor, her yeni çekim
     bir sürücü süreci daha açıyordu — süreç sızıntısı."""
-    import playwright.sync_api as pw_api
+    import sys
+    import types
 
+    # Sahte modül: Playwright'ın KURULU OLMADIĞI ortamlarda da (CI'ın çoğu
+    # işi) koşar. Sınanan bizim temizlik mantığımız, kütüphane değil.
     surucu = _SahteSurucu(launch_patlasin=True)
-    monkeypatch.setattr(pw_api, "sync_playwright", surucu)
+    sahte = types.ModuleType("playwright.sync_api")
+    sahte.sync_playwright = surucu
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sahte)
     c = HttpCekici()
 
     for _ in range(3):

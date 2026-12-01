@@ -319,7 +319,10 @@ def test_durum_json_anahtarlar(fabrika, db, capsys):
     assert set(veri) >= {"veritabani", "goc", "sayilar", "kaynak_durumlari",
                          "son_basarili_okuma", "playwright"}
     assert veri["sayilar"] == {"kullanici": 1, "urun": 1, "kaynak": 1, "izleme": 1}
-    assert veri["goc"]["guncel"] is False         # create_all ile kuruldu, göç yok
+    # Değer ortama bağlı: SQLite testlerinde şema `create_all` ile kurulur
+    # (göç kaydı yok → False), CI'ın Postgres işinde veritabanı Alembic ile
+    # kurulur (→ True). Sınanan, alanın tutarlı hesaplanması.
+    assert veri["goc"]["guncel"] is (veri["goc"]["mevcut"] == veri["goc"]["bas"])
     assert veri["goc"]["bas"]
     assert isinstance(veri["playwright"], bool)
 
