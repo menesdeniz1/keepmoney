@@ -7,9 +7,10 @@ from datetime import timedelta
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import exists
 
 from ...ayarlar import ayarlar
-from ...models import DomainHealth, Product
+from ...models import DomainHealth, PriceReading, Product
 from ...zaman import utc_simdi
 from ..deps import DB, Kullanici
 
@@ -124,7 +125,11 @@ def ozet(k: Kullanici, db: DB):
     sinir = utc_simdi() - timedelta(hours=24)
     return {
         "toplam_urun": db.query(Product).count(),
+        # Zamanlayıcının `bayat_urun` ölçümüyle AYNI tanım: son 24 saatte
+        # BAŞARILI okuması (PriceReading satırı) olmayan ürün. `son_kontrol`
+        # okuma başarısız olsa da yenilendiği için sessiz bozulmayı gizliyordu.
         "bayat_urun": db.query(Product).filter(
-            (Product.son_kontrol.is_(None)) | (Product.son_kontrol < sinir)
+            ~exists().where(PriceReading.product_id == Product.id,
+                            PriceReading.ts >= sinir)
         ).count(),
     }

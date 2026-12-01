@@ -961,13 +961,25 @@ def test_domain_sagligi_oran_hesaplar(istemci, db):
 def test_sistem_ozeti_bayat_urunu_sayar(istemci, db):
     from datetime import timedelta
 
-    from keepmoney.models import Product
+    from keepmoney.models import PriceReading, Product, Source
     from keepmoney.zaman import utc_simdi
 
     b = kayit_ol(istemci)
-    db.add(Product(ad="Taze", son_kontrol=utc_simdi()))
-    db.add(Product(ad="Bayat", son_kontrol=utc_simdi() - timedelta(days=3)))
-    db.add(Product(ad="Hiç okunmamış"))
+    # "Bayat" = son 24 saatte BAŞARILI okuması yok. `son_kontrol` taze olsa
+    # bile (okuma denenmiş ama başarısız) ürün bayattır.
+    taze = Product(ad="Taze", son_kontrol=utc_simdi())
+    bayat = Product(ad="Bayat", son_kontrol=utc_simdi() - timedelta(days=3))
+    denendi = Product(ad="Denendi ama okunamadı", son_kontrol=utc_simdi())
+    db.add_all([taze, bayat, denendi])
+    db.flush()
+    for urun, ne_zaman in ((taze, utc_simdi()),
+                           (bayat, utc_simdi() - timedelta(days=3))):
+        kaynak = Source(product_id=urun.id, host="magaza.com",
+                        url=f"https://magaza.com/{urun.id}")
+        db.add(kaynak)
+        db.flush()
+        db.add(PriceReading(source_id=kaynak.id, product_id=urun.id,
+                            fiyat=100.0, ts=ne_zaman))
     db.commit()
 
     y = istemci.get("/api/sistem/ozet", headers=b).json()

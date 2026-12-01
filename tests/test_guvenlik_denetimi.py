@@ -835,3 +835,20 @@ def test_kapali_kume_yanit_alanlari_semada_enum(istemci):
     baglam = semalar["BaglamYaniti"]["properties"]
     assert set(baglam["sinyal"]["enum"]) == {"dip", "ucuz", "pahali"}
     assert set(baglam["trend_yonu"]["enum"]) == {"dusuyor", "yukseliyor", "sabit"}
+
+
+def test_dolu_sayac_uydurma_anahtarlarla_tahliye_edilemez():
+    """Sözlük dolunca önce limiti DOLMAMIŞ anahtarlar atılır. Yalnızca "en
+    eski" atılsaydı saldırgan uydurma anahtarlarla hedefin dolmuş sayacını
+    sildirip freni sıfırlayabilirdi."""
+    from keepmoney.api.koruma import HizSinirlayici
+
+    s = HizSinirlayici(2, 300, azami_anahtar=5)
+    s.kaydet("kurban")
+    s.kaydet("kurban")
+    assert s.asildi_mi("kurban")
+
+    for i in range(20):
+        s.kaydet(f"uydurma-{i}")
+
+    assert s.asildi_mi("kurban"), "dolmuş sayaç tahliyeyle sıfırlandı"

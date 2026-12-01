@@ -343,6 +343,94 @@ def test_guvenli_yonlendirme_zinciri_izlenir(sunucu, cekici, yasak_yollar):
     assert "/resim.png" in _Islemci.ulasan    # taban = son adres
 
 
+# ── WebSocket: `context.route` onları GÖRMEZ ─────────────────────
+# Sayfa `ws://` ile iç ağa bağlanabiliyordu.
+#
+# TEST NOTU (ölçüldü): Chromium'un kendi Local Network Access (LNA) denetimi
+# loopback'e WebSocket'i `ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS` ile
+# kesiyor — süzgeç `route.fetch` + `fulfill` yaptığı için belgenin adres
+# uzayı bilinmiyor ve sayfa "yerel" sayılmıyor. Süzgeç yokken de test hiçbir
+# şey kanıtlamazdı (her iki bağlantı da LNA'ya takılır). Bu yüzden testte
+# LNA izni verilip YALNIZCA bizim süzgecimiz sınanıyor. LNA'ya üretimde
+# güvenilmez: Chromium politikasıdır, sürümle değişebilir, izin istenebilir.
+
+@pytest.fixture
+def ws_sunucu():
+    """Yerel yankı WebSocket sunucusu. Dönen: (port, ulaşan yollar)."""
+    sunucu_mod = pytest.importorskip("websockets.sync.server")
+    ulasan: list[str] = []
+
+    def isle(baglanti):
+        ulasan.append(baglanti.request.path)
+        try:
+            for mesaj in baglanti:
+                baglanti.send(f"yanit:{mesaj}")
+        except Exception:
+            pass
+
+    s = sunucu_mod.serve(isle, "127.0.0.1", 0)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s.socket.getsockname()[1], ulasan
+    s.shutdown()
+
+
+def test_websocket_yasak_hedefe_baglanmaz_guvenliye_baglanir(
+        sunucu, cekici, yasak_yollar, ws_sunucu):
+    port, ulasan = ws_sunucu
+    _Islemci.sayfalar["/ws"] = f"""<html><body>
+<div id="guvenli">bekliyor</div><div id="yasak">bekliyor</div>
+<script>
+function dene(yol, ad) {{
+  const s = new WebSocket("ws://127.0.0.1:{port}" + yol);
+  const yaz = t => document.getElementById(ad).textContent = t;
+  s.onopen = () => s.send("merhaba");
+  s.onmessage = e => yaz("mesaj=" + e.data);
+  s.onclose = () => yaz(document.getElementById(ad).textContent + " kapandi");
+}}
+dene("/guvenli", "guvenli");
+dene("/yasak-ws", "yasak");
+</script></body></html>"""
+    # Tarayıcıyı ısıt (bağlam ilk çekimde oluşuyor), sonra LNA iznini ver.
+    assert cekici._playwright(f"{sunucu}/js", {"render": True,
+                                                "bekleme_sn": 0}).html
+    cekici._sayfa.context.grant_permissions(["local-network-access"])
+
+    cekim = cekici._playwright(f"{sunucu}/ws", {"render": True, "bekleme_sn": 2})
+
+    assert cekim.html, cekim.hata
+    assert "/yasak-ws" not in ulasan, f"yasak hedefe bağlanıldı: {ulasan}"
+    assert ulasan == ["/guvenli"]
+    assert "mesaj=yanit:merhaba" in cekim.html        # iki yönde akıyor
+    assert '<div id="yasak">' in cekim.html
+    yasak = cekim.html.split('<div id="yasak">')[1].split("</div>")[0]
+    assert "yanit" not in yasak and "kapandi" in yasak, yasak
+
+
+# ── Medya: fiyat için gereksiz, belleğe tamamen iner ────────────
+# Süzgeç her isteği `route.fetch` ile alıyor ve Playwright gövdeyi TAMAMEN
+# tamponluyor (akış/aralık isteği yok). Bir ürün videosu yüzlerce MB demek.
+
+def test_medya_istegi_sunucuya_gitmez_sayfa_yuklenir(sunucu, cekici,
+                                                     yerel_ag_serbest):
+    _Islemci.sayfalar.update({
+        "/medyali": "<html><body>urun sayfasi"
+                    "<video src='/tanitim.mp4' preload='auto' autoplay muted>"
+                    "</video><audio src='/ses.mp3' preload='auto'></audio>"
+                    "<img src='/resim.png'></body></html>",
+        "/tanitim.mp4": "x" * 1000,
+        "/ses.mp3": "x" * 1000,
+        "/resim.png": "x",
+    })
+
+    cekim = cekici._playwright(f"{sunucu}/medyali",
+                               {"render": True, "bekleme_sn": 1})
+
+    assert "urun sayfasi" in (cekim.html or ""), cekim.hata
+    assert "/resim.png" in _Islemci.ulasan          # görsel davranışı aynı
+    assert "/tanitim.mp4" not in _Islemci.ulasan, _Islemci.ulasan
+    assert "/ses.mp3" not in _Islemci.ulasan, _Islemci.ulasan
+
+
 # ── Ayar gerçekten uygulanıyor mu? ──────────────────────────────
 
 def test_sistem_chromiumu_kullaniliyor(cekici, sunucu, yerel_ag_serbest):

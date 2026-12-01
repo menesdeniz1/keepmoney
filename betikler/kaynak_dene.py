@@ -93,8 +93,11 @@ def _bagimlilik_uyarisi(hata: ImportError, windows: bool | None = None,
                     / ".venv").is_dir()
 
     if windows:
-        etkinlestir = r".\.venv\Scripts\Activate.ps1"
-        kur = f"py -3 -m venv .venv ; {etkinlestir} ; pip install -r requirements.txt"
+        # `Activate.ps1` PowerShell yürütme politikasına takılır (bkz.
+        # kurulum.py); sanal ortamın Python'unu doğrudan çağırmak takılmaz.
+        etkinlestir = r".venv\Scripts\python.exe betikler\kaynak_dene.py ..."
+        kur = (r"py -3 -m venv .venv ; "
+               r".venv\Scripts\python.exe -m pip install -r requirements.txt")
     else:
         etkinlestir = "source .venv/bin/activate"
         kur = f"python3 -m venv .venv && {etkinlestir} && pip install -r requirements.txt"
@@ -103,7 +106,7 @@ def _bagimlilik_uyarisi(hata: ImportError, windows: bool | None = None,
             else f"  {kur}")
     return (
         f"\nBağımlılık eksik: {hata}\n\n"
-        + ("Sanal ortam var ama ETKİN DEĞİL. Önce onu etkinleştir:\n"
+        + ("Sanal ortam var ama ETKİN DEĞİL. Şunu çalıştır:\n"
            if venv_var else
            "Sanal ortam kurulu değil. Kur ve bağımlılıkları yükle:\n")
         + adim

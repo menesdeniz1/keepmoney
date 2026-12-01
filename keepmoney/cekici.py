@@ -22,7 +22,7 @@ import re
 import time
 from dataclasses import dataclass, replace
 from typing import Protocol
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from .aglar import (
     MAKS_GOVDE_BAYT,
@@ -313,7 +313,11 @@ class _IstekSuzgeci:
     def _suz(self, route) -> None:
         istek = route.request
         url = istek.url
-        if not guvenli_mi(url):
+        # MEDYA HİÇ GETİRİLMEZ. `route.fetch` gövdeyi TAMAMEN tamponluyor
+        # (akış/aralık isteği yok) ve Playwright API'sinde boyut sınırı yok:
+        # tek bir ürün videosu yüzlerce MB'yi belleğe indirirdi. Fiyat okumak
+        # için video/ses gerekmez. Görsel/css/js/font etkilenmez.
+        if istek.resource_type == "media" or not guvenli_mi(url):
             route.abort()
             return
         ana_belge = _ana_belge_mi(istek)
@@ -349,6 +353,65 @@ class _IstekSuzgeci:
         route.abort()                       # zincir sınırı aşıldı
 
 
+_WS_HTTP = {"ws": "http", "wss": "https"}
+
+
+def _ws_denetim_adresi(url: str) -> str | None:
+    """WebSocket adresinin kapıdan geçirilecek http(s) karşılığı.
+
+    Kapı yalnız http/https tanıyor; host/port/yol aynen korunur, yalnızca
+    şema eşlenir (ws→http, wss→https). Başka şema → None (güvensiz).
+    """
+    p = urlsplit(url)
+    sema = _WS_HTTP.get(p.scheme.lower())
+    return urlunsplit((sema, *p[1:])) if sema else None
+
+
+class _WebSocketSuzgeci:
+    """`context.route` WebSocket'leri GÖRMEZ; bunlar `route_web_socket` ile
+    ayrıca süzülür. Güvenli hedefte `connect_to_server()` → bağlantı normal
+    işler, mesajlar iki yönde akar.
+
+    Güvensiz hedefte `connect_to_server()` ÇAĞRILMAZ: Playwright bağlantıyı
+    taklit eder ve sunucuya HİÇ bağlanılmaz (ölçüldü: sunucu kaydı boş).
+    Kapatma İŞLEYİCİNİN İÇİNDE yapılamıyor — ÖLÇÜLDÜ: `ws.close()` orada
+    kilitleniyor ve sürücüyü bloke ediyor. Bu yüzden kapatma ertelenir:
+    sayfa ilk mesajı gönderdiğinde ya da `HttpCekici` gezinmeden sonra
+    `bekleyenleri_kapat` çağırdığında.
+
+    BİLİNEN SINIR (ölçüldü): dedicated Worker içinden açılan WebSocket'ler
+    `route_web_socket`e DÜŞMÜYOR (Worker'ın HTTP istekleri ise `context.route`a
+    düşüyor). Bu yol AÇIK kalıyor; Playwright API'si onu yakalamıyor.
+    """
+
+    def __init__(self) -> None:
+        self._bekleyen: list = []
+
+    def __call__(self, ws) -> None:
+        try:
+            adres = _ws_denetim_adresi(ws.url)
+            if adres is not None and guvenli_mi(adres):
+                ws.connect_to_server()
+                return
+        except Exception as e:
+            log.debug("WebSocket süzgeç hatası (%s): %s", type(e).__name__, e)
+        log.warning("Güvensiz WebSocket engellendi: %s", ws.url)
+        self._bekleyen.append(ws)
+        ws.on_message(lambda _m, ws=ws: self._kapat(ws))
+
+    def _kapat(self, ws) -> None:
+        if ws in self._bekleyen:
+            self._bekleyen.remove(ws)
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+    def bekleyenleri_kapat(self) -> None:
+        for ws in list(self._bekleyen):
+            self._kapat(ws)
+
+
 class HttpCekici:
     """Gerçek çekici. Ağır bağımlılıklar (cloudscraper, playwright) TEMBEL
     yüklenir — kurulu değillerse zincir sessizce kısalır, çökmez."""
@@ -360,6 +423,7 @@ class HttpCekici:
         self._sayfa = None
         self._gezinme = 0
         self._suzgec = _IstekSuzgeci(zaman_asimi * 1000)
+        self._ws_suzgec = _WebSocketSuzgeci()
 
     def cek(self, url: str, kural: dict | None = None) -> Cekim:
         """Zinciri sırayla dener, İŞE YARAR ilk yanıtı döndürür.
@@ -504,8 +568,12 @@ class HttpCekici:
             self._playwright_baslat(sync_playwright)
             self._gezinme += 1
             yanit = self._gez(url)
+            # Engellenen (taklit) WebSocket'leri kapat: işleyicinin içinde
+            # kapatılamıyor (bkz. `_WebSocketSuzgeci`).
+            self._ws_suzgec.bekleyenleri_kapat()
             self._sayfa.wait_for_timeout(int(kural.get("bekleme_sn", 2)) * 1000)
             self._fiyati_bekle(kural)
+            self._ws_suzgec.bekleyenleri_kapat()
             # EK SAVUNMA: süzgeç atlatılmış olsa bile iç ağdan gelen gövde
             # geri DÖNMEZ — son adres ve tarayıcının izlediği yönlendirme
             # zinciri de kapıdan geçer.
@@ -631,6 +699,8 @@ class HttpCekici:
             # popup'lar (window.open) da kapsansın; sayfa açılmadan ÖNCE
             # kurulur ki ilk istek de süzülsün.
             baglam.route("**/*", self._suzgec)
+            # WebSocket'ler `route`a HİÇ düşmez — ayrı süzgeç (ölçüldü).
+            baglam.route_web_socket("**/*", self._ws_suzgec)
             sayfa = baglam.new_page()
             sayfa.add_init_script(
                 "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")

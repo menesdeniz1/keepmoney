@@ -637,7 +637,8 @@ def test_bagimlilik_uyarisi_windowsta_windows_komutu_verir():
     """`source` ve `python3` Windows'ta YOK; yanlış komut vermek işe yaramaz."""
     metin = kd._bagimlilik_uyarisi(ImportError("No module named 'yaml'"),
                                    windows=True, venv_var=True)
-    assert r".venv\Scripts\Activate.ps1" in metin
+    assert r".venv\Scripts\python.exe" in metin
+    assert "Activate.ps1" not in metin, "yürütme politikasına takılan komut önerilmemeli"
     assert "source " not in metin
 
 

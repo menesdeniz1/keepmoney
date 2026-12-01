@@ -115,6 +115,15 @@ class HizSinirlayici:
         sinir = simdi - self.pencere_sn
         for anahtar in [a for a, k in self._olaylar.items() if k[-1] < sinir]:
             del self._olaylar[anahtar]
+        # Hâlâ doluysa en eskiler atılır — ama ÖNCE limiti dolmamış olanlar.
+        # Yalnızca "en eski" atılsaydı, çok IP'li bir saldırgan 10.000 uydurma
+        # anahtarla sözlüğü doldurup hedef hesabın DOLMUŞ sayacını sildirir,
+        # böylece freni sıfırlayıp denemeye devam ederdi.
+        fazla = len(self._olaylar) - self.azami_anahtar + 1
+        if fazla > 0:
+            dolmamis = [a for a, k in self._olaylar.items() if len(k) < self.limit]
+            for anahtar in dolmamis[:fazla]:
+                del self._olaylar[anahtar]
         while len(self._olaylar) >= self.azami_anahtar:
             del self._olaylar[next(iter(self._olaylar))]
 

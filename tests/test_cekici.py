@@ -327,6 +327,9 @@ class _SahteBaglam:
     def route(self, desen, isleyici):
         self.rotalar.append((desen, isleyici))
 
+    def route_web_socket(self, desen, isleyici):
+        self.rotalar.append(("ws", desen, isleyici))
+
     def new_page(self):
         return self.sayfa
 
@@ -398,7 +401,70 @@ def test_ssrf_suzgeci_baglam_duzeyinde_ve_service_worker_kapali():
     baglam = surucu.tarayici.baglamlar[0]
     assert baglam.secenekler.get("service_workers") == "block"
     assert ("**/*", c._suzgec) in baglam.rotalar
+    assert ("ws", "**/*", c._ws_suzgec) in baglam.rotalar
     assert c._sayfa is baglam.sayfa
+
+
+# ── WebSocket süzgeci (sahte nesne, tarayıcısız) ─────────────────
+
+class _SahteWs:
+    def __init__(self, url):
+        self.url = url
+        self.baglandi = self.kapandi = False
+        self._mesaj = None
+
+    def connect_to_server(self):
+        self.baglandi = True
+
+    def on_message(self, isleyici):
+        self._mesaj = isleyici
+
+    def close(self, **kw):
+        self.kapandi = True
+
+
+@pytest.mark.parametrize("url", ["ws://magaza.com/canli",
+                                 "wss://magaza.com:8443/canli?x=1"])
+def test_ws_suzgeci_guvenli_hedefe_baglanir(url):
+    from keepmoney.cekici import _WebSocketSuzgeci
+
+    ws = _SahteWs(url)
+    _WebSocketSuzgeci()(ws)
+    assert ws.baglandi and not ws.kapandi
+
+
+@pytest.mark.parametrize("url", ["ws://169.254.169.254/latest/",
+                                 "wss://127.0.0.1:6379/",
+                                 "ws://[::1]/", "ftp://magaza.com/"])
+def test_ws_suzgeci_ic_aga_hic_baglanmaz_ve_kapatir(url):
+    """Kapatma işleyicinin İÇİNDE yapılmaz (gerçek Chromium'da kilitleniyor);
+    ilk mesajda ya da `bekleyenleri_kapat` ile yapılır."""
+    from keepmoney.cekici import _WebSocketSuzgeci
+
+    s = _WebSocketSuzgeci()
+    ws = _SahteWs(url)
+    s(ws)
+    assert not ws.baglandi
+    assert not ws.kapandi                     # işleyici içinde DEĞİL
+    s.bekleyenleri_kapat()
+    assert ws.kapandi
+
+
+def test_ws_suzgeci_engellenen_baglanti_ilk_mesajda_kapanir():
+    from keepmoney.cekici import _WebSocketSuzgeci
+
+    ws = _SahteWs("ws://10.0.0.5/")
+    _WebSocketSuzgeci()(ws)
+    ws._mesaj("merhaba")
+    assert ws.kapandi and not ws.baglandi
+
+
+def test_ws_denetim_adresi_yalnizca_semayi_esler():
+    from keepmoney.cekici import _ws_denetim_adresi
+
+    assert _ws_denetim_adresi("wss://a.com:8443/y?q=1") == "https://a.com:8443/y?q=1"
+    assert _ws_denetim_adresi("WS://a.com/") == "http://a.com/"
+    assert _ws_denetim_adresi("http://a.com/") is None
 
 
 # ── İstek süzgeci: yönlendirme adımları (sahte route, tarayıcısız) ──
@@ -406,8 +472,9 @@ def test_ssrf_suzgeci_baglam_duzeyinde_ve_service_worker_kapali():
 # süzgecin KARAR mantığı hızlıca sınanıyor.
 
 class _SahteIstek:
-    def __init__(self, url, ana_belge=False, method="GET"):
+    def __init__(self, url, ana_belge=False, method="GET", tur="image"):
         self.url, self.method, self._ana = url, method, ana_belge
+        self.resource_type = "document" if ana_belge else tur
         self.frame = type("F", (), {"parent_frame": None if ana_belge
                                     else object()})()
 
@@ -441,6 +508,15 @@ def test_suzgec_ic_aga_dogrudan_istegi_hic_getirmez():
     from keepmoney.cekici import _IstekSuzgeci
 
     r = _SahteRota(_SahteIstek("http://169.254.169.254/x"), {})
+    _IstekSuzgeci(1000)(r)
+    assert r.sonuc[0] == "abort" and r.getirilen == []
+
+
+def test_suzgec_medyayi_hic_getirmez():
+    """`route.fetch` gövdeyi tamamen tamponluyor; video belleğe inmesin."""
+    from keepmoney.cekici import _IstekSuzgeci
+
+    r = _SahteRota(_SahteIstek("https://magaza.com/v.mp4", tur="media"), {})
     _IstekSuzgeci(1000)(r)
     assert r.sonuc[0] == "abort" and r.getirilen == []
 
