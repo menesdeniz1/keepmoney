@@ -2,9 +2,16 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useHepsiOkundu, useUyarilar } from '../api/kancalar'
+import SorguHatasi from '../bilesenler/SorguHatasi'
 import UyariKarti from '../bilesenler/UyariKarti'
 import { GRUP_BASLIGI, uyarilariGrupla } from '../yardimcilar/uyariGruplama'
-import { SUZGEC_SECENEKLERI, suzgeciCoz, type UyariSuzgeci } from '../yardimcilar/uyariSuzgecleri'
+import { uyariSayfalariniBirlestir, watchIdCoz } from '../yardimcilar/uyariSayfalari'
+import {
+  SUZGEC_SECENEKLERI,
+  suzgecDaraltiyorMu,
+  suzgeciCoz,
+  type UyariSuzgeci,
+} from '../yardimcilar/uyariSuzgecleri'
 
 export default function Uyarilar() {
   const [suzgec, setSuzgec] = useState<UyariSuzgeci>('tumu')
@@ -12,35 +19,47 @@ export default function Uyarilar() {
   // BACKLOG G2 — "Ürüne göre daraltma": İzleme Detayı'ndan `?watch_id=`
   // ile gelinir. URL'de yaşıyor (bileşen state'inde değil) — sayfa
   // yenilense ya da bağlantı paylaşılsa bile daraltma korunur.
-  const watchIdParam = searchParams.get('watch_id')
-  const watchId = watchIdParam ? Number(watchIdParam) : null
+  // Geçersiz değer (`?watch_id=abc`) yok sayılır — bkz. `watchIdCoz`.
+  const watchId = watchIdCoz(searchParams.get('watch_id'))
 
   const { tur, sadeceOkunmamis } = suzgeciCoz(suzgec)
   const {
     data,
     isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isFetchNextPageError,
   } = useUyarilar({ sadeceOkunmamis, tur, watchId })
   const hepsi = useHepsiOkundu()
-  const uyarilar = data?.pages.flat()
+  const uyarilar = data ? uyariSayfalariniBirlestir(data.pages) : undefined
   const bolumler = uyarilariGrupla(uyarilar ?? [])
   const suzgecAktif = suzgec !== 'tumu' || watchId != null
+  // "Hepsini okundu işaretle" sunucuda süzgeçten BAĞIMSIZ çalışıyor
+  // (uç parametre almıyor). Tür/ürün süzgeci açıkken düğme, ekranda
+  // görünmeyen bildirimleri de okundu yapardı — o durumda gizlenir.
+  const hepsiDugmesiGorunur = !suzgecDaraltiyorMu(tur, watchId)
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Bildirimler</h1>
-        <button
-          onClick={() => hepsi.mutate()}
-          disabled={hepsi.isPending || !uyarilar?.some((u) => !u.okundu)}
-          className="text-sm text-slate-500 hover:underline
-                     disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Hepsini okundu işaretle
-        </button>
+        {hepsiDugmesiGorunur && (
+          <button
+            onClick={() => hepsi.mutate()}
+            disabled={hepsi.isPending || !uyarilar?.some((u) => !u.okundu)}
+            className="text-sm text-slate-500 hover:underline
+                       disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Hepsini okundu işaretle
+          </button>
+        )}
       </div>
+
 
       <div role="group" aria-label="Bildirimleri süz" className="flex flex-wrap gap-1.5">
         {SUZGEC_SECENEKLERI.map((s) => (
@@ -72,6 +91,17 @@ export default function Uyarilar() {
       </div>
 
       {isLoading && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+
+      {/* Sonraki sayfa düşerse eldeki liste kalır, "Tekrar dene" yalnızca
+          o sayfayı ister; ilk yükleme düştüyse tüm sorgu yeniden çekilir. */}
+      {isError && (
+        <SorguHatasi
+          hata={error}
+          onTekrar={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}
+          bekliyor={isFetching}
+          baslik={isFetchNextPageError ? 'Daha eski bildirimler yüklenemedi.' : 'Bildirimler yüklenemedi.'}
+        />
+      )}
 
       <div className="space-y-2">
         {/* BACKLOG G1 — SIRALAMA KORUNUR: `bolumler` yalnızca zaten sıralı

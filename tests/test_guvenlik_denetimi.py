@@ -503,3 +503,335 @@ def test_saglik_govdesi_503te_de_sebebi_soyluyor(db_kesintili):
     kesinti["var"] = True
     d = c.get("/saglik").json()
     assert set(d) == {"durum", "veritabani", "ortam"}
+
+
+# ══════════ 6. Giriş/sıfırlama freni: dağıtık deneme ve püskürtme ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): anahtar yalnızca `IP|eposta` idi. Yorum
+# "birçok IP'den tek hesaba saldırıyı da yavaşlatır" diyordu ama her IP ayrı
+# kovaya düştüğü için dağıtık deneme SINIRSIZDI; tek IP de binlerce farklı
+# e-postaya 8'er deneme yapabiliyordu (parola püskürtme).
+
+class _SahteIstek:
+    """`istemci_ip` için en küçük istek: yalnızca bağlanan adres."""
+
+    def __init__(self, ip: str):
+        from starlette.datastructures import Headers
+
+        self.client = type("C", (), {"host": ip})()
+        self.headers = Headers({})
+
+
+def _429_mu(fn, *a) -> bool:
+    from fastapi import HTTPException
+
+    try:
+        fn(*a)
+    except HTTPException as e:
+        return e.status_code == 429
+    return False
+
+
+def test_bircok_ipden_tek_hesaba_deneme_frenleniyor():
+    from keepmoney.api import koruma
+
+    limit = ayarlar().giris_limiti * koruma.HESAP_KOVASI_KATSAYISI
+    for i in range(limit):
+        istek = _SahteIstek(f"10.1.{i // 256}.{i % 256}")
+        assert not _429_mu(koruma.giris_denemesi_kontrol, istek, "kurban@ornek.com")
+        koruma.giris_basarisiz(istek, "kurban@ornek.com")
+
+    assert _429_mu(koruma.giris_denemesi_kontrol,
+                   _SahteIstek("198.51.100.200"), "KURBAN@ornek.com"), (
+        "her deneme farklı IP'den gelince hesap başına fren yok")
+
+
+def test_tek_ipden_parola_puskurtme_frenleniyor():
+    from keepmoney.api import koruma
+
+    istek = _SahteIstek("203.0.113.50")
+    limit = ayarlar().giris_limiti * koruma.IP_KOVASI_KATSAYISI
+    for i in range(limit):
+        assert not _429_mu(koruma.giris_denemesi_kontrol, istek, f"h{i}@ornek.com")
+        koruma.giris_basarisiz(istek, f"h{i}@ornek.com")
+
+    assert _429_mu(koruma.giris_denemesi_kontrol, istek, "yeni@ornek.com"), (
+        "tek IP her denemede farklı hesaba giderek frenden kaçıyor")
+
+
+def test_basarili_giris_yalniz_kendi_bilesik_kovasini_sifirlar():
+    """Bir IP'den doğru parola, başka IP'lerden gelen denemelerin hesap
+    kovasını SİLMEMELİ — yoksa saldırgan, kurbanın girişini bekleyerek
+    dağıtık denemenin sayacını temizletmiş olurdu."""
+    from keepmoney.api import koruma
+
+    limit = ayarlar().giris_limiti * koruma.HESAP_KOVASI_KATSAYISI
+    for i in range(limit):
+        koruma.giris_basarisiz(_SahteIstek(f"10.2.0.{i}"), "k@ornek.com")
+    koruma.giris_basarili(_SahteIstek("10.2.0.0"), "k@ornek.com")
+    assert _429_mu(koruma.giris_denemesi_kontrol,
+                   _SahteIstek("10.9.9.9"), "k@ornek.com")
+
+
+def test_sifirlama_istegi_bircok_ipden_tek_adrese_frenleniyor():
+    """E-posta bombardımanı: her istek farklı IP'den gelse bile tek kutuya
+    sınırsız bağlantı gönderilmemeli."""
+    from keepmoney.api import koruma
+
+    limit = ayarlar().sifirlama_limiti * koruma.HESAP_KOVASI_KATSAYISI
+    for i in range(limit):
+        assert not _429_mu(koruma.sifirlama_kontrol,
+                           _SahteIstek(f"10.3.0.{i}"), "kutu@ornek.com")
+    assert _429_mu(koruma.sifirlama_kontrol,
+                   _SahteIstek("10.3.1.1"), "kutu@ornek.com")
+
+
+def test_sifirlama_istegi_tek_ipden_bircok_adrese_frenleniyor():
+    from keepmoney.api import koruma
+
+    istek = _SahteIstek("203.0.113.60")
+    limit = ayarlar().sifirlama_limiti * koruma.IP_KOVASI_KATSAYISI
+    for i in range(limit):
+        assert not _429_mu(koruma.sifirlama_kontrol, istek, f"s{i}@ornek.com")
+    assert _429_mu(koruma.sifirlama_kontrol, istek, "son@ornek.com")
+
+
+# ══════════ 7. Hız sınırlayıcı belleği sınırsız büyüyordu ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): `defaultdict` yüzünden yalnızca `asildi_mi`
+# bile kayıt açıyordu ve boşalan kuyruk hiç silinmiyordu — 100.000 farklı
+# e-postayla gelen kimliksiz istek 100.000 kalıcı kayıt bırakıyordu.
+
+@pytest.fixture
+def sahte_saat(monkeypatch):
+    from types import SimpleNamespace
+
+    from keepmoney.api import koruma
+
+    an = [1000.0]
+    monkeypatch.setattr(koruma, "time", SimpleNamespace(monotonic=lambda: an[0]))
+    return an
+
+
+def test_kontrol_anahtar_olusturmuyor():
+    from keepmoney.api.koruma import HizSinirlayici
+
+    s = HizSinirlayici(3, 60)
+    for i in range(1000):
+        assert s.asildi_mi(f"yok{i}") is False
+    assert len(s._olaylar) == 0
+
+
+def test_bosalan_kuyruk_siliniyor(sahte_saat):
+    from keepmoney.api.koruma import HizSinirlayici
+
+    s = HizSinirlayici(3, 60)
+    s.kaydet("a")
+    sahte_saat[0] += 61
+    assert s.asildi_mi("a") is False
+    assert "a" not in s._olaylar
+
+
+def test_anahtar_sayisi_ust_sinirli(sahte_saat):
+    from keepmoney.api.koruma import HizSinirlayici
+
+    s = HizSinirlayici(3, 60, azami_anahtar=100)
+    for i in range(1000):
+        s.kaydet(f"k{i}")
+    assert len(s._olaylar) <= 100
+    # Doluyken EN ESKİ atılır, en yeni korunur.
+    assert "k999" in s._olaylar
+    assert "k0" not in s._olaylar
+
+
+def test_dolunca_once_suresi_dolanlar_supuruluyor(sahte_saat):
+    from keepmoney.api.koruma import HizSinirlayici
+
+    s = HizSinirlayici(3, 60, azami_anahtar=100)
+    for i in range(100):
+        s.kaydet(f"eski{i}")
+    sahte_saat[0] += 30
+    s.kaydet("taze")               # dolu, süresi dolan yok → en eski atılır
+    assert "taze" in s._olaylar and "eski0" not in s._olaylar
+    sahte_saat[0] += 31            # eskilerin hepsi pencere dışında
+    s.kaydet("yeni")
+    assert set(s._olaylar) == {"taze", "yeni"}
+
+
+# ══════════ 8. Olmayan kullanıcıda bcrypt çalışmıyordu ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): var olan hesaba yanlış parola ≈187 ms, olmayan
+# hesaba ≈4 ms. Aynı hata mesajına rağmen süre farkı hesabın varlığını
+# söylüyordu (zamanlama ile hesap numaralandırma).
+
+def test_olmayan_kullanicida_da_parola_dogrulaniyor(db, monkeypatch):
+    cagrilar = []
+    gercek = ksvc.parola_dogrula
+
+    def casus(parola, hash_):
+        cagrilar.append(hash_)
+        return gercek(parola, hash_)
+
+    monkeypatch.setattr(ksvc, "parola_dogrula", casus)
+    with pytest.raises(ksvc.KimlikHatasi, match="E-posta veya parola hatalı"):
+        ksvc.giris(db, "hic-olmayan@ornek.com", "parola1234")
+    assert cagrilar == [ksvc._SAHTE_HASH], (
+        "kullanıcı yokken bcrypt çalışmadı — süre farkı hesabı ele veriyor")
+
+
+# ══════════ 9. Hesap silme ucunda parola deneme freni yoktu ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): oturumu ele geçiren biri `DELETE /api/auth/hesap`
+# ile sınırsız parola deneyebiliyordu — 20 yanlış denemede tek 429 yok.
+
+def test_hesap_silmede_parola_denemesi_frenleniyor(istemci, db):
+    b = kayit_ol(istemci, "sil@ornek.com", "parola1234")
+    limit = ayarlar().giris_limiti
+    for i in range(limit):
+        y = istemci.request("DELETE", "/api/auth/hesap", headers=b,
+                            json={"parola": f"yanlis{i}"})
+        assert y.status_code == 403
+    y = istemci.request("DELETE", "/api/auth/hesap", headers=b,
+                        json={"parola": "parola1234"})
+    assert y.status_code == 429
+    assert "Retry-After" in y.headers
+    assert db.query(User).count() == 1
+
+
+def test_hesap_silme_freni_dogru_parolayla_sifirlaniyor():
+    from keepmoney.api import koruma
+
+    limit = ayarlar().giris_limiti
+    for _ in range(limit - 1):
+        koruma.hesap_silme_basarisiz(7)
+    koruma.hesap_silme_basarili(7)
+    for _ in range(limit - 1):
+        koruma.hesap_silme_basarisiz(7)
+    assert not _429_mu(koruma.hesap_silme_kontrol, 7)
+
+
+# ══════════ 10. Doğrulama e-postası sınırsız yeniden gönderiliyordu ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): 15 çağrı → 15 e-posta. SMTP kotası ve
+# gönderen itibarı oturumu olan herkesin elindeydi.
+
+def test_dogrulama_yeniden_gonderme_sinirli(istemci, monkeypatch):
+    from keepmoney.api import koruma
+    from keepmoney.api.rotalar import auth as auth_rota
+
+    giden = []
+    monkeypatch.setattr(auth_rota, "_dogrulama_epostasi",
+                        lambda alici, token: giden.append(alici))
+    b = kayit_ol(istemci, "dogrula@ornek.com")
+    giden.clear()
+
+    kodlar = [istemci.post("/api/auth/eposta/dogrulama-gonder",
+                           headers=b).status_code for _ in range(6)]
+    limit = koruma.DOGRULAMA_LIMITI
+    assert kodlar == [202] * limit + [429] * (6 - limit)
+    assert len(giden) == limit
+
+
+# ══════════ 11. Üretimde API belgeleri açıktı ══════════
+
+def test_uretimde_api_belgeleri_kapali(monkeypatch, ayar_sifirla):
+    monkeypatch.setenv("KEEPMONEY_ORTAM", "uretim")
+    monkeypatch.setenv("KEEPMONEY_CORS_KAYNAKLARI", "https://ornek.test")
+    ayarlar.cache_clear()
+    c = TestClient(uygulama_olustur())
+    for yol in ("/docs", "/redoc", "/openapi.json"):
+        y = c.get(yol)
+        assert y.status_code == 404, f"{yol} üretimde açık ({y.status_code})"
+
+
+def test_gelistirmede_api_belgeleri_acik(istemci):
+    for yol in ("/docs", "/redoc", "/openapi.json"):
+        assert istemci.get(yol).status_code == 200, yol
+
+
+# ══════════ 12. X-Request-ID doğrulanmadan yansıtılıyordu ══════════
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): 4000 karakterlik başlık log bağlamına, yanıt
+# başlığına ve 500 gövdesine aynen giriyordu.
+
+@pytest.mark.parametrize("deger", ["a" * 4000, "<script>x</script>",
+                                   "kimlik boslukla", "a" * 65],
+                         ids=["4000_karakter", "isaretleme", "bosluklu",
+                              "65_karakter"])
+def test_gecersiz_istek_kimligi_yok_sayiliyor(istemci, deger):
+    import re
+
+    y = istemci.get("/saglik", headers={"X-Request-ID": deger})
+    gelen = y.headers["X-Request-ID"]
+    assert gelen != deger
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", gelen)
+
+
+def test_gecerli_istek_kimligi_korunuyor(istemci):
+    deger = "Ab_9-" + "x" * 59            # tam 64 karakter
+    y = istemci.get("/saglik", headers={"X-Request-ID": deger})
+    assert y.headers["X-Request-ID"] == deger
+
+
+# ══════════ 13. Şema sınırları ══════════
+
+def test_set_sablonu_uzunluk_sinirli(istemci):
+    b = kayit_ol(istemci, "sablon@ornek.com")
+    y = istemci.post("/api/setler", headers=b,
+                     json={"ad": "s", "sablon": "x" * 1_000_000})
+    assert y.status_code == 422
+    y = istemci.post("/api/setler", headers=b, json={"ad": "s", "sablon": "x" * 65})
+    assert y.status_code == 422
+    y = istemci.post("/api/setler", headers=b, json={"ad": "s", "sablon": "pc_toplama"})
+    assert y.status_code == 201
+    y = istemci.patch(f"/api/setler/{y.json()['id']}", headers=b,
+                      json={"sablon": "x" * 65})
+    assert y.status_code == 422
+
+
+def test_set_idler_adet_sinirli(istemci):
+    b = kayit_ol(istemci, "setidler@ornek.com")
+    y = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a",
+                           "set_idler": list(range(1, 102))})
+    assert y.status_code == 422
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/b"}).json()["id"]
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b,
+                      json={"set_idler": list(range(1, 102))})
+    assert y.status_code == 422
+
+
+@pytest.mark.parametrize("alan", ["hedef_fiyat", "acil_fiyat", "kilitli_fiyat"])
+@pytest.mark.parametrize("deger", ["Infinity", "NaN"])
+def test_izleme_fiyatinda_sonsuz_ve_nan_reddediliyor(istemci, alan, deger):
+    b = kayit_ol(istemci, "inf@ornek.com")
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/c"}).json()["id"]
+    y = istemci.patch(f"/api/izlemeler/{i}",
+                      headers={**b, "Content-Type": "application/json"},
+                      content=f'{{"{alan}": {deger}}}')
+    assert y.status_code == 422, f"{alan}={deger} → {y.status_code}"
+
+
+@pytest.mark.parametrize("deger", ["Infinity", "NaN"])
+def test_set_butcesi_ve_yeni_izleme_fiyatinda_sonsuz_reddediliyor(istemci, deger):
+    b = kayit_ol(istemci, "butce@ornek.com")
+    y = istemci.post("/api/setler",
+                     headers={**b, "Content-Type": "application/json"},
+                     content=f'{{"ad": "s", "hedef_butce": {deger}}}')
+    assert y.status_code == 422
+    y = istemci.post("/api/izlemeler",
+                     headers={**b, "Content-Type": "application/json"},
+                     content=f'{{"url": "https://magaza.com/d", "hedef_fiyat": {deger}}}')
+    assert y.status_code == 422
+
+
+def test_kapali_kume_yanit_alanlari_semada_enum(istemci):
+    """Arayüz bu alanlarla dallanıyor; sözleşmede kapalı küme olmalı."""
+    semalar = istemci.get("/openapi.json").json()["components"]["schemas"]
+    assert set(semalar["UyariYaniti"]["properties"]["tur"]["enum"]) == {
+        "HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM", "SET_HEDEF", "KAYNAK_BOZUK"}
+    baglam = semalar["BaglamYaniti"]["properties"]
+    assert set(baglam["sinyal"]["enum"]) == {"dip", "ucuz", "pahali"}
+    assert set(baglam["trend_yonu"]["enum"]) == {"dusuyor", "yukseliyor", "sabit"}

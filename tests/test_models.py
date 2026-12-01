@@ -172,3 +172,21 @@ def test_alert_kaydi(db):
     db.commit()
     a = db.query(Alert).one()
     assert a.okundu is False
+
+
+@pytest.mark.parametrize("tablo,sutun", [
+    ("watches", "product_id"),
+    ("sources", "product_id"),
+    ("watch_sets", "user_id"),
+    ("set_uyeleri", "set_id"),
+    ("alerts", "watch_id"),
+])
+def test_yabanci_anahtar_sutunu_indeksle_basliyor(tablo, sutun):
+    """Bu sütunlarla arama yapan sorgular (ürün → izleyenler, set → üyeler,
+    izleme silinince ON DELETE SET NULL taraması) tam tablo taramasına
+    düşmesin. Bileşik bir indeks/birincil anahtar bu sütunla BAŞLIYORSA o da
+    yeter; ortada olması yetmez (`uix_watch_user_product` `user_id` ile,
+    `set_uyeleri`nin birincil anahtarı `watch_id` ile başlıyor)."""
+    t = Base.metadata.tables[tablo]
+    basliyor = [i.name for i in t.indexes if next(iter(i.columns)).name == sutun]
+    assert basliyor, f"{tablo}.{sutun} ile başlayan indeks yok"

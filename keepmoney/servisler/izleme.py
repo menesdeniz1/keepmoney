@@ -6,11 +6,13 @@ fonksiyonları Telegram botu da çağıracak — kural iki yerde yazılmasın di
 """
 from __future__ import annotations
 
+import math
 import re
 from datetime import timedelta
 from urllib.parse import urlparse, urlunparse
 
 from sqlalchemy import case
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from .. import aglar, analiz, siteler
@@ -60,6 +62,13 @@ class IzlemeHatasi(Exception):
 
 class KotaDoldu(IzlemeHatasi):
     pass
+
+
+class GecersizDeger(IzlemeHatasi):
+    """Kayıt VAR ama verilen değer kurala uymuyor (sınır dışı fiyat/yüzde,
+    hedefsiz acil). `IzlemeHatasi`nın alt sınıfı: mevcut `except` blokları
+    çalışmaya devam eder; PATCH rotası ise bunu "bulunamadı"dan (404)
+    ayırıp 400 döner — yanlış değere "böyle bir izleme yok" demek yanıltıcı."""
 
 
 def url_normalize(ham: str) -> str:
@@ -176,6 +185,26 @@ def _urun_adi_uret(url: str) -> str:
     return (ad[:80] or p.netloc) if ad else p.netloc
 
 
+def _kayit_noktasi(db: Session):
+    """`db.begin_nested()` — SQLite'ta dış işlemin GERÇEKTEN açık olduğu
+    garanti edilerek.
+
+    ÖLÇÜLDÜ: pysqlite (eski işlem kipi) `BEGIN`i yalnızca INSERT/UPDATE/
+    DELETE'ten hemen önce gönderiyor. İstekteki İLK yazma bir SAVEPOINT ise
+    SQLite onu kendi işlemi sayıyor ve `RELEASE` o işlemi COMMIT ediyor:
+    yeni link + geçersiz set ile yapılan bir `ekle` hata verdiği hâlde
+    ürün ve kaynak satırları veritabanında kalıyordu (rota commit etmeden
+    kapattığı hâlde). Dış işlemi elle açmak bunu engelliyor. PostgreSQL'de
+    işlem zaten ilk sorguyla açılıyor; orada bu adım atlanır.
+    """
+    baglanti = db.connection()
+    if baglanti.dialect.name == "sqlite":
+        ham = baglanti.connection.dbapi_connection
+        if ham is not None and not ham.in_transaction:
+            baglanti.exec_driver_sql("BEGIN")
+    return db.begin_nested()
+
+
 def kaynak_bul_veya_olustur(db: Session, url: str) -> Source:
     """URL'yi küresel kaynak tablosuna bağlar; yoksa ürünüyle birlikte kurar.
 
@@ -198,16 +227,29 @@ def kaynak_bul_veya_olustur(db: Session, url: str) -> Source:
     host = siteler.host_cikar(kanonik)
     kural = siteler.kural(kanonik)
 
-    urun = Product(ad=_urun_adi_uret(kanonik), ad_gecici=True, izleyen_sayisi=0)
-    db.add(urun)
-    db.flush()
+    # YARIŞ: aynı yeni linki aynı anda ekleyen iki istek de yukarıdaki
+    # sorgudan "yok" alır; ikincinin INSERT'i `sources.url` tekilliğine
+    # takılır. Eskiden IntegrityError yakalanmıyordu ve kullanıcı 500
+    # görüyordu. Ekleme bir SAVEPOINT içinde: ihlalde yalnızca bu adım
+    # (yarışı kaybedenin geçici ürünü dahil) geri alınır, kazananın
+    # kaynağı okunup normal akışa dönülür — aynı link aynı ürüne bağlanır.
+    try:
+        with _kayit_noktasi(db):
+            urun = Product(ad=_urun_adi_uret(kanonik), ad_gecici=True,
+                           izleyen_sayisi=0)
+            db.add(urun)
+            db.flush()
 
-    kaynak = Source(
-        product_id=urun.id, url=kanonik, host=host,
-        satici=kural.get("satici"), toplayici=bool(kural.get("toplayici")),
-    )
-    db.add(kaynak)
-    db.flush()
+            kaynak = Source(
+                product_id=urun.id, url=kanonik, host=host,
+                satici=kural.get("satici"), toplayici=bool(kural.get("toplayici")),
+            )
+            db.add(kaynak)
+            db.flush()
+    except IntegrityError:
+        kaynak = db.query(Source).filter(Source.url == kanonik).one_or_none()
+        if kaynak is None:
+            raise                 # tekillik dışı bir ihlal — yutulmamalı
     return kaynak
 
 
@@ -419,9 +461,70 @@ def _izleyen_sayaci(db: Session, urun_id: int, delta: int) -> None:
      .update({Product.izleyen_sayisi: yeni}, synchronize_session=False))
 
 
+# ── Değer sınırları — SERVİS katmanında ──
+#
+# Şemadaki (semalar.IzlemeGuncelleIstegi) `Field` sınırları yalnızca HTTP
+# yolunu korur; Telegram botu servisi doğrudan çağırıyor (bot/uygulama.py
+# `hs:`/`ss:`/`yz:`) ve şemadan hiç geçmiyor. Üstelik şema da yetmiyordu:
+# Python'un `json`u `Infinity`yi kabul ediyor, `gt=0` sonsuzu geçiriyor.
+# Sonuç: sonsuz/negatif hedef, 1-90 dışı yüzde, `timedelta`yı taşıran
+# susturma (OverflowError → 500). Sınırlar şemadakilerle AYNI tutulmalı.
+FIYAT_ALANLARI = ("hedef_fiyat", "acil_fiyat", "kilitli_fiyat")
+TAMSAYI_SINIRLARI = {
+    "dusus_yuzdesi": (1, 90),     # worker.py'nin yüzde kuralının aralığı
+    "sustur_gun": (0, 365),       # 0 = susturmayı kaldır
+    "yeniden_kur_gun": (0, 365),  # 0 = hiç yeniden kurma
+}
+
+
+def _degerleri_dogrula(alanlar: dict) -> None:
+    """Fiyatlar sonlu ve > 0 (kilitli fiyat ≥ 0: şema `ge=0` — bedelsiz
+    edinilmiş parça 0 ile kilitlenebilir), gün/yüzde alanları aralığında tam sayı olmalı.
+    `None` "temizle" anlamına geldiği için (PATCH semantiği) burada geçerli."""
+    for ad in FIYAT_ALANLARI:
+        deger = alanlar.get(ad)
+        if deger is None:
+            continue
+        gecerli = isinstance(deger, (int, float)) and not isinstance(deger, bool)
+        if gecerli:
+            try:
+                alt_sinir_dahil = ad == "kilitli_fiyat"
+                gecerli = math.isfinite(float(deger)) and (
+                    deger >= 0 if alt_sinir_dahil else deger > 0)
+            except OverflowError:         # float'a sığmayan dev tam sayı
+                gecerli = False
+        if not gecerli:
+            raise GecersizDeger(
+                f"Geçersiz {ad}: pozitif, sonlu bir sayı olmalı")
+    for ad, (alt, ust) in TAMSAYI_SINIRLARI.items():
+        deger = alanlar.get(ad)
+        if deger is None:
+            continue
+        if (isinstance(deger, bool) or not isinstance(deger, int)
+                or not alt <= deger <= ust):
+            raise GecersizDeger(
+                f"Geçersiz {ad}: {alt}-{ust} arasında bir tam sayı olmalı")
+
+
+def _acil_tutarliligi(hedef: float | None, acil: float | None) -> None:
+    """ACİL eşiği hedefin İÇİNDE bir eşiktir: acil varsa hedef de olmalı ve
+    acil ≤ hedef. worker.py ACİL için ayrı bir dal açmıyor ("acil her zaman
+    hedefin altında") — hedefsiz bir acil HİÇ tetiklenmez, hedefin üstündeki
+    bir acil ise hedefi deler. Bu varsayım eskiden hiçbir yerde zorlanmıyordu."""
+    if acil is None:
+        return
+    if hedef is None:
+        raise GecersizDeger("Acil fiyat için önce bir hedef fiyat koymalısın")
+    if acil > hedef:
+        raise GecersizDeger("Acil fiyat hedef fiyatın üstünde olamaz")
+
+
 def ekle(db: Session, kullanici: User, url: str,
          hedef_fiyat: float | None = None, acil_fiyat: float | None = None,
          set_idler: list[int] | None = None) -> Watch:
+    _degerleri_dogrula({"hedef_fiyat": hedef_fiyat, "acil_fiyat": acil_fiyat})
+    _acil_tutarliligi(hedef_fiyat, acil_fiyat)
+
     limit = ayarlar().kullanici_basina_izleme_limiti
     mevcut = db.query(Watch).filter(Watch.user_id == kullanici.id).count()
     if mevcut >= limit:
@@ -442,8 +545,26 @@ def ekle(db: Session, kullanici: User, url: str,
 
     w = Watch(user_id=kullanici.id, product_id=kaynak.product_id,
               hedef_fiyat=hedef_fiyat, acil_fiyat=acil_fiyat)
-    w.setler = setler
-    db.add(w)
+
+    # YARIŞ: aynı kullanıcının aynı ürünü iki kez (çift tıklama, bot + web)
+    # aynı anda eklemesi yukarıdaki `var_olan` kontrolünü ikisinde de geçer;
+    # ikincisi `uix_watch_user_product`a takılır. SAVEPOINT içinde ekleyip
+    # ihlali yakalıyoruz: sonuç tek başına gelen ikinci istekle AYNI —
+    # "zaten izliyorsun" (400), 500 değil. Sayaç artışı bu adımdan SONRA:
+    # kaybeden istek sayacı şişirmemeli.
+    try:
+        with _kayit_noktasi(db):
+            db.add(w)
+            w.setler = setler     # oturuma eklendikten SONRA (backref uyarısı)
+            db.flush()
+    except IntegrityError:
+        var_olan = (db.query(Watch)
+                    .filter(Watch.user_id == kullanici.id,
+                            Watch.product_id == kaynak.product_id)
+                    .one_or_none())
+        if var_olan is None:
+            raise                 # başka bir kısıt — yutulmamalı
+        raise IzlemeHatasi("Bu ürünü zaten izliyorsun") from None
 
     _izleyen_sayaci(db, kaynak.product_id, +1)
 
@@ -482,8 +603,36 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     o alana bilerek dokunduğu anlamına gelir. Bu yüzden `None` "dokunulmadı"
     değil, "temizle" demektir — eskiden ikisi ayırt edilemediği için hedef
     fiyat bir kez konduktan sonra API'den ASLA kaldırılamıyordu.
+
+    Değer sınırları ve ACİL tutarlılığı (bkz. `_degerleri_dogrula`,
+    `_acil_tutarliligi`) HİÇBİR alan yazılmadan önce denetlenir; ihlalde
+    `IzlemeHatasi` yükselir ve kayıt değişmez.
+
+    HEDEF TEMİZLENİRKEN ACİL DE TEMİZLENİR: `hedef_fiyat=None` gönderilip
+    `acil_fiyat` hiç gönderilmediyse acil eşik de kaldırılır. Hedefsiz bir
+    acil asla tetiklenmez; kullanıcının niyeti (bu ürün için fiyat eşiği
+    istemiyorum) açık olduğu için reddetmek yerine ikisi birlikte silinir.
+    Aynı istekte hedef `null` ve acil bir SAYI gönderilirse bu çelişkidir
+    ve reddedilir.
+
+    KİLİT: kilit açılınca (`kilitli=False`) `kilitli_fiyat` silinir —
+    kilitsiz izlemede anlamı yok ve kalsaydı yeniden kilitlemede eski fiyat
+    "sabitlenmiş" görünürdü. Kilitsizken kilitlenip fiyat verilmediyse o
+    anki güncel fiyat alınır; zaten kilitliyken tekrar `kilitli=True`
+    göndermek sabit fiyatı değiştirmez.
     """
     w = izleme_getir(db, kullanici, izleme_id)
+
+    _degerleri_dogrula(alanlar)
+    if ("hedef_fiyat" in alanlar and alanlar["hedef_fiyat"] is None
+            and "acil_fiyat" not in alanlar):
+        alanlar["acil_fiyat"] = None
+    if "hedef_fiyat" in alanlar or "acil_fiyat" in alanlar:
+        # Yalnızca eşiklerden birine dokunan istek denetlenir: tutarsız eski
+        # bir kayıt (bu kural gelmeden yazılmış) yüzünden "duraklat" ya da
+        # "sustur" gibi ilgisiz bir işlem reddedilmesin.
+        _acil_tutarliligi(alanlar.get("hedef_fiyat", w.hedef_fiyat),
+                          alanlar.get("acil_fiyat", w.acil_fiyat))
 
     # `sustur_gun` bir sütun değil, gün sayısından tarihe çevrilen bir komut.
     sustur_gun = alanlar.pop("sustur_gun", None)
@@ -508,10 +657,17 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
         w.setler = [_set_dogrula(db, kullanici, sid) for sid in istenen]
 
     eski_hedef = w.hedef_fiyat
+    eski_kilitli = bool(w.kilitli)
     alanlari_uygula(w, alanlar, GUNCELLENEBILIR, TEMIZLENEBILIR, IzlemeHatasi)
 
-    # Kilitlenirken fiyat verilmediyse güncel fiyatı sabitle
-    if w.kilitli and w.kilitli_fiyat is None and w.product:
+    if eski_kilitli and not w.kilitli:
+        # Kilit açıldı: sabit fiyatın anlamı kalmadı (bkz. docstring).
+        w.kilitli_fiyat = None
+    elif w.kilitli and w.product and (
+            w.kilitli_fiyat is None
+            or (not eski_kilitli and alanlar.get("kilitli_fiyat") is None)):
+        # Kilitlenirken fiyat verilmediyse O ANKİ güncel fiyatı sabitle —
+        # önceki bir kilitten kalmış değeri değil.
         w.kilitli_fiyat = w.product.guncel_fiyat
 
     # Hedef GERÇEKTEN değiştiyse bildirim geçmişi sıfırlanır: kullanıcı yeni

@@ -1,6 +1,7 @@
 """Kimlik use-case'leri: kayıt, giriş, Telegram bağlama."""
 from __future__ import annotations
 
+import secrets
 from datetime import timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +23,12 @@ from ..zaman import utc_simdi
 
 class KimlikHatasi(Exception):
     pass
+
+
+# Kullanıcı YOKKEN de bcrypt çalışsın diye karşılaştırılan sahte hash.
+# Modül yüklenirken BİR KEZ, rastgele bir parolayla üretilir (hiçbir girdi
+# onunla eşleşmez) ve gerçek hash'lerle aynı maliyet parametresini taşır.
+_SAHTE_HASH = parola_hashle(secrets.token_urlsafe(32))
 
 
 def _normalize(eposta: str) -> str:
@@ -59,9 +66,17 @@ def giris(db: Session, eposta: str, parola: str) -> str:
 
     Kullanıcı yoksa da parola yanlışsa da AYNI mesaj verilir — farklı mesaj,
     hangi e-postaların kayıtlı olduğunu sızdırır (kullanıcı numaralandırma).
+
+    SÜRE de aynı olmalı: kullanıcı yokken bcrypt hiç çalışmıyordu; var olan
+    hesaba yanlış parola ≈187 ms, olmayan hesaba ≈4 ms sürüyordu (ÖLÇÜLDÜ) —
+    aynı mesaja rağmen süre hesabı ele veriyordu. Kullanıcı yoksa parola
+    sabit sahte hash'e karşı doğrulanır ve sonuç yine "geçersiz"dir.
     """
     k = eposta_ile(db, eposta)
-    if k is None or not parola_dogrula(parola, k.password_hash):
+    if k is None:
+        parola_dogrula(parola, _SAHTE_HASH)
+        raise KimlikHatasi("E-posta veya parola hatalı")
+    if not parola_dogrula(parola, k.password_hash):
         raise KimlikHatasi("E-posta veya parola hatalı")
     return jwt_uret(k.id, k.oturum_surumu or 0)
 

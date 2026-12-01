@@ -18,7 +18,10 @@ class SahteYanit:
                  konum=None):
         self.status_code = kod
         self._govde = govde
-        self.headers = dict(basliklar or {})
+        # Gerçek yanıttaki gibi büyük/küçük harf duyarsız: düz `dict` ile
+        # `get_encoding_from_headers` başlığı hiç göremiyordu.
+        from requests.structures import CaseInsensitiveDict
+        self.headers = CaseInsensitiveDict(basliklar or {})
         if konum:
             self.headers["location"] = konum
         self.kapandi = False
@@ -168,6 +171,29 @@ def test_kodlama_bilinmiyorsa_utf8_varsayilir():
     assert "Türkçe" in sonuc.html
 
 
+@pytest.mark.parametrize("meta", ["utf8mb4", "zlib", "base64"])
+def test_tanimsiz_meta_charset_sayfayi_dusurmez(meta):
+    """`<meta charset="utf8mb4">` (MySQL'den sızan ad) `LookupError`
+    fırlatıyordu ve sayfa TAMAMEN kayboluyordu. `zlib`/`base64` gibi metin
+    olmayan kodekler de `decode`da patlar. Geçersiz ad → UTF-8."""
+    c = HttpCekici()
+    govde = (f'<html><head><meta charset="{meta}"></head>'
+             '<body>Ekran Kartı</body></html>').encode()
+    oturum = SahteOturum({"https://magaza.com/m": SahteYanit(
+        200, govde, basliklar={"Content-Type": "text/html"})})
+    sonuc = c._yonlendirmeli_cek(oturum.get, "https://magaza.com/m", "test")
+    assert "Ekran Kartı" in sonuc.html
+
+
+def test_bozuk_baslik_charseti_sayfayi_dusurmez():
+    c = HttpCekici()
+    govde = "fiyat: 1.299 ₺".encode()
+    oturum = SahteOturum({"https://magaza.com/b": SahteYanit(
+        200, govde, basliklar={"Content-Type": "text/html; charset=yok-boyle"})})
+    sonuc = c._yonlendirmeli_cek(oturum.get, "https://magaza.com/b", "test")
+    assert "1.299 ₺" in sonuc.html
+
+
 # ── yanıt kapatma ────────────────────────────────────────────────
 
 def test_yanit_kapatilir():
@@ -177,6 +203,293 @@ def test_yanit_kapatilir():
     oturum = SahteOturum({"https://magaza.com/z": yanit})
     c._yonlendirmeli_cek(oturum.get, "https://magaza.com/z", "test")
     assert yanit.kapandi is True
+
+
+class _PatlayanYanit(SahteYanit):
+    """İlk parçadan sonra bağlantısı kopan yanıt."""
+
+    def iter_content(self, chunk_size=1):
+        yield b"<html>"
+        raise OSError("bağlantı koptu")
+
+
+def test_govde_okunurken_hata_olsa_da_yanit_kapatilir(monkeypatch):
+    """Okuma yarıda patlarsa `close()` atlanıyordu — havuz bağlantısı sızar."""
+    import requests
+
+    c = HttpCekici()
+    yanit = _PatlayanYanit(200)
+    monkeypatch.setattr(requests, "get",
+                        SahteOturum({"https://magaza.com/p": yanit}).get)
+    sonuc = c._requests("https://magaza.com/p")
+    assert sonuc.html is None and sonuc.hata
+    assert yanit.kapandi is True
+
+
+class _DamlaYanit(SahteYanit):
+    """Her parçayı sahte saati ilerleterek veren yanıt: `timeout` okuma
+    BAŞINA beklemedir, damla damla gönderen sunucu onu hiç tetiklemez."""
+
+    def __init__(self, saat, adim_sn):
+        super().__init__(200, b"x" * 1000)
+        self._saat, self._adim = saat, adim_sn
+
+    def iter_content(self, chunk_size=1):
+        for i in range(len(self._govde)):
+            self._saat[0] += self._adim
+            yield self._govde[i:i + 1]
+
+
+def test_govde_okumada_toplam_sure_butcesi_var(monkeypatch):
+    """Bütçe aşılınca çekim BAŞARISIZ sayılır (yarım gövde fiyat diye
+    okunmaz), yanıt kapatılır."""
+    import types
+
+    import requests
+
+    from keepmoney import cekici as modul
+
+    saat = [1000.0]
+    monkeypatch.setattr(modul, "time",
+                        types.SimpleNamespace(monotonic=lambda: saat[0]))
+    c = HttpCekici(zaman_asimi=5)
+    yanit = _DamlaYanit(saat, adim_sn=1.0)        # 1000 parça × 1 sn
+    monkeypatch.setattr(requests, "get",
+                        SahteOturum({"https://magaza.com/d": yanit}).get)
+
+    sonuc = c._requests("https://magaza.com/d")
+
+    assert sonuc.html is None
+    assert sonuc.hata
+    assert yanit.kapandi is True
+    assert saat[0] - 1000.0 <= 5 + 1           # bütçe + tek parça
+
+
+def test_butce_icinde_kalan_yavas_govde_okunur(monkeypatch):
+    import types
+
+    from keepmoney import cekici as modul
+
+    saat = [0.0]
+    monkeypatch.setattr(modul, "time",
+                        types.SimpleNamespace(monotonic=lambda: saat[0]))
+    c = HttpCekici(zaman_asimi=25)
+    yanit = _DamlaYanit(saat, adim_sn=0.001)      # toplam 1 sn
+    sonuc = c._yonlendirmeli_cek(
+        SahteOturum({"https://magaza.com/y": yanit}).get,
+        "https://magaza.com/y", "test")
+    assert sonuc.html == "x" * 1000
+
+
+def test_govde_tek_okumalik_parcalarla_okunur():
+    """`iter_content(64 KiB)` urllib3'te parça DOLANA kadar bloklar; damla
+    damla gönderen sunucuda tek parça saatler sürebilir ve bütçe denetimi
+    hiç çalışmaz. Gerçek yanıtlarda `raw.read1` (tek okuma) kullanılmalı."""
+    c = HttpCekici()
+
+    class _Ham:
+        def __init__(self):
+            self.parcalar = [b"<html>", b"urun", b"</html>"]
+            self.cagrilar = 0
+
+        def read1(self, amt=None, decode_content=None):
+            self.cagrilar += 1
+            return self.parcalar.pop(0) if self.parcalar else b""
+
+    yanit = SahteYanit(200, b"YANLIS-YOL")
+    yanit.raw = _Ham()
+    sonuc = c._yonlendirmeli_cek(
+        SahteOturum({"https://magaza.com/r": yanit}).get,
+        "https://magaza.com/r", "test")
+    assert sonuc.html == "<html>urun</html>"
+    assert yanit.raw.cagrilar >= 3
+
+
+# ── Playwright başlatma (sahte sürücü — gerçek tarayıcı AÇILMAZ) ──
+
+class _SahteSayfa:
+    def __init__(self):
+        self.rotalar = []
+
+    def add_init_script(self, betik):
+        pass
+
+    def route(self, desen, isleyici):
+        self.rotalar.append((desen, isleyici))
+
+
+class _SahteBaglam:
+    def __init__(self, secenekler):
+        self.secenekler = secenekler
+        self.rotalar = []
+        self.sayfa = _SahteSayfa()
+
+    def route(self, desen, isleyici):
+        self.rotalar.append((desen, isleyici))
+
+    def new_page(self):
+        return self.sayfa
+
+
+class _SahteTarayici:
+    def __init__(self):
+        self.baglamlar = []
+
+    def new_context(self, **kw):
+        b = _SahteBaglam(kw)
+        self.baglamlar.append(b)
+        return b
+
+
+class _SahteSurucu:
+    """`sync_playwright()` yerine geçer; başlatma/durdurma sayılır."""
+
+    def __init__(self, launch_patlasin=False):
+        self.baslatma = self.durdurma = 0
+        self.tarayici = _SahteTarayici()
+        self._patlasin = launch_patlasin
+        surucu = self
+
+        class _Chromium:
+            def launch(self, **kw):
+                if surucu._patlasin:
+                    raise RuntimeError("Executable doesn't exist")
+                return surucu.tarayici
+
+        self.chromium = _Chromium()
+
+    def __call__(self):
+        return self
+
+    def start(self):
+        self.baslatma += 1
+        return self
+
+    def stop(self):
+        self.durdurma += 1
+
+
+def test_tarayici_acilamazsa_surucu_temizlenir(monkeypatch):
+    """`start()` başarılı, `launch` başarısız: `_pw` dolu, `_sayfa` None
+    kalıyordu. `_cokmusse_at` `_sayfa is None` görüp çıkıyor, her yeni çekim
+    bir sürücü süreci daha açıyordu — süreç sızıntısı."""
+    import playwright.sync_api as pw_api
+
+    surucu = _SahteSurucu(launch_patlasin=True)
+    monkeypatch.setattr(pw_api, "sync_playwright", surucu)
+    c = HttpCekici()
+
+    for _ in range(3):
+        sonuc = c._playwright("https://magaza.com/urun", {})
+        assert sonuc.hata and sonuc.yontem == "playwright"
+        assert c._pw is None and c._sayfa is None
+
+    assert surucu.baslatma == 3
+    assert surucu.durdurma == 3              # açılan her sürücü kapandı
+
+
+def test_ssrf_suzgeci_baglam_duzeyinde_ve_service_worker_kapali():
+    """Sayfa düzeyindeki `page.route` popup'ları ve service worker
+    isteklerini GÖRMEZ. Süzgeç bağlamda kurulmalı, SW'ler kapalı olmalı."""
+    surucu = _SahteSurucu()
+    c = HttpCekici()
+    c._playwright_baslat(surucu)
+
+    baglam = surucu.tarayici.baglamlar[0]
+    assert baglam.secenekler.get("service_workers") == "block"
+    assert ("**/*", c._suzgec) in baglam.rotalar
+    assert c._sayfa is baglam.sayfa
+
+
+# ── İstek süzgeci: yönlendirme adımları (sahte route, tarayıcısız) ──
+# Gerçek Chromium davranışı tests/test_playwright.py'de ölçülüyor; burada
+# süzgecin KARAR mantığı hızlıca sınanıyor.
+
+class _SahteIstek:
+    def __init__(self, url, ana_belge=False, method="GET"):
+        self.url, self.method, self._ana = url, method, ana_belge
+        self.frame = type("F", (), {"parent_frame": None if ana_belge
+                                    else object()})()
+
+    def is_navigation_request(self):
+        return self._ana
+
+
+class _SahteRota:
+    """`route.fetch` adres → (kod, Location) eşlemesiyle yanıt verir."""
+
+    def __init__(self, istek, yanitlar):
+        self.request, self._yanitlar = istek, yanitlar
+        self.getirilen: list[str] = []
+        self.sonuc = None
+
+    def fetch(self, url=None, max_redirects=None, **kw):
+        assert max_redirects == 0            # tarayıcı/istemci İZLEMEMELİ
+        self.getirilen.append(url)
+        kod, konum = self._yanitlar.get(url, (200, None))
+        return type("Y", (), {"status": kod,
+                              "headers": {"location": konum} if konum else {}})()
+
+    def fulfill(self, response=None):
+        self.sonuc = ("fulfill", response)
+
+    def abort(self, *a):
+        self.sonuc = ("abort", None)
+
+
+def test_suzgec_ic_aga_dogrudan_istegi_hic_getirmez():
+    from keepmoney.cekici import _IstekSuzgeci
+
+    r = _SahteRota(_SahteIstek("http://169.254.169.254/x"), {})
+    _IstekSuzgeci(1000)(r)
+    assert r.sonuc[0] == "abort" and r.getirilen == []
+
+
+def test_suzgec_alt_kaynak_zincirinde_guvensiz_adima_gitmez():
+    from keepmoney.cekici import _IstekSuzgeci
+
+    r = _SahteRota(_SahteIstek("https://magaza.com/img"), {
+        "https://magaza.com/img": (302, "/ara"),
+        "https://magaza.com/ara": (302, "http://169.254.169.254/latest/"),
+    })
+    _IstekSuzgeci(1000)(r)
+    assert r.sonuc[0] == "abort"
+    assert not any("169.254" in u for u in r.getirilen)
+
+
+def test_suzgec_guvenli_alt_kaynak_zincirinin_sonunu_verir():
+    from keepmoney.cekici import _IstekSuzgeci
+
+    r = _SahteRota(_SahteIstek("https://magaza.com/img"), {
+        "https://magaza.com/img": (301, "https://cdn.magaza.com/a.png"),
+    })
+    _IstekSuzgeci(1000)(r)
+    assert r.sonuc[0] == "fulfill" and r.sonuc[1].status == 200
+    assert r.getirilen == ["https://magaza.com/img", "https://cdn.magaza.com/a.png"]
+
+
+def test_suzgec_ana_belge_yonlendirmesini_yeni_gezinmeye_birakir():
+    """Ana belgenin 3xx'i tarayıcıya verilmez (Chromium sonraki adımı
+    süzgece uğratmadan izler); hedef doğrulanıp `_gez`e bırakılır."""
+    from keepmoney.cekici import _IstekSuzgeci
+
+    s = _IstekSuzgeci(1000)
+    r = _SahteRota(_SahteIstek("https://magaza.com/k", ana_belge=True),
+                   {"https://magaza.com/k": (302, "/urun")})
+    s(r)
+    assert r.sonuc[0] == "abort"
+    assert s.bekleyen_yonlendirme == "https://magaza.com/urun"
+    assert r.getirilen == ["https://magaza.com/k"]   # hedef BURADA çekilmez
+
+
+def test_suzgec_zincir_siniri_asilinca_iptal():
+    from keepmoney.cekici import _IstekSuzgeci
+
+    r = _SahteRota(_SahteIstek("https://magaza.com/a"), {
+        "https://magaza.com/a": (302, "/b"), "https://magaza.com/b": (302, "/a")})
+    _IstekSuzgeci(1000)(r)
+    assert r.sonuc[0] == "abort"
+    assert len(r.getirilen) <= aglar.MAKS_YONLENDIRME + 1
 
 
 # ── Sessiz üretim açığı: tarayıcı motoru yokluğu ─────────────────
@@ -366,3 +679,20 @@ def test_temiz_yanitta_zincir_erken_biter(monkeypatch):
     sonuc = ck.cek("https://magaza.com/urun", {})
     assert sonuc.yontem == "requests"
     assert sonuc.denenenler == ()          # erken dönüşte liste doldurulmuyor
+
+
+def test_recaptchali_sayfa_site_secicisiyle_fiyat_veriyorsa_kullanilabilir():
+    """Gömülü reCAPTCHA (bülten/yorum formu) ZAYIF bir engel izidir. Fiyat
+    yalnızca site kuralındaki seçiciyle okunabiliyorsa kuralsız denetim onu
+    engel sayıp zinciri boş yere Playwright'a tırmandırıyordu."""
+    from keepmoney.cekici import Cekim, _kullanilabilir
+
+    html = ("<html><head><title>Ürün</title></head><body>"
+            "<div class='ozel-fiyat'>1.234,00 TL</div>"
+            "<form><div class='g-recaptcha' data-sitekey='x'></div></form>"
+            + "<p>açıklama</p>" * 50 + "</body></html>")
+    c = Cekim(html=html, http_kodu=200)
+    kural = {"fiyat_secici": ".ozel-fiyat"}
+
+    assert _kullanilabilir(c, kural) is True
+    assert _kullanilabilir(c) is False, "kuralsız denetimde zayıf iz hâlâ engel"

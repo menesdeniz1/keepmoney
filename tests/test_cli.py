@@ -1,0 +1,348 @@
+"""Komut satırı (keepmoney/cli.py) testleri — bellek içi veritabanı, ağ yok.
+
+CLI'nin kendi iş kuralı yok; burada sınanan şey servis katmanına doğru
+bağlandığı, çıktının (özellikle `--json`) ayrışabildiği ve çıkış kodlarının
+sözleşmeye uyduğu.
+"""
+import json
+from datetime import datetime
+
+import pytest
+from sqlalchemy.orm import sessionmaker
+
+from keepmoney import cli
+from keepmoney.models import Alert, Product, Source, User, Watch, WatchSet
+from tests.test_worker import SahteCekici, urun_sayfasi
+
+URL = "https://magaza.com/urun-123"
+
+
+@pytest.fixture
+def fabrika(motor):
+    return sessionmaker(bind=motor)
+
+
+@pytest.fixture
+def db(fabrika):
+    s = fabrika()
+    yield s
+    s.close()
+
+
+def kullanici(db, eposta="a@x.com") -> User:
+    u = User(email=eposta, password_hash="x")
+    db.add(u)
+    db.commit()
+    return u
+
+
+def calistir(fabrika, capsys, *argv, cekici=None):
+    """CLI'yi çalıştırır → (çıkış kodu, stdout, stderr)."""
+    kod = cli.main(list(argv), oturum_fabrikasi=fabrika,
+                   cekici_fabrikasi=(lambda: cekici) if cekici else None)
+    c = capsys.readouterr()
+    return kod, c.out, c.err
+
+
+def jcalistir(fabrika, capsys, *argv, **kw):
+    kod, out, _ = calistir(fabrika, capsys, *argv, "--json", **kw)
+    return kod, json.loads(out)
+
+
+# ─────────────────────────── liste / ekle ───────────────────────────
+
+def test_liste_json_bos(fabrika, db, capsys):
+    kullanici(db)
+    assert jcalistir(fabrika, capsys, "liste") == (0, [])
+
+
+def test_ekle_sonra_liste_json_dolu(fabrika, db, capsys):
+    kullanici(db)
+    kod, eklenen = jcalistir(fabrika, capsys, "ekle", URL, "--hedef", "45.000")
+    assert kod == 0
+    assert eklenen["hedef_fiyat"] == 45000.0
+
+    kod, liste = jcalistir(fabrika, capsys, "liste")
+    assert kod == 0
+    assert [d["id"] for d in liste] == [eklenen["id"]]
+    assert liste[0]["urun"]["ad"]                       # URL'den geçici ad
+    assert "en_ucuz_kaynak" in liste[0]
+
+
+def test_liste_duz_metin_en_ucuz_magaza(fabrika, db, capsys):
+    u = kullanici(db)
+    p = Product(ad="Kulaklık ₺ 🎧", guncel_fiyat=1500.0, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    db.add(Source(product_id=p.id, url=URL, host="magaza.com", durum="OK",
+                  son_fiyat=1500.0))
+    db.add(Watch(user_id=u.id, product_id=p.id))
+    db.commit()
+
+    kod, out, _ = calistir(fabrika, capsys, "liste")
+    assert kod == 0
+    assert "Kulaklık" in out and "1.500,00 TL" in out and "magaza.com" in out
+
+
+def test_ekle_ssrf_kapisi_servis_katmaninda(fabrika, db, capsys):
+    kullanici(db)
+    kod, veri = jcalistir(fabrika, capsys, "ekle", "http://127.0.0.1/admin")
+    assert kod == 1
+    assert "izlenemez" in veri["hata"]
+    assert db.query(Watch).count() == 0
+
+
+def test_ekle_ayni_urun_ikinci_kez_hata(fabrika, db, capsys):
+    kullanici(db)
+    assert jcalistir(fabrika, capsys, "ekle", URL)[0] == 0
+    kod, veri = jcalistir(fabrika, capsys, "ekle", URL + "?utm_source=x")
+    assert kod == 1 and "zaten" in veri["hata"]
+
+
+def test_ekle_gecersiz_sema_hata(fabrika, db, capsys):
+    kullanici(db)
+    kod, out, err = calistir(fabrika, capsys, "ekle", "ftp://magaza.com/x")
+    assert kod == 1 and out == "" and err.startswith("Hata:")
+
+
+# ─────────────────────────── hedef / sil / detay ───────────────────────────
+
+def test_hedef_ayarla_ve_temizle(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)
+
+    kod, veri = jcalistir(fabrika, capsys, "hedef", str(w["id"]), "42.500")
+    assert kod == 0 and veri["hedef_fiyat"] == 42500.0
+
+    kod, veri = jcalistir(fabrika, capsys, "hedef", str(w["id"]), "yok")
+    assert kod == 0 and veri["hedef_fiyat"] is None
+    db.expire_all()
+    assert db.get(Watch, w["id"]).hedef_fiyat is None
+
+
+def test_hedef_anlasilmayan_fiyat(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)
+    kod, veri = jcalistir(fabrika, capsys, "hedef", str(w["id"]), "bedava")
+    assert kod == 1 and "hata" in veri
+
+
+def test_sil_evet_ile_siler(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)
+    kod, veri = jcalistir(fabrika, capsys, "sil", str(w["id"]), "--evet")
+    assert (kod, veri) == (0, {"silindi": w["id"]})
+    assert db.query(Watch).count() == 0
+
+
+def test_sil_onaysiz_etkilesimsiz_silmez(fabrika, db, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)
+    kod, _, err = calistir(fabrika, capsys, "sil", str(w["id"]))
+    assert kod == 1 and "--evet" in err
+    assert db.query(Watch).count() == 1
+
+
+def test_detay_olmayan_id(fabrika, db, capsys):
+    kullanici(db)
+    kod, veri = jcalistir(fabrika, capsys, "detay", "999")
+    assert kod == 1 and veri == {"hata": "İzleme bulunamadı"}
+
+
+def test_detay_baskasinin_izlemesi_gorunmez(fabrika, db, capsys):
+    kullanici(db, "a@x.com")
+    kullanici(db, "b@x.com")
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--eposta", "a@x.com")
+    kod, _ = jcalistir(fabrika, capsys, "detay", str(w["id"]), "--eposta", "b@x.com")
+    assert kod == 1
+
+
+def test_detay_json_ve_metin(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--hedef", "100")
+    kod, veri = jcalistir(fabrika, capsys, "detay", str(w["id"]))
+    assert kod == 0
+    assert veri["hedef_fiyat"] == 100.0
+    assert [k["host"] for k in veri["urun"]["kaynaklar"]] == ["magaza.com"]
+    assert "baglam" in veri["urun"]
+
+    kod, out, _ = calistir(fabrika, capsys, "detay", str(w["id"]))
+    assert kod == 0 and "Kaynaklar:" in out and "Hedef: 100,00 TL" in out
+
+
+# ─────────────────────────── kullanıcı seçimi ───────────────────────────
+
+def test_birden_fazla_kullanici_eposta_yok(fabrika, db, capsys, monkeypatch):
+    monkeypatch.delenv(cli.EPOSTA_ORTAM, raising=False)
+    kullanici(db, "gizli1@ornek.com")
+    kullanici(db, "gizli2@ornek.com")
+    kod, out, err = calistir(fabrika, capsys, "liste")
+    assert kod == 1
+    assert "gizli" not in out + err and "@" not in out + err
+
+    kod, out, _ = calistir(fabrika, capsys, "liste", "--json")
+    assert kod == 1 and "gizli" not in out and "hata" in json.loads(out)
+
+
+def test_ortam_degiskeni_ile_secim(fabrika, db, capsys, monkeypatch):
+    kullanici(db, "a@x.com")
+    kullanici(db, "b@x.com")
+    monkeypatch.setenv(cli.EPOSTA_ORTAM, "B@x.com ")
+    assert jcalistir(fabrika, capsys, "liste") == (0, [])
+
+
+def test_kullanici_yok(fabrika, capsys, monkeypatch):
+    monkeypatch.delenv(cli.EPOSTA_ORTAM, raising=False)
+    kod, veri = jcalistir(fabrika, capsys, "liste")
+    assert kod == 1 and "kullanıcı yok" in veri["hata"]
+
+
+# ─────────────────────────── firsatlar / setler / uyarilar ───────────────────
+
+def test_firsatlar_setler_uyarilar_json(fabrika, db, capsys):
+    u = kullanici(db)
+    p = Product(ad="Monitör", guncel_fiyat=9000.0, sinyal="dip", gecmis_gun=30,
+                yuzdelik=5, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    w = Watch(user_id=u.id, product_id=p.id)
+    s = WatchSet(user_id=u.id, ad="Masa", hedef_butce=10000.0)
+    w.setler = [s]
+    db.add_all([w, s])
+    db.commit()
+    db.add(Alert(user_id=u.id, watch_id=w.id, tur="DIP", baslik="Dip",
+                 mesaj="m", created_at=datetime(2026, 8, 15, 11, 0)))
+    db.commit()
+
+    kod, firsat = jcalistir(fabrika, capsys, "firsatlar")
+    assert kod == 0 and [d["id"] for d in firsat] == [w.id]
+
+    kod, setler = jcalistir(fabrika, capsys, "setler")
+    assert kod == 0
+    assert setler[0]["ad"] == "Masa" and setler[0]["hedefte"] is True
+    assert setler[0]["uyeler"][0]["izleme_id"] == w.id
+
+    kod, uyarilar = jcalistir(fabrika, capsys, "uyarilar", "--okunmamis", "--limit", "5")
+    assert kod == 0 and uyarilar[0]["tur"] == "DIP"
+
+
+def test_uyarilar_limit_disinda_kullanim_hatasi(fabrika, db, capsys):
+    kullanici(db)
+    kod, _, _ = calistir(fabrika, capsys, "uyarilar", "--limit", "100000")
+    assert kod == 2
+
+
+# ─────────────────────────── tara ───────────────────────────
+
+class KapanirSahteCekici(SahteCekici):
+    kapandi = False
+
+    def kapat(self):
+        self.kapandi = True
+
+
+def _taranabilir(db, u, url=URL, hedef=60000.0):
+    p = Product(ad="Test", izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    db.add(Source(product_id=p.id, url=url, host="magaza.com"))
+    w = Watch(user_id=u.id, product_id=p.id, hedef_fiyat=hedef)
+    db.add(w)
+    db.commit()
+    return w
+
+
+@pytest.fixture
+def telegram_yasak(monkeypatch):
+    from keepmoney import worker
+    from keepmoney.zaman import sessiz_saat_mi as gercek
+
+    monkeypatch.setattr(worker, "sessiz_saat_mi",
+                        lambda b, s, dt=None: gercek(b, s, dt or datetime(2026, 8, 15, 11)))
+    try:
+        from keepmoney.bot import gonderici
+    except ImportError:
+        return
+
+    def patlat(*a, **k):
+        raise AssertionError("CLI Telegram'a göndermemeli")
+
+    monkeypatch.setattr(gonderici, "bekleyenleri_gonder", patlat)
+
+
+def test_tara_izleme_ozet_ve_telegram_yok(fabrika, db, capsys, telegram_yasak):
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+    _taranabilir(db, u, url="https://magaza.com/baska", hedef=None)   # taranmamalı
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme", str(w.id), cekici=cekici)
+    assert kod == 0
+    assert veri["taranan_urun"] == 1 and veri["okunan_kaynak"] == 1
+    assert veri["fiyat_degisen"] == 1 and veri["uretilen_uyari"] >= 1
+    assert cekici.cagrilar == [URL]
+    assert cekici.kapandi
+
+    db.expire_all()
+    assert db.get(Watch, w.id).product.guncel_fiyat == 50000.0
+    assert db.query(Alert).count() >= 1
+    assert all(not a.telegram_gonderildi for a in db.query(Alert).all())
+
+
+def test_tara_tur_duz_metin(fabrika, db, capsys, telegram_yasak):
+    u = kullanici(db)
+    _taranabilir(db, u)
+    cekici = KapanirSahteCekici({})                     # sayfa yok → başarısız
+    kod, out, _ = calistir(fabrika, capsys, "tara", "--limit", "5", cekici=cekici)
+    assert kod == 0 and "Taranan ürün: 1" in out
+    assert cekici.kapandi
+
+
+def test_tara_baskasinin_izlemesi(fabrika, db, capsys):
+    kullanici(db, "a@x.com")
+    b = kullanici(db, "b@x.com")
+    w = _taranabilir(db, b)
+    cekici = KapanirSahteCekici({})
+    kod, _ = jcalistir(fabrika, capsys, "tara", "--izleme", str(w.id),
+                       "--eposta", "a@x.com", cekici=cekici)
+    assert kod == 1 and cekici.cagrilar == []
+
+
+# ─────────────────────────── durum ───────────────────────────
+
+def test_durum_json_anahtarlar(fabrika, db, capsys):
+    kullanici(db)
+    jcalistir(fabrika, capsys, "ekle", URL)
+    kod, veri = jcalistir(fabrika, capsys, "durum")
+    assert kod == 0
+    assert set(veri) >= {"veritabani", "goc", "sayilar", "kaynak_durumlari",
+                         "son_basarili_okuma", "playwright"}
+    assert veri["sayilar"] == {"kullanici": 1, "urun": 1, "kaynak": 1, "izleme": 1}
+    assert veri["goc"]["guncel"] is False         # create_all ile kuruldu, göç yok
+    assert veri["goc"]["bas"]
+    assert isinstance(veri["playwright"], bool)
+
+    kod, out, _ = calistir(fabrika, capsys, "durum")
+    assert kod == 0 and "Göç sürümü" in out
+
+
+def test_durum_parolayi_maskeler(motor, capsys, monkeypatch):
+    assert "gizli123" not in cli.maskeli_url("postgresql+psycopg://ben:gizli123@db:5432/km")
+
+    # Oturumun bağlandığı adres parolalı görünsün — sorgular yine bellek içi motorda.
+    from sqlalchemy.engine import make_url
+    sahte = make_url("postgresql+psycopg://ben:gizli123@db:5432/km")
+    monkeypatch.setattr(motor, "url", sahte)
+    kod, out, _ = calistir(sessionmaker(bind=motor), capsys, "durum", "--json")
+    veri = json.loads(out)
+    assert kod == 0 and "gizli123" not in out
+    assert veri["veritabani"] == "postgresql+psycopg://ben:***@db:5432/km"
+
+
+# ─────────────────────────── genel ───────────────────────────
+
+def test_yardim_ve_kullanim_hatasi(capsys):
+    assert cli.main(["--help"]) == 0
+    assert cli.main([]) == 2
+    assert cli.main(["detay", "abc"]) == 2

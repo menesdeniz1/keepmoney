@@ -31,7 +31,16 @@ KEEPMONEY_VERITABANI_URL=... ./betikler/yedekle.sh
 ```
 
 SQLite ve PostgreSQL için tek betik. Her ikisinde de yedek **doğrulanır** —
-doğrulanmamış yedek, yedek değil temennidir.
+doğrulanmamış yedek, yedek değil temennidir. SQLite'ta kaynak dosya yoksa
+betik açık hatayla durur (boş bir veritabanı oluşturup "yedek alındı"
+demez), kaynak salt okunur açılır ve yedekte en az bir tablo aranır.
+
+**Docker kurulumunda** bu betik veritabanına bağlanamaz (`veritabani`
+host'a port açmıyor); konteynerin içindeki araç kullanılır:
+
+```bash
+docker compose exec -T veritabani pg_dump -U keepmoney -Fc keepmoney > keepmoney-$(date +%Y%m%d).dump
+```
 
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
@@ -55,7 +64,9 @@ KEEPMONEY_VERITABANI_URL=... ./betikler/geri-yukle.sh yedekler/keepmoney-2026081
 
 SQLite tarafında yedek, üzerine yazmadan **önce** bütünlük kontrolünden
 geçer: bozuk bir yedekle çalışan veritabanının üzerine yazmak tek felaketi
-ikiye çıkarır.
+ikiye çıkarır. Geri yüklemeden önce API, tarayıcı ve bot **durdurulmalı**
+(betik uyarır, kendisi kapatmaz). PostgreSQL tarafında `pg_restore`
+`--single-transaction` ile çalışır: yarıda kesilirse hiçbir şey değişmez.
 
 ### Tatbikat şart
 

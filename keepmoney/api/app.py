@@ -9,13 +9,14 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from ..ayarlar import ayarlar
 from ..db import init_db
 from ..gunluk import kur as gunluk_kur
 from ..gunluk import log
-from .izleme import IstekKimligi, beklenmeyen_hata
+from .izleme import IstekKimligi, beklenmeyen_hata, dogrulama_hatasi
 from .koruma import GuvenlikBasliklari
 from .olcum import OlcumAraKatmani
 from .rotalar import auth, disa_aktar, firsatlar, izlemeler, setler, sistem, uyarilar
@@ -43,11 +44,17 @@ async def yasam_dongusu(app: FastAPI):
 
 def uygulama_olustur() -> FastAPI:
     a = ayarlar()
+    # Üretimde API belgeleri (/docs, /redoc, /openapi.json) KAPALI: arayüz
+    # bunlara ihtiyaç duymuyor, açık kalmaları ise saldırgana tüm uçların ve
+    # şemaların haritasını hazır veriyor. Geliştirme ve testte açık kalır.
+    belge = {"docs_url": None, "redoc_url": None, "openapi_url": None} \
+        if a.uretim_mi else {}
     app = FastAPI(
         title="KeepMoney API",
         version="0.2.0",
         summary="Kişisel fiyat takip ve alım zamanlaması",
         lifespan=yasam_dongusu,
+        **belge,
     )
 
     # Sıra önemli — `add_middleware` ile eklenen SON katman EN DIŞTA çalışır.
@@ -69,6 +76,8 @@ def uygulama_olustur() -> FastAPI:
     # İşlenmemiş istisnalar: yapılandırılmış log + kullanıcıya iz kaydı
     # SIZDIRMAYAN JSON yanıt (bkz. api/izleme.py).
     app.add_exception_handler(Exception, beklenmeyen_hata)
+    # 422 gövdesi JSON `Infinity`/`NaN` girdisinde de üretilebilsin.
+    app.add_exception_handler(RequestValidationError, dogrulama_hatasi)
 
     for rota in (auth, disa_aktar, firsatlar, izlemeler, setler, sistem,
                  uyarilar):

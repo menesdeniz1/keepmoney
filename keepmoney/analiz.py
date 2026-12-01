@@ -38,6 +38,19 @@ DIP_TOLERANS = 1.02
 # Sahte indirim eşiği: medyandan bu kadar pahalıysa "indirim" gerçek değildir.
 SAHTE_INDIRIM_ESIGI = 1.10
 
+# Sabit fiyat eşiği: 90 günlük pencerenin (güncel fiyat dahil) en yükseği en
+# düşüğünden bu oranın altında farklıysa fiyat pratikte SABİTTİR. Her gün
+# 1000 TL olan ürün "90 günün dibinde" değil, olağan fiyatındadır; dip
+# sinyali (ve onunla gelen "iyi fırsat") VERİLMEZ. DIP_TOLERANS ile aynı %2:
+# kuruş farkını dip sayan pay, kuruş oynamasını hareket saymamalı.
+SABIT_ARALIK_ESIGI = 1.02
+
+# Trend pencereleri TAKVİM GÜNÜ cinsindendir (bugün dahil son N gün), kayıt
+# sayısı değil: aylar süren veri boşluğu "kısa vadeli düşüş" diye okunmasın.
+# Bir pencere ancak günlerinin yarısından fazlası doluysa ortalaması anlamlıdır.
+TREND_KISA_GUN = 3
+TREND_UZUN_GUN = 7
+
 
 @dataclass(frozen=True)
 class Okuma:
@@ -94,23 +107,35 @@ def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
 
 
 def _pencere(gunluk: dict[date, float], gun: int, bugun: date) -> list[float]:
+    """Bugün DAHİL son `gun` takvim günü — tam `gun` gün (ilki bugün-gun+1).
+    İleri tarihli kayıtlar (saat kayması, bozuk veri) pencereye girmez."""
     sinir = bugun - timedelta(days=gun)
-    return [v for g, v in gunluk.items() if g >= sinir]
+    return [v for g, v in gunluk.items() if sinir < g <= bugun]
+
+
+def _yeterli_mi(degerler: list[float], gun: int) -> bool:
+    """Pencerenin günlerinin yarısından fazlası dolu mu?"""
+    return len(degerler) > gun // 2
 
 
 def trend(gunluk: dict[date, float], bugun: date | None = None) -> tuple[str, float]:
     """Kısa/uzun vadeli hareketli ortalama kesişimiyle yön ve güç.
 
+    Pencereler bugüne göre TAKVİM günleridir (son 3 / son 7 gün); birinde
+    yeterli gün yoksa "sabit" döner — eksik veriden yön uydurulmaz.
+
     Dönen güç 0-1 arasıdır; %3'lük sapma eşik kabul edilir (altı "sabit"),
     %10'luk sapma tam güç sayılır.
     """
     bugun = bugun or tr_bugun()
-    seri = [v for _, v in sorted(gunluk.items())]
-    if len(seri) < 2:
+    kisa_seri = _pencere(gunluk, TREND_KISA_GUN, bugun)
+    uzun_seri = _pencere(gunluk, TREND_UZUN_GUN, bugun)
+    if not (_yeterli_mi(kisa_seri, TREND_KISA_GUN)
+            and _yeterli_mi(uzun_seri, TREND_UZUN_GUN)):
         return "sabit", 0.0
 
-    kisa = statistics.mean(seri[-min(3, len(seri)):])
-    uzun = statistics.mean(seri[-min(7, len(seri)):])
+    kisa = statistics.mean(kisa_seri)
+    uzun = statistics.mean(uzun_seri)
     if uzun <= 0:
         return "sabit", 0.0
 
@@ -165,6 +190,12 @@ def en_dusuk_sure(okumalar: list[Okuma], guncel: float,
 
     Bugün hariç tutulur (bugünkü okuma karşılaştırmanın kendisidir).
     0 döner = daha ucuz bir gün var, rekor değil.
+
+    EŞİT GÜNLER: "bu kadar ucuz değildi" iddiası ancak fiyatın daha PAHALI
+    olduğu günlerle kurulur. En yeni uçtaki eşit günler (dün de 900, bugün
+    de 900) aynı düşüşün platosudur — sayılmaz ama zinciri kesmez. Pahalı
+    bir günden SONRA gelen eşit gün ise "o gün de bu kadar ucuzdu" demektir,
+    rekoru keser. Hiç pahalı gün yoksa (sabit fiyat) rekor da yoktur: 0.
     """
     bugun = bugun or tr_bugun()
     gunluk = gunluk_minimumlar(okumalar)
@@ -173,9 +204,15 @@ def en_dusuk_sure(okumalar: list[Okuma], guncel: float,
         return 0
 
     sure = 0
+    pahali_gun_goruldu = False
     for g in sorted(gunluk, reverse=True):      # en yeniden en eskiye
         if gunluk[g] < guncel:                  # daha ucuz bir gün — dur
             break
+        if gunluk[g] == guncel:
+            if pahali_gun_goruldu:              # o gün de bu kadar ucuzdu
+                break
+            continue                            # düşüşün platosu
+        pahali_gun_goruldu = True
         sure = (bugun - g).days
     return sure
 
@@ -255,13 +292,23 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
     dip90 = min(doksan)
     medyan90 = statistics.median(doksan)
 
+    # Fiyat pencere boyunca (güncel dahil) yok denecek kadar dar bir bantta
+    # mı kaldı? Öyleyse "dip" de "en ucuz gün" de anlamsızdır.
+    sabit = max(*doksan, guncel) < min(*doksan, guncel) * SABIT_ARALIK_ESIGI
+
     # Yüzdelik: 90 günün yüzde kaçında bugünkünden PAHALIYDI?
-    # Yüksek değer = bugün ucuz bir gün.
-    yuzdelik = round(sum(1 for v in doksan if v >= guncel) / len(doksan) * 100)
+    # Yüksek değer = bugün ucuz bir gün. Eşit günler pahalı sayılır (bugünkü
+    # okumanın kendisi de pencerede olduğundan, dipteki fiyat %100 çıksın).
+    # Sabit fiyatta bu kural her günü "pahalı" sayıp %100 verirdi; orada
+    # eşit günler yarım sayılır (orta sıra) — sabit fiyat %50, yani nötr.
+    pahali = sum(1 for v in doksan if v > guncel)
+    esit = sum(1 for v in doksan if v == guncel)
+    pay = pahali + (esit / 2 if sabit else esit)
+    yuzdelik = round(pay / len(doksan) * 100)
 
     tum_dip_gun = min(gunluk, key=lambda g: gunluk[g])
 
-    if guncel <= dip90 * DIP_TOLERANS:
+    if guncel <= dip90 * DIP_TOLERANS and not sabit:
         sinyal, etiket = "dip", "dip bölgesi"
     elif guncel <= medyan90:
         sinyal, etiket = "ucuz", "ortalamanın altı"

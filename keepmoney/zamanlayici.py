@@ -22,16 +22,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import signal
+import threading
 import time
+from datetime import timedelta
 
 from prometheus_client import start_http_server
+from sqlalchemy import exists
 
 from .ayarlar import ayarlar
 from .cekici import HttpCekici
 from .db import SessionLocal
 from .gunluk import log
-from .models import Alert, Product
+from .models import Alert, PriceReading, Product
 from .olcumler import bayat_urun, bekleyen_uyari, izlenen_urun, tarama_turu_suresi
 from .throttle import HostThrottle
 from .worker import Tarayici
@@ -43,6 +47,13 @@ TUR_ARALIGI_SN = 60          # her dakika "sırası gelen var mı" diye bak
 TUR_BASINA_URUN = 50
 BAYATLIK_SAAT = 24
 
+# Ölçüm ucunun bağlanacağı adres. Varsayılan YALNIZCA yerel: kimliksiz uç
+# (tarama ölçümleri, domain adları) 0.0.0.0'da ağa açılıyordu. Konteynerde
+# Prometheus başka bir konteynerden kazıyacaksa `0.0.0.0` verilmeli.
+# `ayarlar.py`'de karşılığı yok; doğrudan ortamdan okunur (.env OKUNMAZ).
+METRIK_ADRESI_DEGISKENI = "KEEPMONEY_TARAYICI_METRIK_ADRESI"
+VARSAYILAN_METRIK_ADRESI = "127.0.0.1"
+
 
 class Zamanlayici:
     def __init__(self) -> None:
@@ -51,15 +62,21 @@ class Zamanlayici:
         self.throttle = HostThrottle()
         self.cekici = HttpCekici()
         self._dur = asyncio.Event()
+        # Tur ayrı bir thread'de koşuyor ve asyncio olayını göremez; ona
+        # thread-güvenli bir olay verilir, `tur_calistir` her ürün arasında
+        # bakar. Yoksa SIGTERM yalnızca bir sonraki uykuyu kesiyordu.
+        self._tarama_dur = threading.Event()
 
     def durdur(self) -> None:
         logger.info("kapanma_istendi")
+        self._tarama_dur.set()
         self._dur.set()
 
     async def tur(self) -> None:
         baslangic = time.monotonic()
         with SessionLocal() as db:
-            tarayici = Tarayici(db, self.cekici, self.throttle)
+            tarayici = Tarayici(db, self.cekici, self.throttle,
+                                durdurma=self._tarama_dur)
 
             # Tarama senkron ve I/O ağırlıklı — olay döngüsünü bloklamasın.
             sonuc = await asyncio.to_thread(tarayici.tur_calistir, TUR_BASINA_URUN)
@@ -103,13 +120,18 @@ class Zamanlayici:
         bekleyen_uyari.set(
             db.query(Alert).filter(Alert.telegram_gonderildi.is_(False)).count())
 
-        from datetime import timedelta
+        # "24 saattir okunamayan ürün": son BAŞARILI okumaya bakılır.
+        # `Product.son_kontrol` okuma başarısız olsa da yenilendiği için
+        # metrik sessiz bozulmayı hiç göstermiyordu. `PriceReading` satırı
+        # YALNIZCA başarılı okumada yazılır (fiyat kabul edildi ya da stokta
+        # yok); engel, hata, fiyatsız sayfa satır bırakmaz. `baglam_ts`
+        # seçilmedi: stokta-yok okumasında yazılmıyor, `betikler/
+        # baglam_doldur.py` ise okuma yapmadan yazıyor. Sorgu
+        # (product_id, ts) indeksini kullanır.
         sinir = utc_simdi() - timedelta(hours=BAYATLIK_SAAT)
-        bayat_urun.set(
-            db.query(Product)
-            .filter((Product.son_kontrol.is_(None)) | (Product.son_kontrol < sinir))
-            .count()
-        )
+        taze_okuma = exists().where(PriceReading.product_id == Product.id,
+                                    PriceReading.ts >= sinir)
+        bayat_urun.set(db.query(Product).filter(~taze_okuma).count())
 
     async def calistir(self) -> None:
         logger.info("zamanlayici_basladi", aralik_sn=TUR_ARALIGI_SN)
@@ -146,12 +168,14 @@ def metrik_ucunu_ac() -> None:
     if port <= 0:
         logger.info("metrik_ucu_kapali")
         return
+    adres = (os.environ.get(METRIK_ADRESI_DEGISKENI, "").strip()
+             or VARSAYILAN_METRIK_ADRESI)
     try:
-        start_http_server(port)
-        logger.info("metrik_ucu_acildi", port=port)
+        start_http_server(port, addr=adres)
+        logger.info("metrik_ucu_acildi", port=port, adres=adres)
     except OSError as e:
         # Port meşgulse tarama DURMAZ: ölçüm kaybı, tarama kaybından iyidir.
-        logger.warning("metrik_ucu_acilamadi", port=port, hata=str(e))
+        logger.warning("metrik_ucu_acilamadi", port=port, adres=adres, hata=str(e))
 
 
 def tarayici_motorunu_denetle() -> None:

@@ -14,9 +14,11 @@ Bağımlılıklar DIŞARIDAN verilir (çekici, throttle, saat) — worker gerçe
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
+from sqlalchemy import case, func, literal_column
 from sqlalchemy.orm import Session
 
 from . import analiz, ayikla, karar, olcumler, siteler
@@ -26,7 +28,7 @@ from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
 from .throttle import HostThrottle
-from .zaman import sessiz_saat_mi, tr_bugun, utc_simdi
+from .zaman import TR, sessiz_saat_mi, tr_bugun, utc_simdi
 
 log = logging.getLogger("keepmoney.worker")
 
@@ -71,6 +73,23 @@ HEDEFE_YAKIN_YUZDE = 10.0            # hedefin %10 yakınındaki ürün "sıcak"
 BOZUK_HATA_ESIGI = 3                 # üst üste indirilemeyen sayfa
 BOZUK_SUPHE_ESIGI = 2                # üst üste yapısal olarak saçma fiyat
 
+# ── Bu tur okunamayan kaynağın son fiyatı ne kadar süre "güncel" sayılır ──
+# Ucuz kaynak A bu tur ertelendi/çöktü, pahalı B okundu: yalnızca B'ye bakmak
+# `guncel_fiyat`'ı yükseltip sonraki tur düşürüyor ve SAHTE bir düşüş
+# (DIP/SAHTE_INDIRIM/YUZDE) üretiyordu. Durumu OK kalan ve son başarılı
+# okuması bu süreden yeni olan kaynağın `son_fiyat`'ı da en ucuz adayıdır.
+# 24 saat: en seyrek tarama aralığıyla (ARALIK_MAKS_DK) ve zamanlayıcının
+# "bayat ürün" eşiğiyle (BAYATLIK_SAAT) aynı — bundan eski fiyat bayattır.
+KAYNAK_TAZELIK_SAAT = 24
+
+# ── Fiyat geçmişi penceresi ──────────────────────────────────────
+# Analizin geriye baktığı en uzun SABİT pencere 90 gün (`analiz._pencere`).
+# +1 gün pay: tur sırasında Türkiye gece yarısı geçerse pencere kaymasın.
+# Daha eski geçmiş (tüm zamanların dibi, "son N günün en düşüğü", gün sayısı,
+# seyrek veride trend) ham satır olarak değil GÜNLÜK MİNİMUM olarak çekilir —
+# analiz zaten yalnızca günlük minimumlara bakıyor, sonuç birebir aynı.
+GECMIS_PENCERE_GUN = 91
+
 
 @dataclass
 class TaramaSonucu:
@@ -86,11 +105,18 @@ class TaramaSonucu:
 class Tarayici:
     def __init__(self, db: Session, cekici: Cekici,
                  throttle: HostThrottle | None = None,
-                 robots: RobotsKapisi | None = None):
+                 robots: RobotsKapisi | None = None,
+                 durdurma: threading.Event | None = None):
         self.db = db
         self.cekici = cekici
         self.throttle = throttle or HostThrottle()
         self.robots = robots or RobotsKapisi()
+        # Nazik kapanma: zamanlayıcı SIGTERM'de bunu set eder, `tur_calistir`
+        # her ürün arasında bakar. Verilmezse tur her zaman sonuna kadar koşar.
+        self.durdurma = durdurma
+        # `urun_tara` süresince ürün başına bir kez hesaplanan en düşük hedef
+        # (bkz. `_en_dusuk_hedef`).
+        self._hedef_onbellegi: dict[int, float | None] = {}
 
     # ── seçim ────────────────────────────────────────────────────
 
@@ -103,14 +129,28 @@ class Tarayici:
         tüm satırların ORM nesnesine dönüştürülmesi. 50 üründe fark edilmez,
         50.000 üründe tarayıcıyı tek başına dize getirir.
 
-        Sıralama `izleyen_sayisi`'na göre: çok izlenen ürün önce taranır.
-        Bütçe yetmediğinde en çok kişiyi etkileyen ürün güncel kalır.
+        Sıra: (1) hiç taranmamış (`sonraki_kontrol IS NULL`) — yeni eklenen
+        ürün ilk turda okunsun; (2) en çok GECİKMİŞ olan — yalnızca
+        `izleyen_sayisi`'na göre sıralanınca çok izlenen ürünler her tur
+        kotayı doldurup az izlenenleri süresiz aç bırakıyordu; (3) eşit
+        gecikmede çok izlenen; (4) id. NULL'lar açıkça ele alınır (CASE /
+        COALESCE): `NULLS FIRST/LAST` varsayılanı Postgres ile SQLite'ta
+        TERS, iki motorda aynı sıra çıkmalı.
+
+        İzleyeni kalmamış ürünler burada SÜZÜLMÜYOR: `izleyen_sayisi`
+        duraklatılmış izlemeleri de sayıyor, eski satırlarda NULL olabiliyor
+        ve atomik güncellemeden önceki dönemden sapmış olabilir — yanlış bir 0,
+        izlenen ürünün sessizce hiç taranmaması demek.
         """
         simdi = simdi or utc_simdi()
+        hic_taranmamis = case((Product.sonraki_kontrol.is_(None), 0), else_=1)
         return (self.db.query(Product)
                 .filter((Product.sonraki_kontrol.is_(None))
                         | (Product.sonraki_kontrol <= simdi))
-                .order_by(Product.izleyen_sayisi.desc(), Product.id)
+                .order_by(hic_taranmamis,
+                          Product.sonraki_kontrol,
+                          func.coalesce(Product.izleyen_sayisi, 0).desc(),
+                          Product.id)
                 .limit(limit)
                 .all())
 
@@ -151,6 +191,11 @@ class Tarayici:
 
         None döner = bu tur atlandı (host geri çekilmede). Bu bir HATA DEĞİL:
         kaynağın durumuna dokunulmaz, bir sonraki turda tekrar denenir.
+
+        Engel (robots reddi, bot koruması) ise BAŞARISIZ okumadır ve
+        `hata_serisi`'ni artırır: eskiden artırmıyordu, tek kaynağı kalıcı
+        engelli üründe `_kaynak_bozuk_mu` hep False kalıyor, kullanıcıya
+        KAYNAK_BOZUK hiç gitmiyor ve bayat fiyat sonsuza kadar duruyordu.
         """
         if self.throttle.ertelenmeli_mi(kaynak.host):
             log.info("%s geri çekilmede, bu tur atlandı", kaynak.host)
@@ -158,11 +203,13 @@ class Tarayici:
 
         # Site sahibinin iradesi. Teknik bir zorunluluk değil ama yok saymak
         # IP'nin kalıcı engellenmesine ve savunulabilir bir konumun kaybına
-        # mal olur (bkz. robots.py). ENGELLİ sayılır, hata değil: durum
-        # kaydedilir ki kullanıcı "neden okunmuyor" sorusunun cevabını görsün.
+        # mal olur (bkz. robots.py). ENGELLİ sayılır: durum kaydedilir ki
+        # kullanıcı "neden okunmuyor" sorusunun cevabını görsün; sayaç artar
+        # ki kalıcı yasak üç turda kullanıcıya haber olsun.
         if not self.robots.izin_var_mi(kaynak.url):
             log.info("robots.txt izin vermiyor: %s", kaynak.url)
             kaynak.durum = "ENGELLI"
+            self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "robots")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
@@ -183,6 +230,7 @@ class Tarayici:
             log.warning("%s bot koruması — %.0f dk geri çekilme",
                         kaynak.host, ceza / 60)
             kaynak.durum = "ENGELLI"
+            self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "engelli")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
@@ -190,7 +238,7 @@ class Tarayici:
 
         if not cekim.html:
             kaynak.durum = "HATA"
-            kaynak.hata_serisi = (kaynak.hata_serisi or 0) + 1
+            self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "hata")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host)
@@ -200,6 +248,7 @@ class Tarayici:
         if c.engelli:
             self.throttle.cezalandir(kaynak.host)
             kaynak.durum = "ENGELLI"
+            self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "engelli")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
@@ -242,7 +291,7 @@ class Tarayici:
             url=kaynak.url, host=kaynak.host, fiyat=c.fiyat, guven=c.guven,
             # Toplayıcıda gerçek satıcı, sayfanın sahibi değil o listedeki
             # en ucuz mağazadır: "Akakçe" demek kullanıcıya bilgi vermez.
-            satici=c.satici_adi or kural.get("satici") or kaynak.satici,
+            satici=self._satici_adi(kaynak, kural, c.satici_adi),
             satici_sayisi=c.satici_sayisi, ikinci_fiyat=c.ikinci_fiyat,
             ekstra={"puan": c.puan, "yorum": c.yorum_sayisi, "baslik": c.baslik,
                     "satici_sayisi": c.satici_sayisi,
@@ -292,7 +341,7 @@ class Tarayici:
             #                 kullanıcı haber almalı (BOZUK_HATA_ESIGI).
             if sebep == "fiyat-yok":
                 kaynak.durum = "HATA"
-                kaynak.hata_serisi = (kaynak.hata_serisi or 0) + 1
+                self._basarisizlik_say(kaynak)
             else:
                 kaynak.durum = "HATA" if sebep == "bozuk" else "BEKLEMEDE"
             self._sonucu_kaydet(kaynak.host, "reddedildi")
@@ -314,20 +363,53 @@ class Tarayici:
         return okuma
 
     def _en_dusuk_hedef(self, product_id: int) -> float | None:
-        """Bu ürünü izleyenlerin EN DÜŞÜK hedefi. Koruma katmanı "hedefin
-        yarısından ucuz" kontrolünü buna göre yapar; en düşük hedef en
-        muhafazakâr eşiği verir."""
-        hedefler = [w.hedef_fiyat for w in
-                    self.db.query(Watch).filter(Watch.product_id == product_id).all()
-                    if w.hedef_fiyat]
-        return min(hedefler) if hedefler else None
+        """Bu ürünü AKTİF izleyenlerin EN DÜŞÜK hedefi. Koruma katmanı
+        "hedefin yarısından ucuz" kontrolünü buna göre yapar; en düşük hedef
+        en muhafazakâr eşiği verir.
+
+        `urun_tara` bunu ürün başına BİR KEZ hesaplayıp önbelleğe koyar:
+        eskiden her KAYNAK için ayrı `watches` sorgusu atılıyordu. Duraklatılmış
+        izlemenin hedefi sayılmaz — kullanıcı o eşikten alarm beklemiyor, eşiği
+        gereksiz yere daraltıp sağlam bir düşüşü teyide bekletmemeli.
+        """
+        if product_id in self._hedef_onbellegi:
+            return self._hedef_onbellegi[product_id]
+        return (self.db.query(func.min(Watch.hedef_fiyat))
+                .filter(Watch.product_id == product_id,
+                        Watch.aktif.is_(True),
+                        Watch.hedef_fiyat.isnot(None),
+                        Watch.hedef_fiyat != 0)
+                .scalar())
+
+    @staticmethod
+    def _satici_adi(kaynak: Source, kural: dict,
+                    okunan_ad: str | None) -> str | None:
+        """Gösterilecek satıcı: sayfadan okunan ad (toplayıcıda listedeki
+        en ucuz mağaza) → site kuralının adı → kaynağın kayıtlı adı.
+        Taze okuma (`kaynak_oku`) ve önceki okuma adayı aynı sırayı kullanır;
+        ayrı yazıldıklarında toplayıcıda "Akakçe" görünüyordu."""
+        return okunan_ad or kural.get("satici") or kaynak.satici
+
+    @staticmethod
+    def _basarisizlik_say(kaynak: Source) -> None:
+        """Art arda başarısız okuma sayacı (`_kaynak_bozuk_mu` buna bakar).
+        Başarılı okuma (fiyat ya da stokta yok) sıfırlar."""
+        kaynak.hata_serisi = (kaynak.hata_serisi or 0) + 1
 
     # ── ürün tarama ──────────────────────────────────────────────
 
-    def urun_tara(self, urun: Product, sonuc: TaramaSonucu | None = None) -> None:
-        sonuc = sonuc or TaramaSonucu()
-        eski_fiyat = urun.guncel_fiyat
+    def _kaynaklari_oku(self, urun: Product, sonuc: TaramaSonucu
+                        ) -> tuple[list[karar.KaynakOkumasi], int]:
+        """Ürünün kaynaklarını okur.
+
+        Dönüş: (fiyatı kabul edilen okumalar, sayfası gerçekten okunan kaynak
+        sayısı). İkincisi fiyatı kabul edilenlerle birlikte stokta-yok ve
+        teyit bekleyen (`beklemede`) okumaları da sayar — site yanıt verdi,
+        ürün "kontrol edildi". Ertelenen, engellenen, inemeyen, fiyatı
+        bulunamayan ve çöken kaynaklar sayılmaz.
+        """
         okumalar: list[karar.KaynakOkumasi] = []
+        yanit_alinan = 0
 
         # Toplayıcı kaynaklar önce: tek sayfada N satıcının en ucuzu var,
         # bütçe biterse en değerli okuma elde kalmış olur.
@@ -341,15 +423,22 @@ class Tarayici:
                 log.error("%s okunamadı: %s", kaynak.url, e)
                 sonuc.hatalar.append(f"{kaynak.host}: {type(e).__name__}")
                 sonuc.basarisiz_kaynak += 1
+                # Her tur çöken kaynak da bozuktur: sayaç artmazsa KAYNAK_BOZUK
+                # hiç tetiklenmez. `durum`a dokunulmaz (neden bilinmiyor).
+                self._basarisizlik_say(kaynak)
                 continue
             if okuma is None:
                 sonuc.ertelenen_kaynak += 1
                 continue
             sonuc.okunan_kaynak += 1
-            if okuma.fiyat is None or okuma.ekstra.get("reddedildi"):
+            reddedildi = okuma.ekstra.get("reddedildi")
+            if okuma.fiyat is None or reddedildi:
                 sonuc.basarisiz_kaynak += 1
             else:
                 okumalar.append(okuma)
+            if ((okuma.fiyat is not None and not reddedildi)
+                    or reddedildi == "beklemede" or okuma.ekstra.get("stok_yok")):
+                yanit_alinan += 1
             # Puan/yorum hangi kaynaktan gelirse gelsin ürüne işlenir
             if okuma.ekstra.get("puan") is not None:
                 urun.puan = okuma.ekstra["puan"]
@@ -362,13 +451,70 @@ class Tarayici:
             if urun.ad_gecici and okuma.ekstra.get("baslik"):
                 urun.ad = okuma.ekstra["baslik"]
                 urun.ad_gecici = False
+        return okumalar, yanit_alinan
 
-        urun.son_kontrol = utc_simdi()
+    def _taze_onceki_okumalar(self, urun: Product, haric: set[str]
+                              ) -> list[karar.KaynakOkumasi]:
+        """Bu tur fiyatı okunamayan ama son başarılı okuması taze kaynaklar.
+
+        `durum == "OK"` iken `son_kontrol` son BAŞARILI okumanın zamanıdır:
+        başarısız her yol (engel, hata, fiyat yok, teyit bekleme, stokta yok,
+        ölü) durumu OK'ten çıkarır; ertelenen ya da çöken kaynağın ikisine de
+        dokunulmaz.
+        """
+        sinir = utc_simdi() - timedelta(hours=KAYNAK_TAZELIK_SAAT)
+        adaylar = []
+        for k in urun.sources:
+            if (k.url in haric or k.durum != "OK" or k.son_fiyat is None
+                    or k.son_kontrol is None or k.son_kontrol < sinir):
+                continue
+            # Ürünün şu anki kaynağıysa üründeki ad, `kaynak_oku`'nun son
+            # taze okumada ürettiği adın ta kendisi. Değilse aynı öncelik
+            # (`_satici_adi`) saklanan değerlerle kurulur: `kaynak_oku`,
+            # sayfadan çıkan satıcı adını (pazar derinliği okunduğunda)
+            # `k.satici`'ye yazıyor — o, sayfadaki adın saklanmış hâli.
+            if k.id == urun.guncel_kaynak_id and urun.guncel_satici:
+                satici = urun.guncel_satici
+            else:
+                okunan_ad = k.satici if k.satici_sayisi is not None else None
+                satici = self._satici_adi(k, siteler.kural(k.url), okunan_ad)
+            adaylar.append(karar.KaynakOkumasi(
+                url=k.url, host=k.host, fiyat=k.son_fiyat, satici=satici,
+                ekstra={"onceki_okuma": True}))
+        return adaylar
+
+    def urun_tara(self, urun: Product, sonuc: TaramaSonucu | None = None) -> None:
+        sonuc = sonuc or TaramaSonucu()
+        eski_fiyat = urun.guncel_fiyat
+
+        self._hedef_onbellegi = {urun.id: self._en_dusuk_hedef(urun.id)}
+        try:
+            okumalar, yanit_alinan = self._kaynaklari_oku(urun, sonuc)
+        finally:
+            self._hedef_onbellegi = {}
+
+        # Hiçbir kaynak okunamadıysa ürün "kontrol edildi" SAYILMAZ: arayüzdeki
+        # "son kontrol" etiketi eskiden okunamayan turda da "şimdi" oluyordu.
+        if yanit_alinan:
+            urun.son_kontrol = utc_simdi()
         sonuc.taranan_urun += 1
 
-        en_iyi = karar.en_iyi_kaynak(okumalar)
-        fiyat_okundu_bu_tur = en_iyi is not None and en_iyi.fiyat is not None
-        if fiyat_okundu_bu_tur:
+        # En ucuz seçimi yalnızca bu tur okunanlarla yapılırsa, ertelenen ucuz
+        # kaynak yüzünden fiyat bir tur "yükselip" sonraki tur "düşer". Taze
+        # önceki okumalar aday olarak eklenir — ama yalnızca bu tur EN AZ BİR
+        # fiyat okunduysa: hiç okunamayan turda fiyat iddiası yok.
+        #
+        # Kazanan bu tur OKUNMAMIŞ bir önceki okumaysa fiyat yerinde kalır
+        # (sahte "yükseldi" olmasın) ama bu tur o fiyat DOĞRULANMADI: fiyat
+        # uyarısı üretilmez, bağlam sütunları yazılmaz. Aksi halde ertelenen
+        # kaynağın eski fiyatıyla "🎯 hedefte" gidiyordu.
+        en_iyi = None
+        if okumalar:
+            onceki = self._taze_onceki_okumalar(urun, {o.url for o in okumalar})
+            en_iyi = karar.en_iyi_kaynak(okumalar + onceki)
+        fiyat_okundu_bu_tur = (en_iyi is not None
+                               and not en_iyi.ekstra.get("onceki_okuma"))
+        if en_iyi is not None and en_iyi.fiyat is not None:
             urun.guncel_fiyat = en_iyi.fiyat
             urun.guncel_satici = en_iyi.satici or en_iyi.host
             kaynak_kaydi = next((k for k in urun.sources if k.url == en_iyi.url), None)
@@ -411,9 +557,15 @@ class Tarayici:
         sonuc.uretilen_uyari += self.uyari_uret(
             urun, eski_fiyat, gecmis, baglam=baglam,
             fiyat_okundu=fiyat_okundu_bu_tur)
-        if en_iyi is None or en_iyi.fiyat is None:
+        # Bozuk kaynak haberi ürün seviyesinde: bu tur HİÇBİR kaynaktan fiyat
+        # okunamadıysa (önceki okumanın kazanması bu sayılmaz — bir kaynak
+        # okundu).
+        if not okumalar:
             sonuc.uretilen_uyari += self._bozuk_kaynak_uyar(urun)
-        urun.kontrol_araligi_dk = self._sonraki_aralik(urun, gecmis)
+        # Hiçbir kaynak okunamadıysa bayat fiyata göre (3 saat / 24 saat)
+        # aralık seçmek sorunu saatlerce gizler: kısa aralıkla yeniden dene.
+        urun.kontrol_araligi_dk = (self._sonraki_aralik(urun, gecmis)
+                                   if yanit_alinan else ARALIK_MIN_DK)
         urun.sonraki_kontrol = utc_simdi() + timedelta(
             minutes=urun.kontrol_araligi_dk)
         self.db.commit()
@@ -482,9 +634,20 @@ class Tarayici:
         return "sayfaya erişilemiyor"
 
     def tur_calistir(self, limit: int = 100) -> TaramaSonucu:
-        """Bir tarama turu. Zamanlayıcı bunu periyodik çağırır."""
+        """Bir tarama turu. Zamanlayıcı bunu periyodik çağırır.
+
+        Durdurma olayı (verildiyse) her ürünün ÖNCESİNDE kontrol edilir:
+        SIGTERM yalnızca bir sonraki uykuyu kesiyordu, thread'de koşan tur 50
+        ürünü (her biri ağ beklemeli) bitirene kadar sürüyor ve konteyner
+        çoğu zaman SIGKILL ile kesiliyordu. Taranmayan ürünlerin sırası
+        (`sonraki_kontrol`) değişmez, sonraki açılışta ilk onlar taranır.
+        """
         sonuc = TaramaSonucu()
         for urun in self.taranacak_urunler(limit):
+            if self.durdurma is not None and self.durdurma.is_set():
+                log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
+                         sonuc.taranan_urun)
+                break
             # Kimlik ve ad ÖNCEDEN alınır: flush hatasından sonra oturum
             # geri alınana kadar ORM nesnesine dokunmak `PendingRollbackError`
             # fırlatıyordu — hata turdan dışarı sızıyor, kalan ürünler hiç
@@ -724,8 +887,11 @@ class Tarayici:
         if toplam > s.hedef_butce:
             return 0
 
+        # Satırda TOPLAMA GİREN fiyat gösterilir (kilitli üyede kilitli
+        # fiyat): eskiden güncel fiyat yazılıyordu, satırların toplamı yazan
+        # toplamı tutmuyordu.
         parcalar = "\n".join(
-            f"  • {u.product.ad}: {kisa_tl(u.product.guncel_fiyat)}"
+            f"  • {u.product.ad}: {kisa_tl(set_svc.uye_fiyati(u))}"
             for u in s.watches if u.product)
         self._uyari_ekle(
             w, "SET_HEDEF", f"📦🔥 Set hedefte: {s.ad}",
@@ -742,10 +908,76 @@ class Tarayici:
     # ── yardımcılar ──────────────────────────────────────────────
 
     def _okuma_gecmisi(self, product_id: int) -> list[analiz.Okuma]:
-        satirlar = (self.db.query(PriceReading.ts, PriceReading.fiyat)
-                    .filter(PriceReading.product_id == product_id)
-                    .order_by(PriceReading.ts).all())
-        return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar if f]
+        """Analizin girdisi: son `GECMIS_PENCERE_GUN` gün HAM, öncesi GÜNLÜK
+        MİNİMUM olarak.
+
+        Eskiden her taramada ürünün TÜM fiyat geçmişi belleğe çekiliyordu
+        (sık taranan ürün yılda ~17.000 satır). 90 günlük hesaplar (dip90,
+        medyan, yüzdelik, sahte indirim, dip kırılması, oynaklık) pencereden
+        çıkar. Pencere dışını isteyenler — tüm zamanların dibi ve tarihi,
+        "son N gündür en düşük", toplam gün sayısı (`gecmis_gun`), seyrek
+        veride trendin son 7 günü — yalnızca GÜNLÜK MİNİMUMLARA bakıyor
+        (`analiz.gunluk_minimumlar`); eski kısım veritabanında güne göre
+        gruplanıp gün başına tek satır gelir. Sonuç tam geçmişle birebir aynı.
+        """
+        sinir = self._gecmis_penceresi_baslangici()
+        pencere = (self.db.query(PriceReading.ts, PriceReading.fiyat)
+                   .filter(PriceReading.product_id == product_id,
+                           PriceReading.ts >= sinir)
+                   .order_by(PriceReading.ts).all())
+        return (self._eski_gunluk_minimumlar(product_id, sinir)
+                + [analiz.Okuma(ts=ts, fiyat=f) for ts, f in pencere if f])
+
+    @staticmethod
+    def _gecmis_penceresi_baslangici() -> datetime:
+        """Pencerenin ilk Türkiye gününün gece yarısı, naive UTC olarak. Gün
+        sınırına denk geldiği için hiçbir gün iki parçaya bölünmez."""
+        ilk_gun = tr_bugun() - timedelta(days=GECMIS_PENCERE_GUN)
+        return (datetime.combine(ilk_gun, time.min, tzinfo=TR)
+                .astimezone(UTC).replace(tzinfo=None))
+
+    def _tr_gun_ifadesi(self):
+        """`PriceReading.ts`'nin Türkiye takvim günü, SQL ifadesi olarak.
+
+        Postgres: saat dilimi veritabanıyla tam (tarihî yaz saati dahil).
+        SQLite: saat dilimi veritabanı yok; Türkiye Eylül 2016'dan beri sabit
+        UTC+3 — o tarihten eski zaman damgalarında gün sınırı bir saat
+        kayabilir (bu uygulamanın verisi o kadar eski değil).
+        Bilinmeyen motor: None (çağıran ham satıra düşer).
+        """
+        motor = self.db.get_bind().dialect.name
+        if motor == "postgresql":
+            # Sabitler SQL'e gömülür (bağlı parametre değil): `timezone()`
+            # text/interval aşırı yüklemeli, türü belirsiz parametre GROUP BY
+            # içinde çözülemeyebilir.
+            return func.date(func.timezone(
+                literal_column("'Europe/Istanbul'"),
+                func.timezone(literal_column("'UTC'"), PriceReading.ts)))
+        if motor == "sqlite":
+            return func.date(PriceReading.ts, "+3 hours")
+        return None
+
+    def _eski_gunluk_minimumlar(self, product_id: int,
+                                sinir: datetime) -> list[analiz.Okuma]:
+        """Pencereden eski okumalar, Türkiye günü başına (en erken zaman
+        damgası, günün en düşük fiyatı) — `gunluk_minimumlar`'ın göreceği
+        değerin aynısı. `fiyat > 0`: o süzgeç `gunluk_minimumlar`'da da var."""
+        gun = self._tr_gun_ifadesi()
+        if gun is None:
+            satirlar = (self.db.query(PriceReading.ts, PriceReading.fiyat)
+                        .filter(PriceReading.product_id == product_id,
+                                PriceReading.ts < sinir)
+                        .order_by(PriceReading.ts).all())
+            return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar if f]
+        ilk_ts = func.min(PriceReading.ts)
+        satirlar = (self.db.query(ilk_ts, func.min(PriceReading.fiyat))
+                    .filter(PriceReading.product_id == product_id,
+                            PriceReading.ts < sinir,
+                            PriceReading.fiyat > 0)
+                    .group_by(gun)
+                    .order_by(ilk_ts)
+                    .all())
+        return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar]
 
     def _sonraki_aralik(self, urun: Product,
                         gecmis: list[analiz.Okuma] | None = None) -> int:

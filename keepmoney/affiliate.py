@@ -51,14 +51,16 @@ def cikis_linki(url: str) -> tuple[str, bool]:
         return url, False
 
     parcalar = urlparse(url)
-    sorgu = dict(parse_qsl(parcalar.query, keep_blank_values=True))
+    # LİSTE, dict değil: `dict` tekrarlı parametreleri eziyordu
+    # (?renk=a&renk=b → renk=b). Sıra ve tekrarlar korunur.
+    sorgu = parse_qsl(parcalar.query, keep_blank_values=True)
 
     # Kullanıcının/mağazanın kendi parametresi zaten varsa ÜZERİNE YAZMA:
     # başka birinin ortaklık kodunu çalmak, programdan atılma sebebidir.
-    if o["parametre"] in sorgu:
+    if any(ad == o["parametre"] for ad, _ in sorgu):
         return url, False
 
-    sorgu[o["parametre"]] = o["deger"]
+    sorgu.append((o["parametre"], o["deger"]))
     return urlunparse(parcalar._replace(query=urlencode(sorgu))), True
 
 

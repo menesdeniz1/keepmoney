@@ -74,3 +74,13 @@ def test_saklanan_url_kirletilmez(monkeypatch):
     cikis, _ = affiliate.cikis_linki(kanonik)
     assert "tag=km-21" in cikis
     assert url_normalize(kanonik) == kanonik      # kanonik hâlâ temiz
+
+
+def test_tekrarli_sorgu_parametreleri_korunur(monkeypatch):
+    """`dict` tekrarlı parametreleri eziyordu: ?renk=a&renk=b → renk=b."""
+    monkeypatch.setattr(
+        siteler, "kural",
+        lambda _: {"ortaklik": {"parametre": "tag", "deger": "km-21"}})
+    link, var = affiliate.cikis_linki("https://magaza.com/u?renk=a&beden=m&renk=b")
+    assert var is True
+    assert link == "https://magaza.com/u?renk=a&beden=m&renk=b&tag=km-21"

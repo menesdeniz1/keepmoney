@@ -5,6 +5,7 @@ import { Download } from 'lucide-react'
 
 import { ApiHatasi, api, verilerimAdresi } from '../api/istemci'
 import { anahtar, useBen } from '../api/kancalar'
+import Onay from '../bilesenler/Onay'
 
 export default function Ayarlar() {
   const { data: ben } = useBen()
@@ -15,6 +16,9 @@ export default function Ayarlar() {
   const [silParola, setSilParola] = useState('')
   const [silOnay, setSilOnay] = useState(false)
   const [silHata, setSilHata] = useState<string | null>(null)
+  const [telegramOnay, setTelegramOnay] = useState(false)
+  const [telegramKaldiriliyor, setTelegramKaldiriliyor] = useState(false)
+  const [telegramHata, setTelegramHata] = useState<string | null>(null)
 
   async function dogrulamaGonder() {
     setDogrulamaBilgi(null)
@@ -40,6 +44,24 @@ export default function Ayarlar() {
       window.location.assign('/giris')
     } catch (e) {
       setSilHata(e instanceof ApiHatasi ? e.message : 'Hesap silinemedi')
+    }
+  }
+
+  // Eskiden `onClick` içinde try/catch yoktu: çağrı düşerse yakalanmamış
+  // Promise reddi oluyor, kullanıcı hiçbir geri bildirim almıyordu. Onay da
+  // sorulmuyordu — yanlış tıklama bildirim kanalını sessizce kapatıyordu.
+  async function telegramKaldir() {
+    setTelegramHata(null)
+    setTelegramKaldiriliyor(true)
+    try {
+      await api.telegramKaldir()
+      await qc.invalidateQueries({ queryKey: anahtar.ben })
+      setTelegramOnay(false)
+    } catch (e) {
+      setTelegramHata(e instanceof ApiHatasi ? e.message : 'Bağlantı kaldırılamadı')
+      setTelegramOnay(false)
+    } finally {
+      setTelegramKaldiriliyor(false)
     }
   }
 
@@ -95,18 +117,20 @@ export default function Ayarlar() {
         </p>
 
         {ben?.telegram_bagli ? (
-          <div className="mt-3 flex items-center gap-3">
-            <span className="rounded bg-green-100 px-2 py-1 text-sm text-green-800
-                             dark:bg-green-950 dark:text-green-300">✓ Bağlı</span>
-            <button
-              onClick={async () => {
-                await api.telegramKaldir()
-                await qc.invalidateQueries({ queryKey: anahtar.ben })
-              }}
-              className="text-sm text-red-600 hover:underline"
-            >
-              Bağlantıyı kaldır
-            </button>
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-3">
+              <span className="rounded bg-green-100 px-2 py-1 text-sm text-green-800
+                               dark:bg-green-950 dark:text-green-300">✓ Bağlı</span>
+              <button
+                onClick={() => { setTelegramHata(null); setTelegramOnay(true) }}
+                className="text-sm text-red-600 hover:underline"
+              >
+                Bağlantıyı kaldır
+              </button>
+            </div>
+            {telegramHata && (
+              <p role="alert" className="text-sm text-red-600">{telegramHata}</p>
+            )}
           </div>
         ) : (
           <div className="mt-3 space-y-2">
@@ -149,6 +173,17 @@ export default function Ayarlar() {
           </div>
         )}
       </section>
+
+      <Onay
+        acik={telegramOnay}
+        baslik="Telegram bağlantısı kaldırılsın mı?"
+        aciklama="Fiyat uyarıları artık Telegram'a gönderilmez. İstediğin zaman
+                  yeniden bağlayabilirsin."
+        onayMetni="Bağlantıyı kaldır"
+        bekliyor={telegramKaldiriliyor}
+        onIptal={() => setTelegramOnay(false)}
+        onOnay={() => void telegramKaldir()}
+      />
 
       {/* KVKK m.11 — ERİŞME ve TAŞINABİLİRLİK. Silme hakkı aşağıda zaten
           vardı; kullanıcının sistemin kendisi hakkında ne tuttuğunu
@@ -204,7 +239,11 @@ export default function Ayarlar() {
           </button>
         ) : (
           <div className="mt-3 space-y-2">
+            <label htmlFor="sil-parola" className="sr-only">
+              Onaylamak için parolan
+            </label>
             <input
+              id="sil-parola"
               type="password" value={silParola} autoComplete="current-password"
               onChange={(e) => setSilParola(e.target.value)}
               placeholder="Onaylamak için parolanı yaz"

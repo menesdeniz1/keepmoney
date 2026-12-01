@@ -113,3 +113,65 @@ export function taslaktanPatchGovdesi(taslak: UyariTaslagi) {
     yeniden_kur_gun: taslak.yenidenKurGun,
   }
 }
+
+// ── Form durumu ────────────────────────────────────────────────
+
+/** Formun HAM durumu — kutular ve kullanıcının yazdığı metinler. Taslak
+ *  (`UyariTaslagi`) bundan `formdanTaslak` ile türetilir. */
+export interface UyariFormu {
+  hedefAcik: boolean
+  hedefMetin: string
+  yuzdeAcik: boolean
+  yuzdeMetin: string
+  yenidenKurGun: number
+}
+
+/** Formun başlangıç durumu — `taslakBaslangici` üzerine kurulu (aynı
+ *  mantık bileşende satır içinde ikinci kez yazılmasın). */
+export function formBaslangici(
+  izleme: Pick<Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_gun'>,
+): UyariFormu {
+  const t = taslakBaslangici(izleme)
+  return {
+    hedefAcik: t.hedefFiyat != null,
+    hedefMetin: t.hedefFiyat != null ? String(t.hedefFiyat) : '',
+    yuzdeAcik: t.yuzde != null,
+    yuzdeMetin: t.yuzde != null ? String(t.yuzde) : '',
+    yenidenKurGun: t.yenidenKurGun,
+  }
+}
+
+export const HEDEF_GECERSIZ_MESAJI =
+  'Hedef fiyatı gir ya da "Hedef fiyat" kutusunun işaretini kaldır.'
+
+/**
+ * Formdan taslak + doğrulama hatası.
+ *
+ * HEDEF: kutu işaretliyken alan boş ya da geçersizse `hata` döner ve
+ * bileşen GÖNDERMEZ. Eskiden `Number('') || null` → `hedef_fiyat: null`
+ * gidiyor ve kayıtlı hedef SESSİZCE siliniyordu. Hedefi kaldırmanın doğru
+ * yolu kutunun işaretini kaldırmak.
+ *
+ * YÜZDE: davranış değişmedi (boş → null).
+ */
+export function formdanTaslak(
+  form: UyariFormu,
+  yuzdeMumkunMu: boolean,
+): { taslak: UyariTaslagi; hata: string | null } {
+  let hedefFiyat: number | null = null
+  let hata: string | null = null
+  if (form.hedefAcik) {
+    const metin = form.hedefMetin.trim()
+    const sayi = Number(metin)
+    if (metin === '' || !Number.isFinite(sayi) || sayi <= 0) {
+      hata = HEDEF_GECERSIZ_MESAJI
+    } else {
+      hedefFiyat = sayi
+    }
+  }
+  const yuzde = form.yuzdeAcik && yuzdeMumkunMu ? Number(form.yuzdeMetin) || null : null
+  return {
+    taslak: { hedefFiyat, yuzde, yenidenKurGun: form.yenidenKurGun },
+    hata,
+  }
+}

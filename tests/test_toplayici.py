@@ -204,3 +204,41 @@ def test_hata_durumunda_slot_birakilir():
     # Slot sızmadıysa normal arama hâlâ çalışır.
     c = _SahteCekici(Cekim(html=ARAMA_SAYFASI, http_kodu=200))
     assert len(toplayici.ara(c, "x")) == 2
+
+
+# Bot duvarı "sonuç yok" değildir: 403 ya da captcha gövdesi boş liste diye
+# dönüyordu ve arayüz yine "eşleşme bulunamadı" diyordu.
+
+def test_403_govdeli_yanit_erisim_hatasi():
+    c = _SahteCekici(Cekim(html="<html><body>Forbidden</body></html>",
+                           http_kodu=403))
+    with pytest.raises(toplayici.ErisimHatasi):
+        ara(c, "x")
+
+
+def test_captcha_govdesi_erisim_hatasi():
+    html = ('<html><head><title>Just a moment...</title></head><body>'
+            '<script src="/cdn-cgi/challenge-platform/h/b/orchestrate"></script>'
+            '</body></html>')
+    c = _SahteCekici(Cekim(html=html, http_kodu=200))
+    with pytest.raises(toplayici.ErisimHatasi):
+        ara(c, "x")
+
+
+# Gömülü reCAPTCHA (zayıf imza) arama sayfasında TEK BAŞINA engel değildir:
+# arama sonuç sayfası ürün sayfası olmadığı için "fiyat çıkıyor mu" ölçütü
+# anlamsız; ölçüt aday bulunup bulunmadığıdır.
+RECAPTCHA = '<div class="g-recaptcha" data-sitekey="x"></div>'
+
+
+def test_recaptchali_arama_sayfasi_aday_varsa_sonuc_doner():
+    html = ARAMA_SAYFASI.replace("</body>", RECAPTCHA + "</body>")
+    c = _SahteCekici(Cekim(html=html, http_kodu=200))
+    assert len(ara(c, "x")) == 2
+
+
+def test_recaptchali_arama_sayfasi_aday_yoksa_erisim_hatasi():
+    html = f"<html><body><form>{RECAPTCHA}</form></body></html>"
+    c = _SahteCekici(Cekim(html=html, http_kodu=200))
+    with pytest.raises(toplayici.ErisimHatasi):
+        ara(c, "x")

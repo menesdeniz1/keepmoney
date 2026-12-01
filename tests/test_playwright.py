@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 import pytest
@@ -103,8 +103,19 @@ IC_AGA_ISTEK = """<!doctype html>
 
 class _Islemci(BaseHTTPRequestHandler):
     sayfalar: ClassVar[dict[str, str]] = {}
+    # yol → Location (302). Sunucuya ULAŞAN her yol `ulasan`a yazılır:
+    # "istek gitmedi" ancak sunucu tarafından gözlenerek kanıtlanabilir.
+    yonlendirmeler: ClassVar[dict[str, str]] = {}
+    ulasan: ClassVar[list[str]] = []
 
     def do_GET(self):
+        self.ulasan.append(self.path)
+        if (hedef := self.yonlendirmeler.get(self.path)) is not None:
+            self.send_response(302)
+            self.send_header("Location", hedef)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         govde = self.sayfalar.get(self.path)
         if govde is None:
             self.send_response(404)
@@ -126,7 +137,9 @@ def sunucu():
     """Yerelde gerçek HTTP sunucusu. Dönen: taban URL."""
     _Islemci.sayfalar = {"/js": JS_ILE_FIYAT, "/ssrf": IC_AGA_ISTEK,
                         "/gec": GEC_GELEN_FIYAT}
-    s = HTTPServer(("127.0.0.1", 0), _Islemci)
+    _Islemci.yonlendirmeler = {}
+    _Islemci.ulasan = []
+    s = ThreadingHTTPServer(("127.0.0.1", 0), _Islemci)
     t = threading.Thread(target=s.serve_forever, daemon=True)
     t.start()
     yield f"http://127.0.0.1:{s.server_port}"
@@ -241,6 +254,93 @@ def test_metadata_ucuna_gidilmez(cekici):
                        {"render": True})
     assert cekim.html is None
     assert "guvensiz_hedef" in (cekim.hata or "")
+
+
+# ── SSRF: tarayıcının İZLEDİĞİ yönlendirmeler ───────────────────
+# ÖLÇÜLDÜ (gerçek Chromium, düzeltmeden önce): `route` işleyicisi yalnızca
+# İLK istek için çağrılıyor; 302 hedefini Chromium kendisi izliyor ve süzgeç
+# onu HİÇ görmüyordu. Gözlenen: süzgeç ['/yonlen'], sunucuya ulaşan
+# ['/yonlen', '/yasak-hedef'], dönen gövde 'ic veri'. Yani requests'te
+# engellenip Playwright'a yükselen bir URL tarayıcıyı 302 ile metadata ucuna
+# saptırabiliyor ve yanıt `Cekim.html` olarak geri dönüyordu.
+
+@pytest.fixture
+def yasak_yollar(monkeypatch, yerel_ag_serbest):
+    """`/yasak` ile başlayan yolları kapı 'iç ağ' saysın.
+
+    127.0.0.1 testte serbest (`yerel_ag_serbest`); "güvensiz hedef" kararını
+    yola göre vermek, iç ağı gerçek IP'lerle kurmadan aynı kapıyı sınar.
+    """
+    from urllib.parse import urlparse
+
+    gercek = aglar.url_sorunu
+
+    def sorun(url):
+        if urlparse(url).path.startswith("/yasak"):
+            return "testte yasak yol"
+        return gercek(url)
+
+    monkeypatch.setattr(aglar, "url_sorunu", sorun)
+    _Islemci.sayfalar.update({
+        "/yasak-hedef": "<html><body>ic veri</body></html>",
+        "/son": "<html><head><title>Son</title></head>"
+                "<body>SON SAYFA <img src='resim.png'></body></html>",
+        "/alt-kaynak": "<html><body>ana sayfa"
+                       "<img src='/img-yonlen'></body></html>",
+    })
+
+
+@pytest.mark.parametrize("zincir", [
+    {"/yonlen": "/yasak-hedef"},                                # tek adım
+    {"/yonlen": "/ara", "/ara": "/yasak-hedef"},                 # 2. adımda
+])
+def test_belge_yonlendirmesi_yasak_hedefe_GITMEZ(sunucu, cekici, yasak_yollar,
+                                                  zincir):
+    _Islemci.yonlendirmeler.update(zincir)
+
+    cekim = cekici._playwright(f"{sunucu}/yonlen",
+                               {"render": True, "bekleme_sn": 0})
+
+    assert "/yasak-hedef" not in _Islemci.ulasan, (
+        f"yasak hedefe istek GİTTİ: {_Islemci.ulasan}")
+    assert cekim.html is None
+    assert "guvensiz_hedef" in (cekim.hata or ""), cekim.hata
+
+    # Tarayıcı sağlam kalmalı: sonraki meşru çekim normal çalışır.
+    assert cekici._playwright(f"{sunucu}/js", {"render": True,
+                                                "bekleme_sn": 0}).html
+
+
+def test_alt_kaynak_yonlendirmesi_yasak_hedefe_GITMEZ(sunucu, cekici,
+                                                       yasak_yollar):
+    """<img> 302 ile iç ağa saparsa yanıt sayfaya dönmez ama istek GİDER:
+    kör SSRF. Sayfanın kendisi yine okunmalı."""
+    _Islemci.yonlendirmeler.update({"/img-yonlen": "/yasak-img"})
+
+    cekim = cekici._playwright(f"{sunucu}/alt-kaynak",
+                               {"render": True, "bekleme_sn": 1})
+
+    assert "/img-yonlen" in _Islemci.ulasan          # kaynak istendi
+    assert "/yasak-img" not in _Islemci.ulasan, _Islemci.ulasan
+    assert "ana sayfa" in (cekim.html or ""), cekim.hata
+
+
+def test_guvenli_yonlendirme_zinciri_izlenir(sunucu, cekici, yasak_yollar):
+    """Karşı test: meşru yönlendirmeler (http→https, kısa bağlantı, kanonik
+    URL) normal izlenmeli; göreli kaynaklar SON adrese göre çözülmeli."""
+    _Islemci.yonlendirmeler.update({
+        "/kisa": f"{sunucu}/ara",          # mutlak
+        "/ara": "son",                     # göreli
+    })
+
+    cekim = cekici._playwright(f"{sunucu}/kisa",
+                               {"render": True, "bekleme_sn": 1})
+
+    assert cekim.yontem == "playwright", cekim.hata
+    assert "SON SAYFA" in (cekim.html or ""), cekim.hata
+    assert cekim.http_kodu == 200
+    assert cekici._sayfa.url == f"{sunucu}/son"
+    assert "/resim.png" in _Islemci.ulasan    # taban = son adres
 
 
 # ── Ayar gerçekten uygulanıyor mu? ──────────────────────────────

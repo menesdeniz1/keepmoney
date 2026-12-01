@@ -307,3 +307,11 @@ def test_rehberdeki_ornek_link_kurali_tanimli_bir_magazayi_gosteriyor():
     host = host_cikar(eslesme.group(1))
     assert host in tanimli_siteler(), (
         f"{host} için keepmoney/siteler/ altında kural dosyası yok")
+
+
+def test_host_port_ve_kullanici_bilgisi_karismaz():
+    """`netloc` port ve userinfo taşıyordu: 'amazon.com.tr:443' için site
+    kuralı bulunamıyordu."""
+    assert host_cikar("https://www.amazon.com.tr:443/dp/X") == "amazon.com.tr"
+    assert host_cikar("https://kisi:sifre@www.Amazon.com.tr/dp/X") == "amazon.com.tr"
+    assert kural("https://www.amazon.com.tr:443/dp/X").get("satici") == "Amazon"

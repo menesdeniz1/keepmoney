@@ -40,9 +40,29 @@ TUR_BASINA_LIMIT = 30
 TELEGRAM_AZAMI_DENEME = 5
 
 
+class SonraDene(Exception):
+    """Postacının "şimdi değil" sinyali (Telegram 429 / `RetryAfter`).
+
+    Bool dönüşü iki durumu taşıyordu: gitti / gitmedi. Hız sınırı üçüncü
+    durum: uyarı kusurlu DEĞİL, yalnızca şimdi gönderilemiyor. Bool'a
+    sıkıştırıldığında 429 kalıcı hata gibi sayılıyor, deneme sayacını
+    yakıyordu — birikmiş uyarılar 5 hız sınırı turunda Telegram'a hiç
+    gitmeden bırakılabiliyordu. İstisna olarak eklendi ki arayüz geriye
+    uyumlu kalsın: yalnızca bool dönen postacılar aynen çalışır.
+    """
+
+    def __init__(self, bekle_sn: float | None = None):
+        super().__init__(f"{bekle_sn} sn sonra yeniden dene")
+        self.bekle_sn = bekle_sn
+
+
 class Postaci(Protocol):
     """Gönderim arayüzü. Testler sahte bir uygulama verir — gerçek ağa
-    çıkmadan tüm akış doğrulanabilsin."""
+    çıkmadan tüm akış doğrulanabilsin.
+
+    `True` = gönderildi, `False` = gönderilemedi (deneme sayılır).
+    Hız sınırında `SonraDene` yükseltilebilir: deneme SAYILMAZ, tur durur.
+    """
 
     async def gonder(self, chat_id: str, metin: str) -> bool: ...
 
@@ -79,6 +99,12 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
 
         try:
             basarili = await postaci.gonder(chat_id, uyari_mesaji(uyari))
+        except SonraDene as e:
+            # Hız sınırı: bu uyarı da kalanlar da sonraki tura. Sayaç
+            # ARTMAZ — uyarıda kusur yok; devam etmek yalnızca sınırı uzatır.
+            log.info("Telegram hız sınırı (%s sn) — tur durduruldu, "
+                     "kalanlar sonraki tura", e.bekle_sn)
+            break
         except Exception as e:                    # ağ hatası turu düşürmesin
             log.warning("Uyarı %s iletilemedi: %s", uyari.id, e)
             basarili = False
@@ -86,6 +112,10 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
         if basarili:
             uyari.telegram_gonderildi = True
             gonderilen += 1
+            # HER başarılı gönderimden sonra kalıcılaştır: commit yalnızca
+            # turun sonunda olsaydı, süreç ortada ölünce zaten gönderilmiş
+            # uyarılar sonraki turda YENİDEN giderdi (kullanıcıya çift mesaj).
+            db.commit()
             continue
 
         # BAŞARISIZ. Bayrak ÇEVRİLMEZ (gönderilmedi), ama deneme sayılır:

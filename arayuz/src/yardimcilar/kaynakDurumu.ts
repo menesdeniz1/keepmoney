@@ -19,6 +19,18 @@ export const DURUM_METNI: Record<Kaynak['durum'], string> = {
   STOKTA_YOK: 'stokta yok',
 }
 
+/** Tipte olmayan (bilinmeyen) bir durum kodu için gösterilecek metin. */
+export const BILINMEYEN_DURUM_METNI = 'bilinmeyen durum'
+
+/** Durum kodunun insan cümlesi — sunucu yeni/bilinmeyen bir kod gönderirse
+ *  eskiden rozet metinsiz kalıyordu; varsayılan metne düşer. */
+export function kaynakDurumMetni(durum: string): string {
+  // `hasOwnProperty`: `toString` gibi prototip adları "bilinen" sayılmasın.
+  return Object.prototype.hasOwnProperty.call(DURUM_METNI, durum)
+    ? DURUM_METNI[durum as Kaynak['durum']]
+    : BILINMEYEN_DURUM_METNI
+}
+
 /**
  * En ucuz kaynağın id'si — yalnızca ŞU AN okunabilen (durum OK), fiyatı
  * bilinen kaynaklar arasından. STOKTA_YOK ya da ENGELLİ bir kaynağın eski

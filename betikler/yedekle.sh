@@ -16,6 +16,14 @@
 #
 # GERİ YÜKLEME: ./betikler/geri-yukle.sh <dosya>
 #
+# DOCKER KURULUMU (compose.yaml): bu betik orada DOĞRUDAN ÇALIŞMAZ.
+# `veritabani` servisi host'a port AÇMIYOR; compose'daki adres
+# (`@veritabani/...`) yalnızca Docker ağının içinden çözülür. Yedeği
+# konteynerin içindeki pg_dump ile al:
+#   docker compose exec -T veritabani pg_dump -U keepmoney -Fc keepmoney > keepmoney-$(date +%Y%m%d-%H%M%S).dump
+# (`-T`: TTY ayırma — ayrılırsa ikili döküm satır sonu dönüşümüyle bozulur.)
+# Doğrulama: pg_restore --list <dosya> > /dev/null
+#
 # UYARI: Yedeği AYNI sunucuda tutmak yedek değildir — disk arızası ikisini
 # birden götürür. YEDEK_DIZIN başka bir makineye ya da nesne deposuna bağlı
 # olmalı.
@@ -37,16 +45,53 @@ if [[ "$KEEPMONEY_VERITABANI_URL" == sqlite* ]]; then
     # `sqlite3` komut satırı aracı yerine Python modülü kullanılıyor: aynı
     # API, ek bağımlılık yok. Uygulama zaten Python; CLI aracının her
     # kurulumda bulunduğunu varsaymak betiği kırılgan yapardı.
+    #
+    # KAYNAK YOKSA AÇIK HATA. `sqlite3.connect` olmayan dosyayı sessizce
+    # BOŞ bir veritabanı olarak oluşturuyordu: betik "Yedek alındı / arşiv
+    # sağlam" deyip boş bir yedek bırakıyordu (yanlış yol, yanlış çalışma
+    # dizini). Kaynak salt okunur (`mode=ro`) açılır — yedek betiği
+    # kaynağa hiçbir koşulda yazmamalı — ve yedekte en az bir tablo
+    # olduğu doğrulanır.
     DOSYA="${KEEPMONEY_VERITABANI_URL#sqlite:///}"
     HEDEF="$YEDEK_DIZIN/keepmoney-$DAMGA.sqlite"
-    python3 - "$DOSYA" "$HEDEF" <<'PY'
+    if [[ ! -f "$DOSYA" ]]; then
+        echo "HATA: SQLite dosyası yok: $DOSYA" >&2
+        echo "      (KEEPMONEY_VERITABANI_URL göreli bir yolsa betiği depo kökünden çalıştır.)" >&2
+        echo "      Yedek ALINMADI." >&2
+        exit 1
+    fi
+    # Python yalnızca tablo sayısını basar; mesajlar bash'te (Windows'ta
+    # Python'un çıktı kodlaması Türkçe karakterde patlayabiliyor).
+    if ! TABLO="$(python3 - "$DOSYA" "$HEDEF" <<'PY'
+import pathlib
 import sqlite3
 import sys
 
 kaynak, hedef = sys.argv[1], sys.argv[2]
-with sqlite3.connect(kaynak) as k, sqlite3.connect(hedef) as h:
+uri = pathlib.Path(kaynak).resolve().as_uri() + "?mode=ro"
+k = sqlite3.connect(uri, uri=True)
+h = sqlite3.connect(hedef)
+try:
     k.backup(h)
+    tablo = h.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+finally:
+    k.close()
+    h.close()
+print(tablo)
 PY
+)"; then
+        rm -f "$HEDEF"
+        echo "HATA: SQLite yedeği alınamadı ($DOSYA). Yedek ALINMADI." >&2
+        exit 1
+    fi
+    if [[ "$TABLO" -lt 1 ]]; then
+        rm -f "$HEDEF"
+        echo "HATA: yedekte hiç tablo yok — $DOSYA boş bir veritabanı." >&2
+        echo "      Yanlış dosya olabilir; yedek SİLİNDİ." >&2
+        exit 1
+    fi
+    echo "Tablo sayısı: $TABLO"
     gzip -f "$HEDEF"
     HEDEF="$HEDEF.gz"
 else

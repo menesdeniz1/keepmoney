@@ -27,6 +27,21 @@ services:
   gocler:
     build: .
     command: alembic upgrade head
+    # `.env`in TAMAMI konteynere yüklenir. Eskiden yalnızca aşağıda AÇIKÇA
+    # yazılan değişkenler geçiyordu; `.env`teki KEEPMONEY_TELEGRAM_BOT_ADI,
+    # hız sınırları, KEEPMONEY_JWT_OMUR_DK, izleme limiti gibi ayarlar
+    # Docker'da SESSİZCE yok sayılıyordu.
+    #
+    # ÖNCELİK: `environment` altında yazılan değer `env_file`dakini GEÇER.
+    # Bu bilinçli: `.env`teki `KEEPMONEY_VERITABANI_URL` (yerel SQLite) ve
+    # `KEEPMONEY_ORTAM=gelistirme` konteynere SIZMAMALI — compose'daki
+    # Postgres adresi ve `uretim` geçerli kalır.
+    #
+    # `required: false`: `.env` yoksa da çalışsın (değerler ortamdan
+    # verilebilir). Bu sözdizimi Docker Compose 2.24+ ister.
+    env_file: &env_dosyasi
+      - path: .env
+        required: false
     environment: &ortak
       KEEPMONEY_ORTAM: uretim
       KEEPMONEY_VERITABANI_URL: postgresql+psycopg://keepmoney:${POSTGRES_PAROLA:?POSTGRES_PAROLA gerekli}@veritabani/keepmoney
@@ -40,14 +55,12 @@ services:
       KEEPMONEY_SMTP_PAROLA: ${KEEPMONEY_SMTP_PAROLA:-}
       KEEPMONEY_EPOSTA_GONDEREN: ${KEEPMONEY_EPOSTA_GONDEREN:-KeepMoney <noreply@keepmoney.com>}
       KEEPMONEY_SITE_ADRESI: ${KEEPMONEY_SITE_ADRESI:-https://keepmoney.com}
-      # Ters vekilin ağı. BOŞ BIRAKILIRSA `X-Forwarded-For` YOK SAYILIR ve
-      # tüm istekler vekilin IP'sinden geliyormuş gibi görünür. Başlığa
-      # koşulsuz güvenmek ise hız sınırını tamamen etkisiz kılıyordu
-      # (ölçüldü) — bu yüzden güvenilecek kaynak AÇIKÇA yazılır.
-      # Varsayılan, Docker'ın kendi köprü ağ aralığı: `vekil` konteyneri
-      # oradan bağlanıyor. BOŞ bırakılsaydı `X-Forwarded-For` yok sayılır
-      # ve tüm istekler vekilin IP'sinden geliyormuş gibi görünürdü — hız
-      # sınırı çalışır ama yanlış anahtarla sayardı.
+      # Ters vekilin ağı. Başlığa koşulsuz güvenmek hız sınırını tamamen
+      # etkisiz kılıyordu (ölçüldü) — bu yüzden güvenilecek kaynak AÇIKÇA
+      # yazılır. Varsayılan, Docker'ın kendi köprü ağ aralığı: `vekil`
+      # konteyneri oradan bağlanıyor. BOŞ bırakılsaydı `X-Forwarded-For` yok
+      # sayılır ve tüm istekler vekilin IP'sinden geliyormuş gibi görünürdü —
+      # hız sınırı çalışır ama yanlış anahtarla sayardı.
       KEEPMONEY_GUVENILEN_VEKILLER: ${KEEPMONEY_GUVENILEN_VEKILLER:-172.16.0.0/12}
       # /metrics kimliksiz açıktı. Token yoksa üretimde uç KAPALI (404).
       KEEPMONEY_METRIK_TOKENI: ${KEEPMONEY_METRIK_TOKENI:-}
@@ -57,6 +70,7 @@ services:
 
   api:
     build: .
+    env_file: *env_dosyasi
     environment: *ortak
     # HOST'A PORT AÇILMIYOR. Uygulama düz HTTP konuşuyor ve hız sınırı ters
     # vekil arkasında olmayı varsayıyor; host'a açılan her port o iki
@@ -93,7 +107,10 @@ services:
       # Let's Encrypt hız sınırına takılır ve site sertifikasız kalır.
       - caddy_veri:/data
       - caddy_yapilandirma:/config
-    depends_on: [api]
+    # API sağlıklı olmadan vekil açılırsa ilk istekler 502 döner. Sağlık
+    # yoklaması Dockerfile'daki HEALTHCHECK (`/saglik`).
+    depends_on:
+      api: {condition: service_healthy}
     restart: unless-stopped
 
   # Tarama worker'ı — API'den AYRI süreç. Playwright bellek yiyor ve uzun
@@ -101,7 +118,18 @@ services:
   tarayici:
     build: .
     command: python -m keepmoney.zamanlayici
-    environment: *ortak
+    env_file: *env_dosyasi
+    environment:
+      <<: *ortak
+      # Zamanlayıcının ölçüm ucu varsayılan olarak 127.0.0.1'e bağlanır;
+      # konteynerin loopback'i host'tan ERİŞİLEMEZ, yani aşağıdaki port
+      # eşlemesi boşa düşerdi. Konteyner içinde tüm arayüzleri dinler;
+      # host tarafında yine yalnızca 127.0.0.1'e açılıyor (`ports`).
+      KEEPMONEY_TARAYICI_METRIK_ADRESI: "0.0.0.0"
+    # Dockerfile'daki HEALTHCHECK (`curl localhost:8000/saglik`) aynı imajı
+    # kullanan HER servise geçer; bu süreçte 8000'i dinleyen yok ve servis
+    # sürekli "unhealthy" görünürdü.
+    healthcheck: {disable: true}
     # Kendi ölçüm ucu. AYRI süreç = AYRI prometheus kayıt defteri: tarama
     # sayaçları API'nin /metrics'inde GÖRÜNMEZ. Prometheus iki hedefi de
     # ayrı ayrı toplamalı — api:8000/metrics ve tarayici:9100/metrics.
@@ -116,7 +144,10 @@ services:
   bot:
     build: .
     command: python -m keepmoney.bot
+    env_file: *env_dosyasi
     environment: *ortak
+    # `tarayici` ile aynı sebep: 8000'i dinleyen yok.
+    healthcheck: {disable: true}
     depends_on:
       gocler: {condition: service_completed_successfully}
     restart: unless-stopped

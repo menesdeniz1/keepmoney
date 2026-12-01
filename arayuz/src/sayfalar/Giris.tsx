@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { ApiHatasi, api } from '../api/istemci'
 import { anahtar } from '../api/kancalar'
+import { girisSonrasiAdres } from '../yardimcilar/hataDurumu'
 
 type Kip = 'giris' | 'kayit' | 'unuttum'
 
@@ -16,6 +17,7 @@ export default function Giris() {
   const [bekliyor, setBekliyor] = useState(false)
   const [onay, setOnay] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
   const qc = useQueryClient()
 
   const kayitMi = kip === 'kayit'
@@ -43,11 +45,26 @@ export default function Giris() {
         setBilgi(y.durum)
         return
       }
-      if (kayitMi) await api.kayit(eposta, parola)
-      await api.giris(eposta, parola)
+      if (kayitMi) {
+        await api.kayit(eposta, parola)
+        try {
+          await api.giris(eposta, parola)
+        } catch {
+          // Hesap AÇILDI ama otomatik giriş düştü (ağ, geçici sunucu
+          // hatası). Kayıt kipinde kalmak, tekrar denemede 409 "zaten
+          // kayıtlı" hatası verdiriyordu — giriş kipine geçip durumu
+          // açıkça söyle. E-posta ve parola alanları dolu kalır.
+          kipDegistir('giris')
+          setBilgi('Hesabın oluşturuldu, şimdi giriş yap.')
+          return
+        }
+      } else {
+        await api.giris(eposta, parola)
+      }
       // Token'a dokunmuyoruz — sunucu httpOnly çerezi kurdu.
       await qc.invalidateQueries({ queryKey: anahtar.ben })
-      navigate('/', { replace: true })
+      // Girişsiz açılan korumalı adres (ör. /izleme/5) varsa oraya dön.
+      navigate(girisSonrasiAdres(location.state), { replace: true })
     } catch (e) {
       setHata(e instanceof ApiHatasi ? e.message : 'Beklenmeyen bir hata oldu')
     } finally {
@@ -64,21 +81,29 @@ export default function Giris() {
         </p>
 
         <form onSubmit={gonder} className="mt-8 space-y-3">
+          <label htmlFor="giris-eposta" className="sr-only">E-posta</label>
           <input
+            id="giris-eposta"
             type="email" required autoComplete="email" value={eposta}
             onChange={(e) => setEposta(e.target.value)} placeholder="E-posta"
             className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm
                        dark:border-slate-700 dark:bg-slate-950"
           />
           {!unuttumMu && (
+            <>
+            <label htmlFor="giris-parola" className="sr-only">Parola</label>
+            {/* `maxLength={72}`: sunucu şemasındaki üst sınırla aynı
+                (semalar.py, bcrypt'in 72 bayt kesmesi yüzünden). */}
             <input
-              type="password" required minLength={8}
+              id="giris-parola"
+              type="password" required minLength={8} maxLength={72}
               autoComplete={kayitMi ? 'new-password' : 'current-password'}
               value={parola} onChange={(e) => setParola(e.target.value)}
               placeholder="Parola (en az 8 karakter)"
               className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm
                          dark:border-slate-700 dark:bg-slate-950"
             />
+            </>
           )}
           {/* KAYIT ONAYI. Yalnızca hesap AÇARKEN sorulur; giriş yapan
               kullanıcıya her seferinde onay kutusu göstermek anlamsız.

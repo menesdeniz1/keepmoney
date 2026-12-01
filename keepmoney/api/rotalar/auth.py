@@ -19,9 +19,13 @@ from ...servisler import kullanici as svc
 from ...zaman import tr_bugun
 from ..deps import DB, Kullanici, oturum_cerezi_sil, oturum_cerezi_yaz
 from ..koruma import (
+    dogrulama_gonderim_kontrol,
     giris_basarili,
     giris_basarisiz,
     giris_denemesi_kontrol,
+    hesap_silme_basarili,
+    hesap_silme_basarisiz,
+    hesap_silme_kontrol,
     kayit_kontrol,
     sifirlama_kontrol,
 )
@@ -199,9 +203,14 @@ def eposta_dogrula(istek: semalar.TokenIstegi, db: DB):
 
 @router.post("/eposta/dogrulama-gonder", status_code=status.HTTP_202_ACCEPTED)
 def dogrulama_yeniden_gonder(k: Kullanici, arka: BackgroundTasks, db: DB):
-    """Doğrulama e-postası ulaşmadıysa yeniden ister. Oturum gerektirir."""
+    """Doğrulama e-postası ulaşmadıysa yeniden ister. Oturum gerektirir.
+
+    Kullanıcı başına saatte sınırlı (bkz. koruma.DOGRULAMA_LIMITI): sınırsız
+    bırakıldığında 15 çağrı 15 e-posta demekti — SMTP kotası ve gönderen
+    itibarı oturumu olan herkesin elindeydi (ÖLÇÜLDÜ)."""
     if k.eposta_dogrulandi:
         return {"durum": "Adres zaten doğrulanmış"}
+    dogrulama_gonderim_kontrol(k.id)
     token = svc.dogrulama_tokeni_uret(db, k)
     arka.add_task(_dogrulama_epostasi, k.email, token)
     return {"durum": "Doğrulama bağlantısı gönderildi"}
@@ -242,9 +251,17 @@ def hesabi_sil(istek: semalar.HesapSilmeIstegi, yanit: Response,
 
     Küresel fiyat geçmişi SİLİNMEZ — kişisel veri değildir ve diğer
     kullanıcıların hafızasıdır (bkz. servis katmanı).
+
+    Parola denemesi giriş freniyle aynı limitte frenlenir (anahtar:
+    kullanıcı kimliği) — oturumu ele geçiren biri burada sınırsız parola
+    deneyemesin. Kontrol 403 dönmeden ÖNCE yapılır.
     """
+    hesap_silme_kontrol(k.id)
+    kullanici_id = k.id
     try:
         svc.hesabi_sil(db, k, istek.parola)
     except svc.KimlikHatasi as e:
+        hesap_silme_basarisiz(kullanici_id)
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+    hesap_silme_basarili(kullanici_id)
     oturum_cerezi_sil(yanit)

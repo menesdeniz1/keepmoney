@@ -80,6 +80,71 @@ def test_env_degeri_bos_deger():
     assert ku.env_degeri([f"{ku.ANAHTAR_ADI}="], ku.ANAHTAR_ADI) == ""
 
 
+def test_env_degeri_tirnakli_deger_ardindaki_yorumu_atar():
+    # Tırnak kapandıktan sonraki yorum değere katılırsa tırnaklar da
+    # değerde kalıyordu: `"0.0.0.0"  # x` → '"0.0.0.0"  # x'.
+    satirlar = ['KEEPMONEY_DINLEME="0.0.0.0"   # telefon için']
+    assert ku.env_degeri(satirlar, "KEEPMONEY_DINLEME") == "0.0.0.0"
+    # Tırnağın İÇİNDEKİ `#` değere aittir.
+    assert ku.env_degeri(['X="a # b"'], "X") == "a # b"
+
+
+def test_env_degeri_sekmeyle_ayrilmis_yorumu_atar():
+    assert ku.env_degeri(["KEEPMONEY_DINLEME=0.0.0.0\t# yorum"],
+                         "KEEPMONEY_DINLEME") == "0.0.0.0"
+
+
+# ── Dinleme adresi (KEEPMONEY_DINLEME) ────────────────────────────
+#
+# Hepsi GEÇİCİ dizinde sahte `.env` ile koşar; gerçek `.env` okunmaz.
+
+
+def test_dinleme_adresi_env_dosyasindan_okunur(tmp_path):
+    # docs/CALISTIRMA.md bu satırı `.env`e yazdırıyor; `basla.bat` yolunda
+    # ortama yüklenmediği için eskiden SESSİZCE etkisizdi.
+    (tmp_path / ".env").write_text(
+        "KEEPMONEY_ORTAM=gelistirme\n"
+        "KEEPMONEY_DINLEME=0.0.0.0      # ev ağı\n", encoding="utf-8")
+    assert ku.dinleme_adresi(tmp_path, ortam={}) == "0.0.0.0"
+
+
+def test_dinleme_adresi_tirnakli_env_degeri(tmp_path):
+    (tmp_path / ".env").write_text(
+        "KEEPMONEY_DINLEME='0.0.0.0'  # yorum\n", encoding="utf-8")
+    assert ku.dinleme_adresi(tmp_path, ortam={}) == "0.0.0.0"
+
+
+def test_dinleme_adresi_ortam_degiskeni_oncelikli(tmp_path):
+    (tmp_path / ".env").write_text("KEEPMONEY_DINLEME=0.0.0.0\n",
+                                   encoding="utf-8")
+    ortam = {"KEEPMONEY_DINLEME": "192.168.1.10"}
+    assert ku.dinleme_adresi(tmp_path, ortam=ortam) == "192.168.1.10"
+
+
+def test_dinleme_adresi_bos_ortam_degeri_envi_gizlemez(tmp_path):
+    (tmp_path / ".env").write_text("KEEPMONEY_DINLEME=0.0.0.0\n",
+                                   encoding="utf-8")
+    assert ku.dinleme_adresi(tmp_path, ortam={"KEEPMONEY_DINLEME": " "}) == "0.0.0.0"
+
+
+@pytest.mark.parametrize("icerik", [
+    None,                                    # .env yok
+    "KEEPMONEY_DINLEME=\n",                  # boş
+    "KEEPMONEY_DINLEME=   # yalnızca yorum\n",
+    "BASKA=1\n",                             # satır yok
+])
+def test_dinleme_adresi_varsayilani_yerel(tmp_path, icerik):
+    # Belirsizlikte DAR olan seçilir: yalnızca bu bilgisayar.
+    if icerik is not None:
+        (tmp_path / ".env").write_text(icerik, encoding="utf-8")
+    assert ku.dinleme_adresi(tmp_path, ortam={}) == "127.0.0.1"
+
+
+def test_dinleme_adresi_bozuk_kodlamada_varsayilana_duser(tmp_path):
+    (tmp_path / ".env").write_bytes(b"KEEPMONEY_DINLEME=\xff\xfe0.0.0.0\n")
+    assert ku.dinleme_adresi(tmp_path, ortam={}) == "127.0.0.1"
+
+
 # ── JWT anahtarı ──────────────────────────────────────────────────
 
 
@@ -389,7 +454,7 @@ def test_dur_olu_pidlere_dokunmaz_ve_kaydi_siler(tmp_path, capsys):
 
 def test_dinlenen_port_dolu_gorunur():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind((ku.API_HOST, 0))
+        s.bind((ku.VARSAYILAN_HOST, 0))
         s.listen(1)
         port = s.getsockname()[1]
         assert not ku.port_bos_mu(port)
@@ -409,9 +474,9 @@ class _Saglik(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def saglik_sunucusu():
-    sunucu = HTTPServer((ku.API_HOST, 0), _Saglik)
+    sunucu = HTTPServer((ku.VARSAYILAN_HOST, 0), _Saglik)
     threading.Thread(target=sunucu.serve_forever, daemon=True).start()
-    yield f"http://{ku.API_HOST}:{sunucu.server_address[1]}/saglik"
+    yield f"http://{ku.VARSAYILAN_HOST}:{sunucu.server_address[1]}/saglik"
     sunucu.shutdown()
 
 

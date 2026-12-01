@@ -22,6 +22,23 @@ from pydantic import (
 
 from .guvenlik import MAKS_PAROLA_BAYT
 
+# ── İstek boyut sınırları ─────────────────────────────────────────
+# Sınırsız alan, tek istekte megabaytlarca veri yazma girişimine açık
+# kapıdır (ÖLÇÜLDÜ: 1 MB'lık `sablon` kabul ediliyordu).
+#
+# Şablon anahtarları kısa tanımlayıcılar (arayuz/src/yardimcilar/
+# setSablonlari.ts: `pc_toplama`, `ev_kurulumu`); 64 bol bol yeter.
+MAKS_SABLON_UZUNLUGU = 64
+# Bir izlemenin üye olacağı set sayısı. Kullanıcı başına set limiti yok;
+# 100 gerçekçi her kullanımın çok üstünde, tek istekte binlerce üyelik
+# satırı yazılmasının ise önünde.
+MAKS_SET_IDLER = 100
+#
+# Fiyat/bütçe alanlarında `allow_inf_nan=False`: Python'un JSON çözücüsü
+# `Infinity`/`NaN` kabul ediyor ve `gt=0` sonsuzu durdurmuyor (ÖLÇÜLDÜ:
+# PATCH hedef_fiyat=Infinity → 200). Sonsuz hedef "her fiyat hedefte"
+# demek; NaN her karşılaştırmada False döner.
+
 # ─────────────────────────── Kimlik ───────────────────────────
 
 
@@ -156,7 +173,7 @@ class FiyatNoktasi(BaseModel):
 
 class BaglamYaniti(BaseModel):
     """'Bu iyi bir fiyat mı?' — Keepa'nın karşılığı olan katman."""
-    sinyal: str                       # dip | ucuz | pahali
+    sinyal: Literal["dip", "ucuz", "pahali"]
     emoji: str
     yorum: str                        # kullanıcıya gösterilecek İNSAN CÜMLESİ
     dip90: float
@@ -167,7 +184,7 @@ class BaglamYaniti(BaseModel):
     en_dusuk_gun: int
     gun_sayisi: int
     sahte_indirim: bool
-    trend_yonu: str
+    trend_yonu: Literal["dusuyor", "yukseliyor", "sabit"]
     iyi_firsat: bool
 
 
@@ -219,21 +236,21 @@ class UrunDetay(UrunOzet):
 class IzlemeEkleIstegi(BaseModel):
     """Kullanıcı sadece linki yapıştırır; ad/kategori sayfadan çıkarılır."""
     url: HttpUrl
-    hedef_fiyat: float | None = Field(default=None, gt=0)
-    acil_fiyat: float | None = Field(default=None, gt=0)
+    hedef_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    acil_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     # Bir ürün BİRDEN ÇOK sette olabilir (bkz. models.set_uyeleri).
-    set_idler: list[int] | None = None
+    set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
 
 
 class IzlemeGuncelleIstegi(BaseModel):
-    hedef_fiyat: float | None = Field(default=None, gt=0)
-    acil_fiyat: float | None = Field(default=None, gt=0)
+    hedef_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    acil_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     aktif: bool | None = None
     kilitli: bool | None = None
-    kilitli_fiyat: float | None = Field(default=None, ge=0)
+    kilitli_fiyat: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # PATCH semantiği: anahtarın VARLIĞI "üyelikleri şu listeye eşitle"
     # demek. Boş liste "hiçbir sette olmasın" — silme değil, tanım.
-    set_idler: list[int] | None = None
+    set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
     sustur_gun: int | None = Field(default=None, ge=0, le=365)
     # BACKLOG E1/E3 — worker.py'nin yüzde kuralı (E2) 1-90 aralığını kabul
     # ediyor; sınırlar orayla EŞLEŞMELİ.
@@ -280,8 +297,8 @@ class IzlemeDetay(IzlemeYaniti):
 
 class SetIstegi(BaseModel):
     ad: str = Field(min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0)
-    sablon: str | None = None
+    hedef_butce: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
 
 class UyelikIstegi(BaseModel):
@@ -308,8 +325,8 @@ class SetGuncelleIstegi(BaseModel):
     Oluşturma ile güncellemenin sözleşmesi aynı değildir.
     """
     ad: str | None = Field(default=None, min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0)
-    sablon: str | None = None
+    hedef_butce: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
 
 class SetUyesi(BaseModel):
@@ -376,7 +393,7 @@ class UyariYaniti(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    tur: str
+    tur: UyariTuru
     baslik: str
     mesaj: str
     okundu: bool

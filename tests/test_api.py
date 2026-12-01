@@ -1111,8 +1111,8 @@ def test_acil_fiyat_ve_set_de_temizlenebilir(istemci):
     set_id = istemci.post("/api/setler", headers=b,
                           json={"ad": "PC"}).json()["id"]
     i = istemci.post("/api/izlemeler", headers=b, json={
-        "url": "https://magaza.com/a", "acil_fiyat": 100,
-        "set_idler": [set_id]}).json()["id"]
+        "url": "https://magaza.com/a", "hedef_fiyat": 120,
+        "acil_fiyat": 100, "set_idler": [set_id]}).json()["id"]
 
     # Boş liste = "hiçbir sette olmasın" (silme değil, tanım).
     y = istemci.patch(f"/api/izlemeler/{i}", headers=b,
@@ -2690,3 +2690,31 @@ def test_bos_uyelik_listesi_reddedilir(istemci):
     y = istemci.post(f"/api/setler/{s['id']}/uyeler", headers=b,
                      json={"izleme_idler": []})
     assert y.status_code == 422
+
+
+def test_gecersiz_deger_patch_404_degil_400(istemci):
+    """Kayıt VAR, değer kurala uymuyor: "bulunamadı" (404) değil hatalı
+    istek (400). Eskiden PATCH her `IzlemeHatasi`nı 404'e çeviriyordu;
+    arayüz de "böyle bir izleme yok" diyordu."""
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b, json={"acil_fiyat": 100})
+    assert y.status_code == 400
+    assert "hedef" in y.json()["detail"].lower()
+
+    # Var olmayan kayıt hâlâ 404.
+    y = istemci.patch("/api/izlemeler/999999", headers=b, json={"hedef_fiyat": 100})
+    assert y.status_code == 404
+
+
+def test_kilitli_fiyat_sifir_olabilir(istemci):
+    """Şema `ge=0` diyor: bedelsiz edinilmiş parça 0 ile kilitlenebilir."""
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b,
+                      json={"kilitli": True, "kilitli_fiyat": 0})
+    assert y.status_code == 200
+    assert y.json()["kilitli_fiyat"] == 0

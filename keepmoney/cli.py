@@ -1,0 +1,449 @@
+"""Komut satırı arayüzü — web arayüzünü ya da Telegram'ı açmadan, terminalden.
+
+    python -m keepmoney.cli liste
+    python -m keepmoney.cli detay 3 --json
+    python -m keepmoney.cli ekle https://magaza.com/urun --hedef 45000
+    python -m keepmoney.cli tara --izleme 3
+
+Her komut `--json` ile TEK bir JSON belgesi basar (kodlama asistanı ya da
+betik okusun diye); `--json` yoksa okunaklı Türkçe düz metin.
+
+İŞ KURALI BURADA YOK (MİMARİ K13): web ve bot ile AYNI `servisler/*`
+fonksiyonları çağrılır — kota, SSRF kapısı, kanonik URL, sahiplik süzgeci
+oralarda. Yanıtlar API'nin Pydantic şemalarıyla (`semalar.py`) biçimlenir;
+CLI'nin JSON'u API'nin JSON'uyla aynı alanları taşır.
+
+YEREL YÖNETİCİ ARACIDIR — PAROLA SORMAZ. Veritabanına doğrudan erişimi olan
+biri zaten her satırı okuyup yazabilir; CLI ona yeni bir yetki vermez.
+Kullanıcı seçimi: `--eposta ADRES`, yoksa `KEEPMONEY_CLI_EPOSTA`, o da yoksa
+veritabanında TEK kullanıcı varsa o. Birden çok kullanıcı varsa açık hata —
+e-posta listesi BASILMAZ (kişisel veri).
+
+Çıkış kodları: 0 başarı · 1 iş kuralı/doğrulama hatası · 2 kullanım hatası.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import sys
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+import pydantic
+from sqlalchemy import func
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from . import semalar
+from .fiyat import parse_tl, tl
+from .models import PriceReading, Product, Source, User, Watch
+from .servisler import izleme as izleme_svc
+from .servisler import kullanici as kullanici_svc
+from .servisler import setler as set_svc
+from .servisler import urun as urun_svc
+from .servisler import uyari as uyari_svc
+from .zaman import tr_saat
+
+KOK = Path(__file__).resolve().parent.parent
+EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
+
+
+class CliHatasi(Exception):
+    """Kullanıcıya olduğu gibi gösterilecek hata (çıkış kodu 1)."""
+
+
+# API'nin 4xx'e çevirdiği türler — hepsi temiz mesaj + çıkış kodu 1.
+IS_HATALARI = (izleme_svc.IzlemeHatasi, set_svc.SetHatasi,
+               pydantic.ValidationError, CliHatasi)
+
+
+# ─────────────────────────── yardımcılar ───────────────────────────
+
+def _kullanici(db: Session, eposta: str | None) -> User:
+    eposta = eposta or os.environ.get(EPOSTA_ORTAM) or None
+    if eposta:
+        k = kullanici_svc.eposta_ile(db, eposta)
+        if k is None:
+            raise CliHatasi("Bu e-postayla kayıtlı kullanıcı yok")
+        return k
+    ilk_iki = db.query(User).order_by(User.id).limit(2).all()
+    if not ilk_iki:
+        raise CliHatasi("Veritabanında kullanıcı yok — önce web arayüzünden kayıt ol")
+    if len(ilk_iki) > 1:
+        raise CliHatasi(f"Birden fazla kullanıcı var; --eposta ya da "
+                        f"{EPOSTA_ORTAM} ile hangisi olduğunu belirt")
+    return ilk_iki[0]
+
+
+def _sema(model: type[pydantic.BaseModel], veri) -> dict:
+    return model.model_validate(veri).model_dump(mode="json")
+
+
+def _zaman(dt) -> str:
+    return tr_saat(dt).strftime("%d.%m.%Y %H:%M") if dt else "—"
+
+
+def _hata_metni(e: Exception) -> str:
+    if isinstance(e, pydantic.ValidationError):
+        return "; ".join(
+            f"{'.'.join(str(p) for p in h['loc']) or 'girdi'}: {h['msg']}"
+            for h in e.errors())
+    return str(e)
+
+
+def _izleme_satiri(d: dict) -> str:
+    u = d["urun"]
+    ucuz = d.get("en_ucuz_kaynak")
+    return (f"#{d['id']}  {u['ad']}\n"
+            f"    fiyat {tl(u['guncel_fiyat'])} · hedef {tl(d['hedef_fiyat'])}"
+            f" · sinyal {u['sinyal'] or '—'}"
+            f" · en ucuz {ucuz['host'] if ucuz else '—'}"
+            f" · son kontrol {_zaman(_dt(u['son_kontrol']))}")
+
+
+def _dt(iso: str | None) -> datetime | None:
+    return datetime.fromisoformat(iso) if iso else None
+
+
+def _izleme_ozeti(w: Watch) -> dict:
+    d = _sema(semalar.IzlemeYaniti, w)
+    ucuz = urun_svc.en_ucuz_kaynak(w.product)
+    d["en_ucuz_kaynak"] = (_sema(semalar.KaynakYaniti, urun_svc._kaynak(ucuz))
+                           if ucuz else None)
+    return d
+
+
+# ─────────────────────────── komutlar ───────────────────────────
+# Her komut (JSON verisi, düz metin) döndürür.
+
+def k_liste(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    veri = [_izleme_ozeti(w) for w in izleme_svc.izlemeler(db, k, kaynaklarla=True)]
+    metin = "\n".join(_izleme_satiri(d) for d in veri) or "İzlenen ürün yok."
+    return veri, metin
+
+
+def k_detay(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    w = izleme_svc.izleme_getir(db, k, a.izleme_id)
+    # Sözlük, API rotasındaki (`api/rotalar/izlemeler.py::detay`) ile aynı.
+    veri = _sema(semalar.IzlemeDetay, {
+        "id": w.id, "hedef_fiyat": w.hedef_fiyat, "acil_fiyat": w.acil_fiyat,
+        "aktif": w.aktif, "kilitli": w.kilitli, "kilitli_fiyat": w.kilitli_fiyat,
+        "sustur_bitis": w.sustur_bitis, "set_idler": [s.id for s in w.setler],
+        "dusus_yuzdesi": w.dusus_yuzdesi, "yeniden_kur_gun": w.yeniden_kur_gun,
+        "son_bildirim_ts": w.son_bildirim_ts,
+        "urun": urun_svc.detay(db, w.product),
+    })
+    u, b = veri["urun"], veri["urun"]["baglam"]
+    satirlar = [
+        f"#{veri['id']}  {u['ad']}",
+        (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'}) · "
+         f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
+        (f"Hedef: {tl(veri['hedef_fiyat'])} · acil: {tl(veri['acil_fiyat'])} · "
+         f"yüzde düşüş: {veri['dusus_yuzdesi'] or '—'} · yeniden kur: "
+         f"{veri['yeniden_kur_gun'] if veri['yeniden_kur_gun'] is not None else '—'} gün"),
+        (f"Aktif: {'evet' if veri['aktif'] else 'hayır'} · "
+         f"susturma bitişi: {_zaman(_dt(veri['sustur_bitis']))}"),
+        "Kaynaklar:",
+    ]
+    satirlar += [f"  - {kn['host']}: {kn['durum']} · {tl(kn['son_fiyat'])} · "
+                 f"{_zaman(_dt(kn['son_kontrol']))}" for kn in u["kaynaklar"]]
+    if b:
+        satirlar += [
+            f"Analiz: {b['emoji']} {b['sinyal']} — {b['yorum']}",
+            (f"  90g dip {tl(b['dip90'])} · medyan {tl(b['medyan90'])} · "
+             f"yüzdelik {b['yuzdelik']} · trend {b['trend_yonu']} · "
+             f"sahte indirim {'EVET' if b['sahte_indirim'] else 'hayır'}"),
+        ]
+    else:
+        satirlar.append(f"Analiz: henüz yeterli geçmiş yok "
+                        f"({u['gecmis_gun'] or 0} gün)")
+    return veri, "\n".join(satirlar)
+
+
+def k_ekle(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    # API ile aynı şema doğrulaması (http/https, hedef > 0); SSRF kapısı,
+    # kota ve "zaten izliyorsun" servis katmanında.
+    istek = semalar.IzlemeEkleIstegi(url=a.url, hedef_fiyat=a.hedef)
+    w = izleme_svc.ekle(db, k, str(istek.url), istek.hedef_fiyat)
+    veri = _sema(semalar.IzlemeYaniti, w)
+    return veri, (f"Eklendi: #{veri['id']} {veri['urun']['ad']} "
+                  f"(hedef {tl(veri['hedef_fiyat'])}). Fiyat ilk taramada okunur.")
+
+
+def k_hedef(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    if a.fiyat.strip().lower() == "yok":
+        hedef = None
+    else:
+        hedef = parse_tl(a.fiyat)
+        if hedef is None:
+            raise CliHatasi(f"Fiyat anlaşılamadı: {a.fiyat!r} (örnek: 45000, 45.000,50 ya da 'yok')")
+    istek = semalar.IzlemeGuncelleIstegi(hedef_fiyat=hedef)
+    w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
+    veri = _sema(semalar.IzlemeYaniti, w)
+    return veri, (f"#{veri['id']} hedef: {tl(veri['hedef_fiyat'])}"
+                  if veri["hedef_fiyat"] is not None
+                  else f"#{veri['id']} hedef temizlendi.")
+
+
+def k_sil(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    w = izleme_svc.izleme_getir(db, k, a.izleme_id)
+    ad = w.product.ad
+    if not a.evet:
+        if not sys.stdin.isatty():
+            raise CliHatasi("Onay gerekiyor: etkileşimsiz ortamda --evet ver")
+        # Soru stderr'e: `--json` çıktısı stdout'ta tek ve geçerli bir belge kalmalı.
+        print(f"#{w.id} {ad} takipten çıkarılsın mı? [e/H] ",
+              end="", file=sys.stderr, flush=True)
+        cevap = input()
+        if cevap.strip().lower() not in ("e", "evet", "y", "yes"):
+            raise CliHatasi("Vazgeçildi")
+    izleme_svc.sil(db, k, a.izleme_id)
+    return {"silindi": a.izleme_id}, f"#{a.izleme_id} {ad} takipten çıkarıldı."
+
+
+def k_firsatlar(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    veri = [_izleme_ozeti(w) for w in izleme_svc.firsatlar(db, k)]
+    metin = "\n".join(_izleme_satiri(d) for d in veri) or "Şu an fırsat yok."
+    return veri, metin
+
+
+def k_setler(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    veri = [_sema(semalar.SetYaniti, set_svc.ozet(db, s))
+            for s in set_svc.listele(db, k)]
+    satirlar = []
+    for s in veri:
+        satirlar.append(
+            f"[{s['id']}] {s['ad']} · bütçe {tl(s['hedef_butce'])} · toplam {tl(s['toplam'])}"
+            f" · {'HEDEFTE' if s['hedefte'] else 'hedefte değil'}"
+            f" · eksik {s['eksik_uye']}/{s['uye_sayisi']}")
+        satirlar += [f"    - #{u['izleme_id']} {u['ad']}: {tl(u['fiyat'])}"
+                     f"{' (kilitli)' if u['kilitli'] else ''}" for u in s["uyeler"]]
+    return veri, "\n".join(satirlar) or "Set yok."
+
+
+def k_uyarilar(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    veri = [_sema(semalar.UyariYaniti, u)
+            for u in uyari_svc.listele(db, k, a.okunmamis, a.limit)]
+    metin = "\n".join(
+        f"{'•' if not u['okundu'] else ' '} {_zaman(_dt(u['created_at']))} "
+        f"[{u['tur']}] {u['baslik']} — {u['mesaj']}" for u in veri)
+    return veri, metin or "Uyarı yok."
+
+
+def k_tara(db: Session, a) -> tuple[object, str]:
+    from .worker import TaramaSonucu, Tarayici
+
+    urunler: list[Product] = []
+    if a.izleme:
+        k = _kullanici(db, a.eposta)
+        for iid in a.izleme:                # sahiplik süzgeci servis katmanında
+            urun = izleme_svc.izleme_getir(db, k, iid).product
+            if urun not in urunler:
+                urunler.append(urun)
+
+    cekici = a.cekici_fabrikasi()
+    try:
+        tarayici = Tarayici(db, cekici)
+        if not a.izleme:
+            sonuc = tarayici.tur_calistir(a.limit)
+        else:
+            # `Tarayici.tur_calistir` ile AYNI düzen: ürün başına commit
+            # (`urun_tara` içinde); patlayan ürün geri alınır ve ertelenir.
+            sonuc = TaramaSonucu()
+            for urun in urunler[:a.limit]:
+                urun_id, urun_ad = urun.id, urun.ad
+                try:
+                    tarayici.urun_tara(urun, sonuc)
+                except Exception as e:
+                    db.rollback()
+                    sonuc.hatalar.append(f"{urun_ad}: {type(e).__name__}: {e}")
+                    tarayici._hatali_urunu_ertele(urun_id)
+    finally:
+        kapat = getattr(cekici, "kapat", None)
+        if kapat is not None:
+            kapat()
+
+    veri = dataclasses.asdict(sonuc)
+    metin = (f"Taranan ürün: {sonuc.taranan_urun}\n"
+             f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
+             f" · {sonuc.ertelenen_kaynak} ertelendi\n"
+             f"Fiyatı değişen: {sonuc.fiyat_degisen} · üretilen uyarı: {sonuc.uretilen_uyari}")
+    if sonuc.hatalar:
+        metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
+    return veri, metin
+
+
+def _goc_durumu(db: Session) -> dict:
+    try:
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+
+        bas = set(ScriptDirectory.from_config(Config(str(KOK / "alembic.ini"))).get_heads())
+        mevcut = set(MigrationContext.configure(db.connection()).get_current_heads())
+    except Exception as e:                  # alembic.ini yok / okunamadı
+        return {"guncel": None, "mevcut": [], "bas": [], "hata": type(e).__name__}
+    return {"guncel": mevcut == bas, "mevcut": sorted(mevcut), "bas": sorted(bas)}
+
+
+def maskeli_url(url) -> str:
+    """Bağlantı adresi, parolası `***` ile."""
+    return make_url(url).render_as_string(hide_password=True)
+
+
+def k_durum(db: Session, a) -> tuple[object, str]:
+    from .cekici import playwright_var_mi
+
+    dagilim = dict(db.query(Source.durum, func.count(Source.id))
+                   .group_by(Source.durum).all())
+    son = (db.query(func.max(PriceReading.ts))
+           .filter(PriceReading.fiyat.isnot(None)).scalar())
+    goc = _goc_durumu(db)
+    veri = {
+        "veritabani": maskeli_url(db.get_bind().url),
+        "goc": goc,
+        "sayilar": {"kullanici": db.query(User).count(),
+                    "urun": db.query(Product).count(),
+                    "kaynak": db.query(Source).count(),
+                    "izleme": db.query(Watch).count()},
+        "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
+        "son_basarili_okuma": son.isoformat() if son else None,
+        "playwright": playwright_var_mi(),
+    }
+    g = {True: "güncel", False: "GÜNCEL DEĞİL", None: "bilinmiyor"}[goc["guncel"]]
+    s = veri["sayilar"]
+    metin = "\n".join([
+        f"Veritabanı: {veri['veritabani']}",
+        (f"Göç sürümü: {g} (mevcut {', '.join(goc['mevcut']) or '—'}; "
+         f"baş {', '.join(goc['bas']) or '—'})"),
+        (f"Kullanıcı {s['kullanici']} · ürün {s['urun']} · kaynak {s['kaynak']}"
+         f" · izleme {s['izleme']}"),
+        "Kaynak durumları: " + (", ".join(f"{k}={v}" for k, v in
+                                          sorted(veri["kaynak_durumlari"].items())) or "—"),
+        f"Son başarılı okuma: {_zaman(son)}",
+        f"Playwright: {'kurulu' if veri['playwright'] else 'YOK'}",
+    ])
+    return veri, metin
+
+
+# ─────────────────────────── ayrıştırıcı ───────────────────────────
+
+def _uyari_limiti(s: str) -> int:
+    try:
+        n = int(s)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= uyari_svc.AZAMI_LIMIT:
+        raise argparse.ArgumentTypeError(f"1 ile {uyari_svc.AZAMI_LIMIT} arasında olmalı")
+    return n
+
+
+def _fiyat(s: str) -> float:
+    v = parse_tl(s)
+    if v is None:
+        raise argparse.ArgumentTypeError(f"fiyat anlaşılamadı: {s!r} (örnek: 45000, 45.000,50)")
+    return v
+
+
+def _pozitif(s: str) -> int:
+    try:
+        n = int(s)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError("pozitif tam sayı olmalı")
+    return n
+
+
+def ayristirici() -> argparse.ArgumentParser:
+    ortak = argparse.ArgumentParser(add_help=False)
+    ortak.add_argument("--json", action="store_true", help="tek JSON belgesi bas")
+    ortak.add_argument("--eposta", help=f"kullanıcı (yoksa {EPOSTA_ORTAM} ya da tek kullanıcı)")
+
+    p = argparse.ArgumentParser(
+        prog="python -m keepmoney.cli",
+        description="keepmoney — terminalden fiyat takibi (yerel yönetici aracı, parola sormaz).")
+    alt = p.add_subparsers(dest="komut", required=True, metavar="KOMUT")
+
+    def ekle(ad, islev, yardim):
+        sp = alt.add_parser(ad, parents=[ortak], help=yardim, description=yardim)
+        sp.set_defaults(islev=islev)
+        return sp
+
+    ekle("liste", k_liste, "izlemeleri listele")
+    ekle("detay", k_detay, "tek izlemenin ayrıntısı").add_argument("izleme_id", type=int)
+    sp = ekle("ekle", k_ekle, "yeni ürün izle")
+    sp.add_argument("url")
+    sp.add_argument("--hedef", type=_fiyat, metavar="FIYAT")
+    sp = ekle("hedef", k_hedef, "hedef fiyatı ayarla ya da temizle ('yok')")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("fiyat", metavar="FIYAT|yok")
+    sp = ekle("sil", k_sil, "takipten çıkar")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("--evet", action="store_true", help="onay sorma")
+    ekle("firsatlar", k_firsatlar, "iyi fiyattaki izlemeler")
+    ekle("setler", k_setler, "setler ve bütçe durumu")
+    sp = ekle("uyarilar", k_uyarilar, "son uyarılar")
+    sp.add_argument("--okunmamis", action="store_true")
+    sp.add_argument("--limit", type=_uyari_limiti, default=uyari_svc.VARSAYILAN_LIMIT)
+    sp = ekle("tara", k_tara, "tek tarama turu çalıştır (Telegram'a gönderim yok); "
+              "--izleme verilmezse TÜM hesapların sırası gelen ürünleri taranır")
+    sp.add_argument("--izleme", type=int, nargs="+", metavar="ID")
+    sp.add_argument("--limit", type=_pozitif, default=100)
+    ekle("durum", k_durum, "sistem özeti")
+    return p
+
+
+def _utf8() -> None:
+    for akis in (sys.stdout, sys.stderr):
+        try:
+            akis.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def main(argv: list[str] | None = None, *,
+         oturum_fabrikasi: Callable[[], Session] | None = None,
+         cekici_fabrikasi: Callable[[], object] | None = None) -> int:
+    _utf8()
+    try:
+        a = ayristirici().parse_args(argv)
+    except SystemExit as e:                 # --help → 0, kullanım hatası → 2
+        return e.code if isinstance(e.code, int) else 2
+
+    if cekici_fabrikasi is None:
+        from .cekici import HttpCekici
+        cekici_fabrikasi = HttpCekici
+    a.cekici_fabrikasi = cekici_fabrikasi
+    if oturum_fabrikasi is None:
+        from .db import SessionLocal
+        oturum_fabrikasi = SessionLocal
+
+    with oturum_fabrikasi() as db:
+        try:
+            veri, metin = a.islev(db, a)
+        except IS_HATALARI as e:
+            db.rollback()
+            mesaj = _hata_metni(e)
+            if a.json:
+                print(json.dumps({"hata": mesaj}, ensure_ascii=False))
+            else:
+                print(f"Hata: {mesaj}", file=sys.stderr)
+            return 1
+    print(json.dumps(veri, ensure_ascii=False, indent=2) if a.json else metin)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

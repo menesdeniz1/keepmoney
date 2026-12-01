@@ -7,6 +7,7 @@
  * ayrım (saf mantık / UI).
  */
 import type { FiyatNoktasi } from '../api/tipler'
+import { turkiyeGunAnahtari } from './bicim'
 
 export type GrafikAraligi = '7g' | '30g' | '90g' | '1y' | 'tumu'
 
@@ -42,20 +43,29 @@ export function grafikBaslangicAraligi(): GrafikAraligi {
   }
 }
 
-/** Bugünden `gun` gün öncesinin ISO tarihi ("YYYY-MM-DD") — `FiyatNoktasi.gun`
- * ile AYNI biçim, sözlük sırasıyla doğrudan karşılaştırılabilir. */
-export function grafikSinirTarihi(gun: number): string {
-  const d = new Date()
-  d.setDate(d.getDate() - gun)
-  return d.toISOString().slice(0, 10)
+/**
+ * Bugünden `gun` gün öncesinin TÜRKİYE takvim günü ("YYYY-MM-DD") —
+ * `FiyatNoktasi.gun` ile AYNI biçim ve AYNI gün tanımı, sözlük sırasıyla
+ * doğrudan karşılaştırılabilir.
+ *
+ * Eskiden `toISOString()` ile UTC gününe bakılıyordu; `FiyatNoktasi.gun`
+ * ise Türkiye günü. TR saatiyle 00:00–03:00 arasında UTC hâlâ dündü ve
+ * sınır bir gün geriye kayıyor, "7g" 8 gün gösteriyordu. "Bugün" önce
+ * Türkiye gününe çevrilir, gün çıkarma takvim üzerinde (UTC aritmetiği,
+ * saat dilimi/yaz saati etkisi olmadan) yapılır.
+ */
+export function grafikSinirTarihi(gun: number, simdi: Date = new Date()): string {
+  const [y, a, g] = turkiyeGunAnahtari(simdi).split('-').map(Number) as [number, number, number]
+  return new Date(Date.UTC(y, a - 1, g - gun)).toISOString().slice(0, 10)
 }
 
 export function grafikAraligaGoreSuz(
   gecmis: FiyatNoktasi[],
   gun: number | null,
+  simdi: Date = new Date(),
 ): FiyatNoktasi[] {
   if (gun === null) return gecmis
-  const sinir = grafikSinirTarihi(gun)
+  const sinir = grafikSinirTarihi(gun, simdi)
   return gecmis.filter((n) => n.gun >= sinir)
 }
 
@@ -68,11 +78,12 @@ export function grafikAraligaGoreSuz(
 export function grafikAraligiYetersiz(
   gecmis: FiyatNoktasi[],
   gun: number | null,
+  simdi: Date = new Date(),
 ): boolean {
   if (gun === null) return false
   const enEski = gecmis[0]
   if (!enEski) return true
-  return enEski.gun >= grafikSinirTarihi(gun)
+  return enEski.gun >= grafikSinirTarihi(gun, simdi)
 }
 
 /**

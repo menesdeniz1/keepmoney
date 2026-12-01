@@ -16,8 +16,10 @@ zincir çoğu Türk e-ticaret sitesinde JSON-LD sayesinde `requests` ile çalı�
 """
 from __future__ import annotations
 
+import codecs
 import random
 import re
+import time
 from dataclasses import dataclass, replace
 from typing import Protocol
 from urllib.parse import urljoin
@@ -119,7 +121,7 @@ def playwright_var_mi() -> bool:
     return True
 
 
-def _kullanilabilir(cekim: Cekim) -> bool:
+def _kullanilabilir(cekim: Cekim, kural: dict | None = None) -> bool:
     """Bu yanıtla devam edilebilir mi — yoksa bir sonraki katmana mı geçilmeli?
 
     `basarili` yalnızca "gövde var ve kod 403/429 değil" demektir. BOT KORUMA
@@ -136,10 +138,16 @@ def _kullanilabilir(cekim: Cekim) -> bool:
     imzalara bakıyor, ayrıştırma yalnızca onlar tutmazsa oluyor. Temiz bir
     sayfada bu ~100 ms ek yüktür — bot duvarını ürün sayfası sanıp fiyat
     geçmişine yazmanın bedeliyle kıyaslanamaz.
+
+    `kural` (site kuralı) engel tespitine geçirilir: gömülü reCAPTCHA gibi
+    ZAYIF imzalar, fiyat sitenin kendi seçicisiyle okunabiliyorsa engel
+    sayılmaz. Kuralsız çağrıda yalnızca genel yöntemlere (JSON-LD, meta)
+    bakılabildiği için seçiciyle okunan Amazon/Hepsiburada tipi sayfa boş yere
+    bir üst katmana tırmanıyor, sonunda da "engelli" çıkıyordu.
     """
     if not cekim.basarili:
         return False
-    return not engel_mi(cekim.html or "")
+    return not engel_mi(cekim.html or "", site_cfg=kural or None)
 
 
 def _basliklar(url: str) -> dict:
@@ -163,17 +171,182 @@ def _basliklar(url: str) -> dict:
     return h
 
 
-def _pw_istek_suz(route) -> None:
-    """Playwright istek süzgeci — iç ağa giden her isteği iptal eder.
+PARCA_BAYT = 64 * 1024
 
-    Tarayıcı yönlendirmeleri kendi takip ettiği için `goto` öncesi tek bir
-    doğrulama SSRF'i kapatmaz. Bu süzgeç yönlendirme adımları ve sayfanın
-    alt kaynakları dahil her isteği görür.
+
+class GovdeZamanAsimi(TimeoutError):
+    """Gövde okuma toplam süre bütçesini aştı."""
+
+
+def yonlendirmeleri_izle(getir, url: str, basliklar, zaman_asimi: float):
+    """Yönlendirmeleri ELLE takip eder, her sıçramada SSRF kapısından geçer.
+
+    `allow_redirects=True` bırakılsaydı halka açık bir URL 302 ile
+    169.254.169.254'e sapıp SSRF kontrolünü tamamen atlatabilirdi: yalnızca
+    ilk adres doğrulanmış olurdu. Bu döngü `requests`, `cloudscraper` VE
+    robots.txt indirmesi tarafından PAYLAŞILIR — korumanın ayrı kopyaları
+    olsaydı biri kaçınılmaz olarak geride kalırdı (nitekim kalmıştı: robots
+    yönlendirmeleri doğrulamasız izliyordu).
+
+    `basliklar(url)` her adımın başlıklarını verir. Dönüş: yönlendirme
+    OLMAYAN son yanıt (ya da `Location`'sız bir yönlendirme), akış AÇIK —
+    kapatmak çağıranın işi. Zincir sınırı aşılırsa None. Güvensiz adımda
+    `GuvensizHedef` fırlatır; o adrese istek ATILMAZ.
     """
-    if guvenli_mi(route.request.url):
-        route.continue_()
-    else:
-        route.abort()
+    for _ in range(MAKS_YONLENDIRME + 1):
+        dogrula(url)
+        y = getir(url, headers=basliklar(url), timeout=zaman_asimi,
+                  allow_redirects=False, stream=True)
+        hedef = y.headers.get("location")
+        if (y.is_redirect or y.is_permanent_redirect) and hedef:
+            y.close()
+            url = urljoin(url, hedef)
+            continue
+        return y
+    return None
+
+
+def _parcalar(yanit):
+    """Gövdeyi parça parça verir; mümkünse TEK SOKET OKUMASIYLA.
+
+    `iter_content(64 KiB)` urllib3'te parça DOLANA kadar bloklar: damla damla
+    gönderen sunucuda tek bir parça, her okuma `timeout`'u sıfırladığı için
+    saatlerce sürebilir ve aradaki süre denetimi hiç çalışmaz. `raw.read1`
+    (urllib3 2.x) eldeki veriyle hemen döner. Yoksa `iter_content`e düşülür.
+    """
+    read1 = getattr(getattr(yanit, "raw", None), "read1", None)
+    if read1 is None:
+        yield from yanit.iter_content(chunk_size=PARCA_BAYT)
+        return
+    while parca := read1(PARCA_BAYT, decode_content=True):
+        yield parca
+
+
+def sinirli_oku(yanit, azami_bayt: int, butce_sn: float) -> bytes:
+    """Gövdeyi BOYUT ve TOPLAM SÜRE sınırıyla okur; yanıtı HER DURUMDA kapatır.
+
+    `timeout` toplam süre değil, okuma BAŞINA beklemedir: damla damla
+    gönderen bir sunucu sınıra kadar worker'ı çok uzun bekletebilir. Bütçe
+    aşılırsa `GovdeZamanAsimi` — yarım gövde sessizce kabul edilmez.
+    Sınırı aşan kısım atılır.
+    """
+    bitis = time.monotonic() + butce_sn
+    parcalar, toplam = [], 0
+    try:
+        for parca in _parcalar(yanit):
+            parcalar.append(parca)
+            toplam += len(parca)
+            if toplam >= azami_bayt:
+                break
+            if time.monotonic() > bitis:
+                raise GovdeZamanAsimi(
+                    f"gövde {butce_sn:g} sn içinde okunamadı ({toplam} bayt)")
+    finally:
+        yanit.close()
+    return b"".join(parcalar)
+
+
+def _gecerli_kodlama(ad: str | None) -> str | None:
+    """Ad gerçek bir METİN kodlamasıysa onu, değilse None döner.
+
+    `<meta charset="utf8mb4">` gibi bilinmeyen adlar `LookupError`, `zlib` /
+    `base64` gibi metin olmayan kodekler `decode`da hata fırlatır; ikisi de
+    sayfayı TAMAMEN kaybettiriyordu.
+    """
+    if not ad:
+        return None
+    try:
+        bilgi = codecs.lookup(ad)
+    except LookupError:
+        return None
+    return ad if getattr(bilgi, "_is_text_encoding", True) else None
+
+
+def _ana_belge_mi(istek) -> bool:
+    """Ana çerçevenin gezinmesi mi (alt çerçeve/alt kaynak değil)?"""
+    try:
+        return istek.is_navigation_request() and istek.frame.parent_frame is None
+    except Exception:                      # çerçevesiz istek (ör. worker)
+        return False
+
+
+class _IstekSuzgeci:
+    """Playwright istek süzgeci — iç ağa giden HİÇBİR istek çıkmaz.
+
+    `route.continue_()` YETMİYOR. ÖLÇÜLDÜ (Chromium, Playwright 1.62):
+    `route` işleyicisi yalnızca İLK istek için çağrılıyor; 302 hedefini
+    Chromium kendisi izliyor ve süzgeç onu HİÇ görmüyor — `page.route` de
+    `context.route` da aynı. Yerel denemede süzgeç ['/yonlen'] gördü, sunucuya
+    ['/yonlen', '/yasak-hedef'] ulaştı ve 'ic veri' sayfa gövdesi olarak
+    döndü. `route.fetch(max_redirects=0)` ile alınan 3xx'i `fulfill` etmek de
+    kurtarmıyor: Chromium İKİNCİ adımı yine süzgece uğratmadan izliyor.
+
+    Bu yüzden ağ isteğini TARAYICI DEĞİL süzgeç yapar: `route.fetch(
+    max_redirects=0)` ile her adım tek tek alınır, her `Location` kapıdan
+    geçer, güvensiz hedefe istek hiç atılmaz.
+      • Alt kaynak / alt çerçeve: zincir burada izlenir, SON yanıt
+        `fulfill` edilir (en fazla MAKS_YONLENDIRME adım).
+      • Ana belge: 3xx tarayıcıya VERİLMEZ; doğrulanmış hedef
+        `bekleyen_yonlendirme`ye yazılır, istek iptal edilir ve
+        `HttpCekici._gez` o adrese YENİ bir `goto` yapar. Son yanıtı burada
+        `fulfill` etmek sayfayı ilk adresin URL'inde bırakır ve göreli
+        kaynaklar yanlış tabana oturur — yeni `goto` bunu önler.
+    """
+
+    def __init__(self, zaman_asimi_ms: float):
+        self.zaman_asimi_ms = zaman_asimi_ms
+        self.bekleyen_yonlendirme: str | None = None
+        self.engellenen: str | None = None
+
+    def __call__(self, route) -> None:
+        try:
+            self._suz(route)
+        except Exception as e:
+            # İşleyicide kalan istisna isteği ASKIDA bırakır (goto zaman
+            # aşımına kadar bekler); kararsızlıkta iptal.
+            log.debug("Süzgeç hatası (%s): %s", type(e).__name__, e)
+            try:
+                route.abort()
+            except Exception:
+                pass
+
+    def _suz(self, route) -> None:
+        istek = route.request
+        url = istek.url
+        if not guvenli_mi(url):
+            route.abort()
+            return
+        ana_belge = _ana_belge_mi(istek)
+        secenek: dict = {}
+        for _ in range(MAKS_YONLENDIRME + 1):
+            yanit = route.fetch(url=url, max_redirects=0,
+                                timeout=self.zaman_asimi_ms, **secenek)
+            hedef = yanit.headers.get("location")
+            if not (300 <= yanit.status < 400 and hedef):
+                route.fulfill(response=yanit)
+                return
+            url = urljoin(url, hedef)
+            if not guvenli_mi(url):
+                log.warning("Güvensiz yönlendirme engellendi: %s → %s",
+                            istek.url, url)
+                if ana_belge:
+                    self.engellenen = url
+                    route.abort("aborted")      # hata sayfası işlenmesin
+                else:
+                    route.abort()
+                return
+            if ana_belge:
+                self.bekleyen_yonlendirme = url
+                # "aborted" (ERR_ABORTED): Chromium hata sayfası İŞLEMEZ.
+                # Varsayılan "failed" chrome-error:// sayfasını yüklüyor ve
+                # ardından gelen `goto`yu kesiyordu (ölçüldü).
+                route.abort("aborted")
+                return
+            # Tarayıcı kuralı: 303 ve POST'un 301/302'si GET'e döner.
+            if yanit.status == 303 or (yanit.status in (301, 302)
+                                       and istek.method == "POST"):
+                secenek = {"method": "GET", "post_data": ""}
+        route.abort()                       # zincir sınırı aşıldı
 
 
 class HttpCekici:
@@ -186,6 +359,7 @@ class HttpCekici:
         self._pw = None
         self._sayfa = None
         self._gezinme = 0
+        self._suzgec = _IstekSuzgeci(zaman_asimi * 1000)
 
     def cek(self, url: str, kural: dict | None = None) -> Cekim:
         """Zinciri sırayla dener, İŞE YARAR ilk yanıtı döndürür.
@@ -199,24 +373,24 @@ class HttpCekici:
 
         if kural.get("render"):
             c = self._playwright(url, kural)
-            if _kullanilabilir(c):
+            if _kullanilabilir(c, kural):
                 return c
             denemeler.append(c)
             # Playwright başarısızsa yine de static dene — bazen JS gerekmiyordur
 
         c = self._requests(url)
-        if _kullanilabilir(c):
+        if _kullanilabilir(c, kural):
             return c
         denemeler.append(c)
 
         cs = self._cloudscraper_cek(url)
-        if _kullanilabilir(cs):
+        if _kullanilabilir(cs, kural):
             return cs
         denemeler.append(cs)
 
         if not kural.get("render"):
             pw = self._playwright(url, kural)
-            if _kullanilabilir(pw):
+            if _kullanilabilir(pw, kural):
                 return pw
             denemeler.append(pw)
 
@@ -238,32 +412,19 @@ class HttpCekici:
     # ── katmanlar ────────────────────────────────────────────────
 
     def _yonlendirmeli_cek(self, getir, url: str, yontem: str) -> Cekim:
-        """Yönlendirmeleri ELLE takip eder, her sıçramada SSRF kontrolü yapar.
+        """Yönlendirmeleri SSRF denetimiyle izleyip gövdeyi okur.
 
-        `allow_redirects=True` bırakılsaydı halka açık bir URL 302 ile
-        169.254.169.254'e sapıp SSRF kontrolünü tamamen atlatabilirdi:
-        yalnızca ilk adres doğrulanmış olurdu. Bu döngü `requests` ve
-        `cloudscraper` tarafından PAYLAŞILIR — ikisi de `requests.Session`
-        arayüzünü sunuyor ve korumanın iki ayrı kopyası olsaydı biri
-        kaçınılmaz olarak geride kalırdı (nitekim kalmıştı).
+        Döngünün kendisi `yonlendirmeleri_izle`de; `requests`, `cloudscraper`
+        ve robots.txt indirmesi aynı kopyayı kullanır.
         """
-        for _ in range(MAKS_YONLENDIRME + 1):
-            dogrula(url)
-            y = getir(url, headers=_basliklar(url), timeout=self.zaman_asimi,
-                      allow_redirects=False, stream=True)
-
-            if y.is_redirect or y.is_permanent_redirect:
-                kod, hedef = y.status_code, y.headers.get("location")
-                y.close()
-                if not hedef:
-                    return Cekim(http_kodu=kod, yontem=yontem)
-                url = urljoin(url, hedef)
-                continue
-
-            return Cekim(html=self._govde_oku(y), http_kodu=y.status_code,
-                         yontem=yontem)
-
-        return Cekim(hata="çok fazla yönlendirme", yontem=yontem)
+        y = yonlendirmeleri_izle(getir, url, _basliklar, self.zaman_asimi)
+        if y is None:
+            return Cekim(hata="çok fazla yönlendirme", yontem=yontem)
+        if y.is_redirect or y.is_permanent_redirect:     # `Location`'sız
+            y.close()
+            return Cekim(http_kodu=y.status_code, yontem=yontem)
+        return Cekim(html=self._govde_oku(y), http_kodu=y.status_code,
+                     yontem=yontem)
 
     def _requests(self, url: str) -> Cekim:
         try:
@@ -284,32 +445,31 @@ class HttpCekici:
         requests, charset'siz `text/*` yanıtlarda ISO-8859-1 varsayar (RFC
         2616). Türkçe sayfalarda bu doğrudan mojibake demektir, o yüzden bu
         varsayılana güvenilmiyor.
+
+        Tanınmayan / metin olmayan bir ad (bkz. `_gecerli_kodlama`) YOK
+        sayılır; hiçbiri geçerli değilse UTF-8 (`errors="replace"`).
         """
         from requests.utils import get_encoding_from_headers
 
-        basliktan = get_encoding_from_headers(yanit.headers)
+        basliktan = _gecerli_kodlama(get_encoding_from_headers(yanit.headers))
         if basliktan and basliktan.lower() != "iso-8859-1":
             return basliktan
         m = _META_KODLAMA.search(ham[:8192])
         if m:
-            return m.group(1).decode("ascii", "ignore")
+            # Geçersiz meta → UTF-8; requests'in ISO-8859-1 tahminine değil.
+            return _gecerli_kodlama(
+                m.group(1).decode("ascii", "ignore")) or "utf-8"
         return basliktan or "utf-8"
 
     def _govde_oku(self, yanit) -> str:
-        """Gövdeyi SINIRLI okur.
+        """Gövdeyi SINIRLI okur (boyut + toplam süre, bkz. `sinirli_oku`).
 
         `y.text` tüm gövdeyi belleğe alır; tek bir dev sayfa (ya da sıkıştırma
         bombası) worker'ı düşürür. Sınırı aşan kısım atılır — fiyat sayfanın
-        ilk megabaytlarındadır, kaybımız yok.
+        ilk megabaytlarındadır, kaybımız yok. Süre bütçesi `zaman_asimi`
+        kadardır: bağlantı/ilk yanıt beklemesinin ÜSTÜNE gövde için aynı süre.
         """
-        parcalar, toplam = [], 0
-        for parca in yanit.iter_content(chunk_size=64 * 1024):
-            parcalar.append(parca)
-            toplam += len(parca)
-            if toplam >= MAKS_GOVDE_BAYT:
-                break
-        yanit.close()
-        ham = b"".join(parcalar)
+        ham = sinirli_oku(yanit, MAKS_GOVDE_BAYT, self.zaman_asimi)
         return ham.decode(self._kodlama_sec(yanit, ham), errors="replace")
 
     def _cloudscraper_cek(self, url: str) -> Cekim:
@@ -343,10 +503,13 @@ class HttpCekici:
             self._tarayiciyi_gerekirse_yenile()
             self._playwright_baslat(sync_playwright)
             self._gezinme += 1
-            yanit = self._sayfa.goto(url, wait_until="domcontentloaded",
-                                     timeout=self.zaman_asimi * 1000)
+            yanit = self._gez(url)
             self._sayfa.wait_for_timeout(int(kural.get("bekleme_sn", 2)) * 1000)
             self._fiyati_bekle(kural)
+            # EK SAVUNMA: süzgeç atlatılmış olsa bile iç ağdan gelen gövde
+            # geri DÖNMEZ — son adres ve tarayıcının izlediği yönlendirme
+            # zinciri de kapıdan geçer.
+            self._adresleri_dogrula(yanit)
             return Cekim(html=self._sayfa.content(),
                          http_kodu=yanit.status if yanit else None,
                          yontem="playwright")
@@ -367,6 +530,36 @@ class HttpCekici:
             # devreye girmez: konteyner "sağlıklı" görünürken tarama durur.
             self._cokmusse_at()
             return Cekim(hata=f"{type(e).__name__}: {e}", yontem="playwright")
+
+    def _gez(self, url: str):
+        """Ana belgeye gider; yönlendirmeleri `goto` ile TEK TEK izler.
+
+        Süzgeç ana belgenin 3xx'ini tarayıcıya vermez, doğrulanmış hedefi
+        bırakıp isteği iptal eder (bkz. `_IstekSuzgeci`). Her adım yeni bir
+        `goto` olduğundan yeniden süzgeçten geçer ve sayfa SON adreste açılır.
+        """
+        s = self._suzgec
+        for _ in range(MAKS_YONLENDIRME + 1):
+            s.bekleyen_yonlendirme = s.engellenen = None
+            try:
+                return self._sayfa.goto(url, wait_until="domcontentloaded",
+                                        timeout=self.zaman_asimi * 1000)
+            except Exception:
+                if s.engellenen is not None:
+                    raise GuvensizHedef(
+                        f"yönlendirme iç ağa sapıyor ({s.engellenen})") from None
+                if s.bekleyen_yonlendirme is None:
+                    raise
+                url = s.bekleyen_yonlendirme
+        raise RuntimeError("çok fazla yönlendirme")
+
+    def _adresleri_dogrula(self, yanit) -> None:
+        """Sayfanın son adresi ve yanıtın yönlendirme zinciri güvenli mi?"""
+        dogrula(self._sayfa.url)
+        istek = yanit.request if yanit is not None else None
+        while istek is not None:
+            dogrula(istek.url)
+            istek = istek.redirected_from
 
     def _fiyati_bekle(self, kural: dict) -> None:
         """Sabit beklemeden SONRA, fiyat elemanı hâlâ yoksa biraz daha bekler.
@@ -405,29 +598,46 @@ class HttpCekici:
     def _playwright_baslat(self, sync_playwright) -> None:
         if self._sayfa is not None:
             return
+        # YARIM BAŞLATMA BIRAKILMAZ. `start()` başarılı olup `launch`
+        # patlarsa `_pw` dolu, `_sayfa` None kalıyordu; `_cokmusse_at` buna
+        # dokunmuyor ve her yeni çekim bir sürücü süreci daha açıyordu.
+        # Durum ya "tam açık" ya "tam kapalı" olmalı.
+        if self._pw is not None:
+            self.kapat()
         self._pw = sync_playwright().start()
-        # Sistem chromium'u belirtilmişse onu kullan (bkz. ayarlar).
-        secenekler: dict = {
-            "headless": True,
-            "args": ["--disable-blink-features=AutomationControlled"],
-        }
-        if yol := ayarlar().playwright_calistirilabilir:
-            secenekler["executable_path"] = yol
-        tarayici = self._pw.chromium.launch(**secenekler)
-        baglam = tarayici.new_context(
-            viewport={"width": 1920, "height": 1080},
-            user_agent=TARAYICI_IZLERI[0],
-            locale="tr-TR",
-            timezone_id="Europe/Istanbul",
-        )
-        self._sayfa = baglam.new_page()
-        self._sayfa.add_init_script(
-            "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
-        # Yönlendirmeleri TARAYICI takip eder; `goto` öncesi tek doğrulama
-        # bu yüzden yetmez — sayfa 302 ile iç ağa sapabilir. Ayrıca sayfanın
-        # kendi alt istekleri (img/xhr/iframe) de keyfi hedeflere gidebilir.
-        # Yönlendirme dahil HER istek burada süzülür.
-        self._sayfa.route("**/*", _pw_istek_suz)
+        try:
+            # Sistem chromium'u belirtilmişse onu kullan (bkz. ayarlar).
+            secenekler: dict = {
+                "headless": True,
+                "args": ["--disable-blink-features=AutomationControlled"],
+            }
+            if yol := ayarlar().playwright_calistirilabilir:
+                secenekler["executable_path"] = yol
+            tarayici = self._pw.chromium.launch(**secenekler)
+            baglam = tarayici.new_context(
+                viewport={"width": 1920, "height": 1080},
+                user_agent=TARAYICI_IZLERI[0],
+                locale="tr-TR",
+                timezone_id="Europe/Istanbul",
+                # Service worker istekleri `route` süzgecine HİÇ uğramaz
+                # (Playwright belgesi) — iç ağa açık bir yan kapı olurdu.
+                service_workers="block",
+            )
+            # Sayfanın alt istekleri (img/xhr/iframe) keyfi hedeflere
+            # gidebilir; yönlendirmeler de iç ağa sapabilir. Route işleyicisi
+            # tarayıcının İZLEDİĞİ yönlendirmeleri GÖRMEZ (ölçüldü) — bu
+            # yüzden süzgeç ağ isteğini kendisi yapar ve her adımı kapıdan
+            # geçirir (bkz. `_IstekSuzgeci`). BAĞLAM düzeyinde kurulur ki
+            # popup'lar (window.open) da kapsansın; sayfa açılmadan ÖNCE
+            # kurulur ki ilk istek de süzülsün.
+            baglam.route("**/*", self._suzgec)
+            sayfa = baglam.new_page()
+            sayfa.add_init_script(
+                "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
+        except BaseException:
+            self.kapat()
+            raise
+        self._sayfa = sayfa
 
     def _tarayiciyi_gerekirse_yenile(self) -> None:
         """Belirli sayıda gezinmeden sonra tarayıcıyı YENİDEN AÇAR.
@@ -459,6 +669,8 @@ class HttpCekici:
         getirirdi.
         """
         if self._sayfa is None:
+            if self._pw is not None:          # yarım kalmış başlatma
+                self.kapat()
             return
         try:
             tarayici = self._sayfa.context.browser

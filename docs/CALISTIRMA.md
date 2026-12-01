@@ -113,6 +113,11 @@ KEEPMONEY_DINLEME=0.0.0.0
 yaz, servisi yeniden kur. `basla.command` çalışırken Mac'in adresini
 ekrana basar (`http://192.168.x.x:8000`). Telefondan o adrese gir.
 
+Aynı satır Windows'ta `basla.bat` için de geçerli: `betikler/kurulum.py`
+değeri önce ortam değişkeninden, yoksa **`.env`den** okur (eskiden yalnızca
+ortamdan okunuyordu ve `.env`e yazılan satır sessizce etkisiz kalıyordu).
+Değişiklikten sonra `dur.bat` + `basla.bat`.
+
 > `0.0.0.0` **aynı ağdaki herkes erişebilir** demektir. Ev ağında sorun
 > değil; ortak Wi-Fi'da (kafe, otel, yurt) kullanma. Doğrudan internete
 > **açma** — hız sınırı ters vekil arkasında olmayı varsayıyor (K24).
@@ -233,7 +238,7 @@ Dört ayrı katman var; hepsi CI'da koşuyor ([`ci.yml`](../.github/workflows/ci
 
 ```bash
 # Backend — ağ gerektirmez, ~1 dk
-pytest -q                                # 595 test
+pytest -q                                # tüm backend paketi
 
 # Arayüz
 cd arayuz && npx tsc -b && npx vitest run && npm run lint
@@ -425,18 +430,30 @@ KEEPMONEY_METRIK_TOKENI=<token_urlsafe(32) çıktısı>
 ```
 
 ```bash
-docker compose up -d          # veritabanı + göçler + api + tarayıcı + bot
+docker compose up -d          # veritabanı + göçler + api + vekil + tarayıcı + bot
 docker compose logs -f api
-curl -fsS localhost:8000/saglik
+docker compose exec api curl -fsS localhost:8000/saglik    # konteynerin içinden
+curl -kfsS https://localhost/saglik                        # vekil üzerinden (KEEPMONEY_ALAN_ADI=localhost iken)
 ```
 
-Dört süreç kalkar: `veritabani`, `gocler` (tek seferlik), `api` (:8000),
-`tarayici` (:9100 ölçüm ucu), `bot`.
+`api`nin 8000 portu host'a **açık değil**; host'ta `curl localhost:8000`
+cevap vermez. Sağlık ya konteynerin içinden ya da vekil üzerinden sorulur.
 
-**Portlar YALNIZCA `127.0.0.1`e bağlı.** Önceden tüm ağ arayüzlerine
-açılıyorlardı; uygulama düz HTTP konuşuyor ve hız sınırı ters vekil arkasında
-olmayı varsayıyor, yani o kurulum TLS'siz ve frensiz bir sunucu demekti.
-Dışarıdan erişim ters vekil üzerinden olur (aşağıda).
+Altı servis tanımlı: `veritabani`, `gocler` (tek seferlik, göçleri uygulayıp
+çıkar), `api` (konteyner içinde :8000), `vekil` (Caddy, :80/:443),
+`tarayici` (:9100 ölçüm ucu), `bot`. Sürekli çalışan beş süreç kalır.
+
+**Host'a açılan portlar yalnızca şunlar:** `vekil` → 80 ve 443 (tüm
+arayüzlerde; dışarıya çıkan tek kapı), `tarayici` → `127.0.0.1:9100`
+(yalnızca bu makineden, ölçüm için). `api` ve `veritabani` host'a hiç port
+açmaz. Önceden portlar tüm ağ arayüzlerine açılıyordu; uygulama düz HTTP
+konuşuyor ve hız sınırı ters vekil arkasında olmayı varsayıyor, yani o
+kurulum TLS'siz ve frensiz bir sunucu demekti.
+
+`.env`in tamamı `env_file` ile konteynerlere yüklenir (bot adı, hız
+sınırları, oturum ömrü…); `compose.yaml`da açıkça yazılan değerler —
+özellikle `KEEPMONEY_VERITABANI_URL` ve `KEEPMONEY_ORTAM=uretim` — `.env`dekini
+ezer. `env_file`ın `required: false` biçimi Docker Compose 2.24+ ister.
 
 ### Ters vekil ve TLS — YIĞININ İÇİNDE GELİYOR
 
@@ -449,10 +466,10 @@ Ayrıca bir şey kurman gerekmiyor:
 - **Gerçek istemci IP'sini `X-Forwarded-For`a yazar** ve istemcinin
   gönderdiğini EZER; atlatma denemesi vekilde ölür.
 - **`/metrics`, `/docs`, `/redoc`, `/openapi.json` dışarıya kapalıdır.**
-  Uygulama `/metrics` için ayrıca token istiyor; savunma tek katmana
-  bırakılmadı.
-- `api` ve `tarayici` **host'a hiç port açmaz**. Dışarıya çıkan tek kapı
-  vekildir.
+  Uygulama API'nin `/metrics` ucu için ayrıca token istiyor; savunma tek
+  katmana bırakılmadı.
+- `api` host'a hiç port açmaz; `tarayici` yalnızca `127.0.0.1:9100`
+  (ölçüm). Dışarıya çıkan tek kapı vekildir.
 
 Gereken tek ayar alan adı:
 
@@ -489,18 +506,24 @@ tarayici:9100/metrics   tarama sağlığı  ← asıl bakılacak yer
 
 Elle bakmak için:
 
-`/metrics` artık **token istiyor** (kimliksiz açıktı). `.env`de
-`KEEPMONEY_METRIK_TOKENI` tanımlıysa Prometheus şu başlıkla toplamalı:
+**API'nin** `/metrics` ucu (`api:8000`) artık **token istiyor** (kimliksiz
+açıktı). `.env`de `KEEPMONEY_METRIK_TOKENI` tanımlıysa Prometheus o hedefi
+şu başlıkla toplamalı:
 
 ```yaml
 authorization: { type: Bearer, credentials: <KEEPMONEY_METRIK_TOKENI> }
 ```
 
-Üretimde token BOŞ bırakılırsa uç 404 döner (açılışta uyarılır) — kimliksiz
-açık bırakmaktansa kapalı.
+Üretimde token BOŞ bırakılırsa API'nin ucu 404 döner (açılışta uyarılır) —
+kimliksiz açık bırakmaktansa kapalı.
+
+**Tarayıcının** ölçüm ucu (`:9100`) ise **kimlik doğrulaması yapmaz**; bu
+yüzden varsayılan olarak yalnızca `127.0.0.1`i dinler
+(`KEEPMONEY_TARAYICI_METRIK_ADRESI`). Docker'da konteyner içinde `0.0.0.0`
+dinler ama host'a yalnızca `127.0.0.1:9100` olarak açılır. Token gerekmez:
 
 ```bash
-curl -s -H "Authorization: Bearer $KEEPMONEY_METRIK_TOKENI"      localhost:9100/metrics | grep keepmoney_kaynak_okuma
+curl -s localhost:9100/metrics | grep keepmoney_kaynak_okuma
 curl -s localhost:9100/metrics | grep keepmoney_fiyat_guveni
 ```
 
@@ -534,8 +557,26 @@ diskteki yedek, yedek değildir.
 temennidir:
 
 ```bash
-./betikler/geri-yukle.sh /mnt/yedek/keepmoney-20260815-033000.dump
+# Hedef veritabanı AÇIKÇA verilir — betik onu .env'den okumaz:
+KEEPMONEY_VERITABANI_URL=postgresql+psycopg://keepmoney:<parola>@localhost/keepmoney_prova \
+  ./betikler/geri-yukle.sh /mnt/yedek/keepmoney-20260815-033000.dump
 ```
+
+Prova için **boş bir prova veritabanı** kullan, canlıdakini değil. SQLite
+kurulumunda geri yüklemeden önce API, tarayıcı ve bot durdurulmalı (betik
+bunu hatırlatır ama süreçleri kendisi kapatmaz).
+
+> **Docker kurulumunda** `veritabani` host'a port açmadığı için
+> `yedekle.sh` / `geri-yukle.sh` oradan bağlanamaz. Konteynerin içindeki
+> araçlar kullanılır:
+>
+> ```bash
+> docker compose exec -T veritabani pg_dump -U keepmoney -Fc keepmoney > keepmoney-$(date +%Y%m%d).dump
+> docker compose stop api tarayici bot
+> docker compose exec -T veritabani pg_restore -U keepmoney -d keepmoney \
+>     --clean --if-exists --no-owner --no-privileges --single-transaction < keepmoney-YYYYMMDD.dump
+> docker compose start api tarayici bot
+> ```
 
 ---
 

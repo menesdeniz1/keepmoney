@@ -54,14 +54,18 @@ export default function ParolaSifirla() {
   return (
     <Kabuk>
       <form onSubmit={gonder} className="space-y-3">
+        <label htmlFor="yeni-parola" className="sr-only">Yeni parola</label>
         <input
+          id="yeni-parola"
           type="password" required minLength={8} autoComplete="new-password"
           value={parola} onChange={(e) => setParola(e.target.value)}
           placeholder="Yeni parola (en az 8 karakter)"
           className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm
                      dark:border-slate-700 dark:bg-slate-950"
         />
+        <label htmlFor="yeni-parola-tekrar" className="sr-only">Yeni parola (tekrar)</label>
         <input
+          id="yeni-parola-tekrar"
           type="password" required minLength={8} autoComplete="new-password"
           value={tekrar} onChange={(e) => setTekrar(e.target.value)}
           placeholder="Yeni parola (tekrar)"

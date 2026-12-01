@@ -49,6 +49,7 @@ import requests
 
 from .aglar import guvenli_mi
 from .ayarlar import ayarlar
+from .cekici import sinirli_oku, yonlendirmeleri_izle
 from .gunluk import log
 
 logger = log("keepmoney.robots")
@@ -66,6 +67,11 @@ ONBELLEK_OMRU_SN = 24 * 3600
 HATA_ONBELLEK_SN = 15 * 60
 
 ZAMAN_ASIMI_SN = 10
+
+# robots.txt'den okunacak azami bayt. RFC 9309 §2.5: tarayıcı EN AZ 500 KiB
+# işlemeli; üstü atılabilir. Sınırsız okuma, saldırganın robots.txt'siyle
+# worker belleğini doldurmasına izin verirdi.
+MAKS_ROBOTS_BAYT = 512 * 1024
 
 
 def _kimlik() -> str:
@@ -91,19 +97,35 @@ class RobotsKapisi:
         """robots.txt indirir.
 
         Dönüş: (okuyucu | None, önbellek ömrü). None = uygulanacak kural yok.
+
+        Yönlendirmeler çekicinin döngüsüyle (`yonlendirmeleri_izle`) TEK TEK
+        izlenir ve her adım SSRF kapısından geçer: eskiden
+        `allow_redirects=True` ile saldırganın robots.txt'si 302 ile
+        169.254.169.254'e ya da iç ağa yönlendirebiliyordu (kör SSRF).
+        Güvensiz adım, zincir sınırı ve süre bütçesi aşımı "alınamadı"
+        yoluna düşer.
         """
         url = f"{taban}/robots.txt"
+        kimlik = {"User-Agent": _kimlik()}
         try:
-            yanit = requests.get(
-                url, headers={"User-Agent": _kimlik()},
-                timeout=ZAMAN_ASIMI_SN, allow_redirects=True)
+            yanit = yonlendirmeleri_izle(
+                requests.get, url, lambda _u: kimlik, ZAMAN_ASIMI_SN)
+            if yanit is None:
+                raise ValueError("çok fazla yönlendirme")
+            if yanit.status_code == 200:
+                ham = sinirli_oku(yanit, MAKS_ROBOTS_BAYT, ZAMAN_ASIMI_SN)
+            else:
+                yanit.close()                # gövdesine bakılmıyor
         except Exception as e:
             logger.debug("robots_okunamadi", taban=taban, hata=str(e))
             return None, HATA_ONBELLEK_SN
 
         if yanit.status_code == 200:
             okuyucu = urllib.robotparser.RobotFileParser()
-            okuyucu.parse(yanit.text.splitlines())
+            # RFC 9309 §2.3: robots.txt UTF-8'dir. `-sig`: baştaki BOM ilk
+            # satırı ("User-agent") bozup ilk grubu yok saydırmasın.
+            okuyucu.parse(
+                ham.decode("utf-8-sig", errors="replace").splitlines())
             return okuyucu, self.onbellek_omru
 
         if 400 <= yanit.status_code < 500:

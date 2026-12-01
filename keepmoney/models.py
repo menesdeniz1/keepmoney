@@ -171,7 +171,9 @@ class Source(Base):
     __tablename__ = "sources"
 
     id = Column(Integer, primary_key=True)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    # İndeksli: ürün detayı ve her tarama turu kaynakları ürüne göre çekiyor.
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False,
+                        index=True)
     url = Column(String, unique=True, index=True, nullable=False)
     host = Column(String, index=True, nullable=False)
     satici = Column(String, nullable=True)
@@ -277,9 +279,11 @@ set_uyeleri = Table(
     Column("watch_id", Integer,
            ForeignKey("watches.id", ondelete="CASCADE"),
            primary_key=True),
+    # Ayrı indeks: birincil anahtar `watch_id` ile BAŞLIYOR, yani "bu setin
+    # üyeleri" ve set silinince CASCADE taraması onu kullanamaz.
     Column("set_id", Integer,
            ForeignKey("watch_sets.id", ondelete="CASCADE"),
-           primary_key=True),
+           primary_key=True, index=True),
 )
 
 
@@ -290,7 +294,7 @@ class WatchSet(Base):
     __tablename__ = "watch_sets"
 
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     ad = Column(String, nullable=False)
     hedef_butce = Column(Float, nullable=True)
     sablon = Column(String, nullable=True)
@@ -308,7 +312,10 @@ class Watch(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    # Ayrı indeks: `uix_watch_user_product` `user_id` ile BAŞLIYOR; worker'ın
+    # "bu ürünü kim izliyor" sorgusu onu kullanamaz.
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False,
+                        index=True)
 
     hedef_fiyat = Column(Float, nullable=True)
     # İkinci eşik: altına inince cooldown beklemez, sessiz saati deler.
@@ -376,8 +383,9 @@ class Alert(Base):
     # kez bile uyarı almış her kullanıcı için yabancı anahtar ihlaliyle 500
     # dönüyordu. SQLite yabancı anahtarları zorlamadığı için testler
     # görmüyordu (bkz. db.py — artık SQLite'ta da açık).
+    # İndeksli: izleme silinince ON DELETE SET NULL bu sütunu tarıyor.
     watch_id = Column(Integer, ForeignKey("watches.id", ondelete="SET NULL"),
-                      nullable=True)
+                      nullable=True, index=True)
     tur = Column(String, nullable=False)   # HEDEF | YUZDE | DIP | SAHTE_INDIRIM | SET_HEDEF | KAYNAK_BOZUK
     baslik = Column(String, nullable=False)
     mesaj = Column(String, nullable=False)

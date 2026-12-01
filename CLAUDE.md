@@ -1,0 +1,54 @@
+# KeepMoney — asistan notları
+
+Kişisel fiyat ve bütçe takibi: FastAPI + SQLAlchemy arka uç, React arayüz
+(`arayuz/`), Telegram botu, tarama worker'ı. Kod, yorumlar, test adları ve
+commit mesajları **Türkçe**. Derin bağlam: `docs/DEVIR.md` (durum, tuzaklar),
+`docs/MIMARI.md` (karar kayıtları), `docs/CALISTIRMA.md` (kurulum).
+
+## Uygulamayı kullanıcı adına kullanmak
+
+Kullanıcı "izlediklerimi analiz et", "şu linki ekle", "fiyatları kontrol et"
+gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çıktıyı
+`--json` ile al, kullanıcıya özetle.
+
+```powershell
+.venv\Scripts\python.exe -m keepmoney.cli durum --json
+.venv\Scripts\python.exe -m keepmoney.cli liste --json
+.venv\Scripts\python.exe -m keepmoney.cli detay <id> --json
+.venv\Scripts\python.exe -m keepmoney.cli firsatlar --json
+.venv\Scripts\python.exe -m keepmoney.cli setler --json
+.venv\Scripts\python.exe -m keepmoney.cli uyarilar --okunmamis --json
+.venv\Scripts\python.exe -m keepmoney.cli ekle <url> --hedef <fiyat>
+.venv\Scripts\python.exe -m keepmoney.cli hedef <id> <fiyat|yok>
+.venv\Scripts\python.exe -m keepmoney.cli tara --izleme <id>
+```
+
+- Birden fazla hesap varsa komutlar `--eposta` ister. Hangi hesap olduğunu
+  kullanıcıya sor; e-postaları veritabanından listeleme.
+- `ekle`, `hedef`, `sil` veriyi değiştirir: kullanıcı açıkça istediğinde çalıştır.
+  `sil` her zaman onay ister (`--evet` yalnızca kullanıcı onayladıysa).
+- `tara` gerçek mağaza sitelerine istek atar ve dakikalar sürebilir; yalnızca
+  istendiğinde ve dar kapsamla (`--izleme`) çalıştır. Telegram'a göndermez.
+- `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.
+
+## Geliştirme
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider     # ~6 dk, Playwright dahil
+.venv\Scripts\python.exe -m ruff check .
+```
+
+Arayüz (`arayuz/` içinde): `npx tsc --noEmit`, `npx vitest run`, `npx eslint src`.
+
+- İş kuralı **servis katmanında** (`keepmoney/servisler/`) yaşar; API rotaları,
+  bot ve CLI yalnızca onu çağırır. Kuralı üç yüzden birine yazma.
+- Alan katmanı (`analiz.py`, `karar.py`, `fiyat.py`, `zaman.py`) saftır:
+  veritabanı, ağ, framework içe aktarmaz.
+- Üretim oturumu `autoflush=False`; worker testlerinde `db_uretim` fikstürünü kullan.
+- Şema değişikliği = yeni Alembic göçü. SQLite'ta `batch_alter_table` tabloyu
+  yeniden kurar ve yabancı anahtarlar açıkken bağlı satırları etkiler
+  (bkz. `a3c81f47b2d9` göçündeki "oku → kur → geri yaz" düzeni).
+- Dışarıdan gelen her URL `aglar.url_sorunu` kapısından geçer; yeni bir istek
+  yolu eklerken yönlendirmeleri `cekici.yonlendirmeleri_izle` ile izle.
+- Telegram metinleri eski Markdown (v1) ile gider: dış veri kalının içinde
+  `kartlar._kalin`, dışında `kartlar._govde` ile kaçışlanır.

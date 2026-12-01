@@ -10,6 +10,7 @@ kısa eylem kodları kullanılır ("h:12:45000" gibi), okunaklı isimler değil.
 """
 from __future__ import annotations
 
+import math
 import re
 
 from ..analiz import Baglam
@@ -33,14 +34,27 @@ def md_kacir(metin: str) -> str:
     return metin
 
 
+def _govde(metin: str) -> str:
+    """Dış kaynaklı metni ESKİ Markdown'da (v1) varlık DIŞINA güvenle koyar.
+
+    Gövde kaçışının TEK yeri: varlık dışında `md_kacir` çalışır, ama `]`
+    kaçırılmaz — v1 `\\]`'yi kaçış saymaz, ters bölü ekranda görünürdü
+    ("Kingston [16GB\\]"). `[` kaçışlı olduğu için yalnız `]` köprü açamaz.
+    Kalının İÇİNE konacak metin için bu değil `_kalin` kullanılır.
+    """
+    return md_kacir(metin).replace("\\]", "]")
+
+
 def _kirp(metin: str, uzunluk: int) -> str:
-    kirpilmis = metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
-    return md_kacir(kirpilmis)
+    """Uzunluk sınırı — HAM metin üzerinde. Kaçış çağıranın işi (`_govde`
+    ya da `_kalin`): doğru kaçış, metnin varlığın içine mi dışına mı
+    konduğuna bağlı."""
+    return metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
 
 
 def karsilama(bagli: bool, eposta: str | None = None) -> str:
     if bagli:
-        return (f"👋 Hoş geldin! Hesabın bağlı: {eposta}\n\n"
+        return (f"👋 Hoş geldin! Hesabın bağlı: {_govde(eposta or '')}\n\n"
                 "/liste — takip ettiklerin\n"
                 "/yardim — neler yapabilirim")
     return (
@@ -53,7 +67,9 @@ def karsilama(bagli: bool, eposta: str | None = None) -> str:
 
 
 def baglama_basarili(eposta: str) -> str:
-    return (f"✅ Hesabın bağlandı: {eposta}\n\n"
+    # E-posta kullanıcı girdisi: `ali_veli@x.com` kaçışsız giderse v1
+    # ayrıştırma hatası verir; bağlama yazılır ama onay mesajı gidemez.
+    return (f"✅ Hesabın bağlandı: {_govde(eposta)}\n\n"
             "Bundan sonra fiyat uyarıları buraya da düşecek.\n"
             "/liste ile takip ettiklerini görebilirsin.")
 
@@ -62,6 +78,11 @@ def baglama_basarisiz() -> str:
     return ("⚠️ Bu bağlantı geçersiz ya da süresi dolmuş.\n\n"
             "Siteden **Ayarlar → Telegram'a bağla** ile yeni bir bağlantı "
             "üret — bağlantılar 10 dakika geçerlidir.")
+
+
+# Grup sohbetinde bağlama denenince verilen yanıt. Düz metin (biçimsiz).
+YALNIZCA_OZEL = ("🔒 KeepMoney yalnızca özel sohbette çalışır. "
+                 "Bağlantıyı bota doğrudan (özel mesajda) aç.")
 
 
 YARDIM = (
@@ -100,7 +121,8 @@ def liste_metni(izlemeler: list) -> str:
             durum = f"→ {kisa_tl(f - h)}"
         else:
             durum = ""
-        satirlar.append(f"• {_kirp(w.product.ad, 40)} — *{tl(f)}* {durum}")
+        satirlar.append(
+            f"• {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}* {durum}")
     return "\n".join(satirlar)
 
 
@@ -148,10 +170,10 @@ def _pazar_satiri(urun) -> str:
 def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     """Tek ürünün kartı — uyarı mesajlarının altına da bu içerik gider."""
     u = izleme.product
-    satirlar = [f"*{_kirp(u.ad, 60)}*", f"💰 {tl(u.guncel_fiyat)}"]
+    satirlar = [_kalin(_kirp(u.ad, 60)), f"💰 {tl(u.guncel_fiyat)}"]
 
-    if u.guncel_satici:
-        satirlar[-1] += f"  ·  {u.guncel_satici}"
+    if u.guncel_satici:                         # kazınmış veri — kaçışlı
+        satirlar[-1] += f"  ·  {_govde(u.guncel_satici)}"
     if izleme.hedef_fiyat:
         fark = (u.guncel_fiyat or 0) - izleme.hedef_fiyat
         satirlar.append(
@@ -236,10 +258,7 @@ def uyari_mesaji(uyari) -> str:
     taşır; mesaj `parse_mode="Markdown"` ile gider. Kaçış YALNIZCA burada:
     veritabanındaki metin web'de ham gösterildiği için ona dokunulmaz.
     """
-    # `]` kaçırılmaz: v1 `\]`'yi kaçış saymaz, ters bölü ekranda görünürdü
-    # ("Kingston [16GB\]"). `[` kaçışlı olduğu için yalnız `]` köprü açamaz.
-    govde = md_kacir(uyari.mesaj).replace("\\]", "]")
-    return f"{_kalin(uyari.baslik)}\n{govde}"
+    return f"{_kalin(uyari.baslik)}\n{_govde(uyari.mesaj)}"
 
 
 def callback_gecerli_mi(veri: str) -> bool:
@@ -289,7 +308,8 @@ def link_ve_hedef(metin: str) -> tuple[str, float | None]:
         hedef = float(ham)
     except ValueError:
         return url, None
-    return url, (hedef if hedef > 0 else None)
+    # "9"*400 → inf: sonlu olmayan değer hedef olamaz.
+    return url, (hedef if math.isfinite(hedef) and hedef > 0 else None)
 
 
 def eklendi_metni(izleme, hedef: float | None) -> str:
@@ -297,7 +317,7 @@ def eklendi_metni(izleme, hedef: float | None) -> str:
     tarama worker'ı çeker (K56). Bunu açıkça söylemek, kullanıcının "fiyat
     neden görünmüyor" diye ürünü bozuk sanmasını engelliyor."""
     ad = _kirp(izleme.product.ad, 60) if izleme.product else "ürün"
-    satirlar = [f"✅ Takibe alındı: *{ad}*"]
+    satirlar = [f"✅ Takibe alındı: {_kalin(ad)}"]
     if hedef:
         satirlar.append(f"🎯 Hedef: {tl(hedef)}")
     satirlar.append("İlk fiyat birkaç dakika içinde okunacak; "
@@ -341,13 +361,14 @@ def sayi_coz(metin: str) -> float | None:
         deger = float(ham)
     except ValueError:
         return None
-    return deger if deger > 0 else None
+    # `float()` "inf", "1e400" ve "nan"ı da kabul eder — hedef olamazlar.
+    return deger if math.isfinite(deger) and deger > 0 else None
 
 
 def hedef_kondu_metni(izleme, hedef: float) -> str:
     ad = _kirp(izleme.product.ad, 50) if izleme.product else "ürün"
     fiyat = izleme.product.guncel_fiyat if izleme.product else None
-    satirlar = [f"🎯 *{ad}*", f"Hedef: {tl(hedef)}"]
+    satirlar = [f"🎯 {_kalin(ad)}", f"Hedef: {tl(hedef)}"]
     if fiyat:
         fark = fiyat - hedef
         satirlar.append("Şu an HEDEFTE ✅" if fark <= 0

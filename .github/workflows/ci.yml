@@ -2,6 +2,12 @@ name: CI
 
 on: [push, pull_request]
 
+# En az yetki: işler yalnızca depoyu okur. Varsayılan GITHUB_TOKEN yetkisi
+# depo ayarına bağlı ve yazma içerebiliyor; bir bağımlılık ya da eylem ele
+# geçirilirse o token'la depoya yazamasın.
+permissions:
+  contents: read
+
 env:
   KEEPMONEY_ORTAM: test
   # Yalnızca CI için üretilmiş CSPRNG çıktısı (>= 256 bit, ayarlar.py doğruluyor).
@@ -43,7 +49,7 @@ jobs:
   # WINDOWS. Geliştirme burada da yapılıyor ve platform farkları SESSİZDİR:
   # Windows'ta sistem saat dilimi veritabanı YOKTUR, bu yüzden `tzdata` paketi
   # eksikken uygulama import zincirinin en altında (zaman.py) patlıyor ve HİÇ
-  # açılmıyordu. Ubuntu'da 437 test yeşilken Windows'ta tek bir komut bile
+  # açılmıyordu. Ubuntu'da bütün test paketi yeşilken Windows'ta tek bir komut bile
   # çalışmıyordu — bunu ancak Windows'ta koşan bir iş yakalar.
   windows:
     runs-on: windows-latest

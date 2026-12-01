@@ -1,0 +1,54 @@
+/**
+ * Hangi mutasyon hangi sorgu anahtarlarını geçersiz kılar — saf eşleme.
+ *
+ * NEDEN AYRI: eskiden her kanca kendi `invalidateQueries` listesini satır
+ * içinde tutuyordu ve iki eksik birikmişti: (1) izleme ekleme/güncelleme/
+ * silme ve kaynak ekleme Fırsatlar listesini tazelemiyordu — silinen ürün
+ * Fırsatlar'da `staleTime` (60 sn) boyunca görünmeye devam ediyordu;
+ * (2) izlemenin set üyeliği detay sayfasından değişince set geçmişi
+ * grafiği eski üyelerle kalıyordu. Liste burada tek yerde ve test altında.
+ */
+import { anahtar, type SorguAnahtari } from '../api/anahtarlar'
+import type { IzlemeGuncelleGirdi } from '../api/tipler'
+
+export function izlemeEkleAnahtarlari(): SorguAnahtari[] {
+  return [anahtar.izlemeler, anahtar.setler, anahtar.firsatlar]
+}
+
+export function izlemeGuncelleAnahtarlari(
+  id: number,
+  girdi: IzlemeGuncelleGirdi,
+): SorguAnahtari[] {
+  const liste: SorguAnahtari[] = [
+    anahtar.izleme(id),
+    anahtar.izlemeler,
+    anahtar.setler,
+    anahtar.firsatlar,
+  ]
+  // Hangi setlerden çıkıp hangilerine girdiğini kanca bilmiyor (eski
+  // üyelik elinde yok) — bu yüzden TÜM set geçmişleri önekle geçersiz
+  // kılınır. Yalnızca AÇIK olan geçmiş sorgusu yeniden çekilir, diğerleri
+  // yalnızca bayat işaretlenir; maliyeti düşük.
+  if (girdi.set_idler !== undefined) liste.push(anahtar.setGecmisHepsi)
+  return liste
+}
+
+export function izlemeSilAnahtarlari(): SorguAnahtari[] {
+  return [
+    anahtar.izlemeler,
+    anahtar.setler,
+    anahtar.firsatlar,
+    // Silinen izleme ait olduğu setlerden de düşer — toplam değişir.
+    anahtar.setGecmisHepsi,
+    // BACKLOG G3 — Bildirimler'den "Takipten çıkar" da bu kancayı
+    // kullanır: izleme gidince `Alert.watch_id` `SET NULL` olur (bkz.
+    // models.py), bildirim satırındaki eylem düğmeleri (Ürüne git/
+    // Mağazaya git/Sustur) tazelenmezse eskiden var olan izlemeye
+    // işaret etmeye devam eder.
+    anahtar.uyarilarHepsi,
+  ]
+}
+
+export function kaynakEkleAnahtarlari(id: number): SorguAnahtari[] {
+  return [anahtar.izleme(id), anahtar.izlemeler, anahtar.firsatlar]
+}

@@ -77,8 +77,11 @@ export default function Duzen() {
                    }`
                 }
               >
-                <Ikon size={16} />
-                <span className="hidden sm:inline">{etiket}</span>
+                <Ikon size={16} aria-hidden="true" />
+                {/* Dar ekranda etiket GÖRSEL olarak gizli ama ekran
+                    okuyucuya açık: eskiden `hidden` ile tamamen gizleniyor,
+                    bağlantı adsız ("bağlantı") okunuyordu. */}
+                <span className="sr-only sm:not-sr-only">{etiket}</span>
                 {yol === '/uyarilar' && (sayi?.okunmamis ?? 0) > 0 && (
                   <span
                     className="ml-0.5 rounded-full bg-red-600 px-1.5 text-[11px]

@@ -4,14 +4,15 @@ import { useIzlemeGuncelle } from '../api/kancalar'
 import type { Izleme, UrunOzet } from '../api/tipler'
 import { tl } from '../yardimcilar/bicim'
 import {
+  formBaslangici,
+  formdanTaslak,
   ozetCumlesi,
   taslaktanPatchGovdesi,
   YENIDEN_KUR_SECENEKLERI,
-  YENIDEN_KUR_VARSAYILAN,
   YUZDE_ESIGI_GUN,
   yuzdeKullanilabilirMi,
   yuzdeOnizlemesi,
-  type UyariTaslagi,
+  type UyariFormu,
 } from '../yardimcilar/uyariKurulumu'
 
 /**
@@ -32,34 +33,44 @@ export default function UyariKurulumu({
 }) {
   const guncelle = useIzlemeGuncelle(izleme.id)
 
-  const [hedefAcik, setHedefAcik] = useState(izleme.hedef_fiyat != null)
-  const [hedefMetin, setHedefMetin] = useState(
-    izleme.hedef_fiyat != null ? String(izleme.hedef_fiyat) : '',
-  )
-  const [yuzdeAcik, setYuzdeAcik] = useState(izleme.dusus_yuzdesi != null)
-  const [yuzdeMetin, setYuzdeMetin] = useState(
-    izleme.dusus_yuzdesi != null ? String(izleme.dusus_yuzdesi) : '',
-  )
-  const [yenidenKurGun, setYenidenKurGun] = useState(
-    izleme.yeniden_kur_gun ?? YENIDEN_KUR_VARSAYILAN,
-  )
+  const [form, setForm] = useState<UyariFormu>(() => formBaslangici(izleme))
+  // Kullanıcı formu kayıttan bu yana düzenledi mi? Düzenlemediyse sorgu
+  // yeniden çekildiğinde (başka yerden değişiklik, kayıt sonrası tazeleme)
+  // form yeni değerlere güncellenir; düzenlediyse yazdığı EZİLMEZ.
+  const [kirli, setKirli] = useState(false)
+  const [dogrulamaHatasi, setDogrulamaHatasi] = useState<string | null>(null)
 
-  const yuzdeMumkunMu = yuzdeKullanilabilirMi(urun.gecmis_gun)
-
-  const hedefSayi = hedefAcik ? Number(hedefMetin) || null : null
-  const yuzdeSayi = yuzdeAcik && yuzdeMumkunMu ? Number(yuzdeMetin) || null : null
-
-  const taslak: UyariTaslagi = {
-    hedefFiyat: hedefSayi,
-    yuzde: yuzdeSayi,
-    yenidenKurGun,
+  // Sunucu değerleri değişince formu eşitle — "props'tan türetilmiş durum"
+  // kalıbı (render sırasında, efekt değil: efektle yapmak bir kare bayat
+  // değer gösterip ikinci render tetiklerdi).
+  const kaynakAnahtari = `${izleme.hedef_fiyat}|${izleme.dusus_yuzdesi}|${izleme.yeniden_kur_gun}`
+  const [sonKaynak, setSonKaynak] = useState(kaynakAnahtari)
+  if (kaynakAnahtari !== sonKaynak) {
+    setSonKaynak(kaynakAnahtari)
+    if (!kirli) setForm(formBaslangici(izleme))
   }
-  const onizleme = yuzdeOnizlemesi(urun.medyan90, yuzdeSayi)
+
+  function degistir(parca: Partial<UyariFormu>) {
+    setForm((f) => ({ ...f, ...parca }))
+    setKirli(true)
+    setDogrulamaHatasi(null)
+  }
+
+  const { hedefAcik, hedefMetin, yuzdeAcik, yuzdeMetin, yenidenKurGun } = form
+  const yuzdeMumkunMu = yuzdeKullanilabilirMi(urun.gecmis_gun)
+  const { taslak, hata } = formdanTaslak(form, yuzdeMumkunMu)
+  const onizleme = yuzdeOnizlemesi(urun.medyan90, taslak.yuzde)
   const ozet = ozetCumlesi(taslak, urun.medyan90)
 
   function kaydet(e: React.FormEvent) {
     e.preventDefault()
-    guncelle.mutate(taslaktanPatchGovdesi(taslak))
+    if (hata) {
+      setDogrulamaHatasi(hata)
+      return
+    }
+    guncelle.mutate(taslaktanPatchGovdesi(taslak), {
+      onSuccess: () => setKirli(false),
+    })
   }
 
   return (
@@ -73,19 +84,26 @@ export default function UyariKurulumu({
             id="hedef-fiyat-onay"
             type="checkbox"
             checked={hedefAcik}
-            onChange={(e) => setHedefAcik(e.target.checked)}
+            onChange={(e) => degistir({ hedefAcik: e.target.checked })}
             className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700"
           />
           <span className="flex-1">
             <span className="font-medium">Hedef fiyat</span>
             {hedefAcik && (
               <>
+                {/* `step="0.01"`: varsayılan adım 1 kuruşlu değeri (1299.90)
+                    geçersiz sayıp formu göndertmiyordu. */}
                 <input
                   id="hedef-fiyat"
                   type="number"
                   min="1"
+                  step="0.01"
+                  inputMode="decimal"
+                  aria-label="Hedef fiyat (₺)"
+                  aria-invalid={dogrulamaHatasi != null}
+                  aria-describedby={dogrulamaHatasi ? 'hedef-fiyat-hata' : undefined}
                   value={hedefMetin}
-                  onChange={(e) => setHedefMetin(e.target.value)}
+                  onChange={(e) => degistir({ hedefMetin: e.target.value })}
                   placeholder="örn. 45000"
                   className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5
                              text-sm dark:border-slate-700 dark:bg-slate-950"
@@ -94,6 +112,12 @@ export default function UyariKurulumu({
                     hedef GERÇEKTEN değişince susturma kalkar — kullanıcı
                     yeni eşikten bildirim bekliyor, eski eşiğin dedup kaydı
                     yeni eşiği susturmamalı. */}
+                {dogrulamaHatasi && (
+                  <p id="hedef-fiyat-hata" role="alert"
+                     className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {dogrulamaHatasi}
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-slate-500">
                   Hedefi değiştirmek susturmayı kaldırır.
                 </p>
@@ -110,7 +134,7 @@ export default function UyariKurulumu({
             type="checkbox"
             checked={yuzdeAcik}
             disabled={!yuzdeMumkunMu}
-            onChange={(e) => setYuzdeAcik(e.target.checked)}
+            onChange={(e) => degistir({ yuzdeAcik: e.target.checked })}
             className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700"
           />
           <span className="flex-1">
@@ -132,8 +156,11 @@ export default function UyariKurulumu({
                     type="number"
                     min="1"
                     max="90"
+                    step="1"
+                    inputMode="numeric"
+                    aria-label="Yüzde düşüş (%)"
                     value={yuzdeMetin}
-                    onChange={(e) => setYuzdeMetin(e.target.value)}
+                    onChange={(e) => degistir({ yuzdeMetin: e.target.value })}
                     placeholder="örn. 15"
                     className="w-24 rounded-md border border-slate-300 px-3 py-1.5 text-sm
                                dark:border-slate-700 dark:bg-slate-950"
@@ -170,7 +197,7 @@ export default function UyariKurulumu({
           <select
             id="yeniden-kur"
             value={yenidenKurGun}
-            onChange={(e) => setYenidenKurGun(Number(e.target.value))}
+            onChange={(e) => degistir({ yenidenKurGun: Number(e.target.value) })}
             className="rounded-md border border-slate-300 px-2 py-1.5 text-sm
                        dark:border-slate-700 dark:bg-slate-950"
           >
@@ -194,6 +221,20 @@ export default function UyariKurulumu({
         >
           {guncelle.isPending ? '…' : 'Kaydet'}
         </button>
+
+        {/* Bu bileşenin KENDİ mutasyon örneği — sayfadaki hata kutusu
+            (IzlemeDetay) başka bir örneğe bakıyor, buradaki hata/başarı
+            eskiden hiç görünmüyordu. */}
+        {guncelle.isError && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            Kaydedilemedi: {guncelle.error.message}
+          </p>
+        )}
+        {guncelle.isSuccess && !kirli && (
+          <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">
+            ✓ Kaydedildi
+          </p>
+        )}
       </form>
     </div>
   )

@@ -1,0 +1,81 @@
+/**
+ * Mutasyon → geçersiz kılınan sorgu anahtarları. Asıl kontrol: Fırsatlar
+ * listesi izleme/kaynak mutasyonlarında tazeleniyor, set üyeliği değişince
+ * set geçmişi de tazeleniyor.
+ */
+import { describe, expect, it } from 'vitest'
+
+import { anahtar } from '../api/anahtarlar'
+import {
+  izlemeEkleAnahtarlari,
+  izlemeGuncelleAnahtarlari,
+  izlemeSilAnahtarlari,
+  kaynakEkleAnahtarlari,
+} from '../yardimcilar/gecersizKilma'
+
+describe('izlemeEkleAnahtarlari', () => {
+  it('liste, setler ve fırsatlar tazelenir', () => {
+    expect(izlemeEkleAnahtarlari()).toEqual([
+      anahtar.izlemeler,
+      anahtar.setler,
+      anahtar.firsatlar,
+    ])
+  })
+})
+
+describe('izlemeGuncelleAnahtarlari', () => {
+  it('detay, liste, setler ve FIRSATLAR tazelenir', () => {
+    const k = izlemeGuncelleAnahtarlari(5, { hedef_fiyat: 100 })
+    expect(k).toContainEqual(anahtar.izleme(5))
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.firsatlar)
+  })
+
+  it('set üyeliği değişmiyorsa set geçmişine dokunmaz', () => {
+    expect(izlemeGuncelleAnahtarlari(5, { sustur_gun: 7 })).not.toContainEqual(
+      anahtar.setGecmisHepsi,
+    )
+  })
+
+  it('set üyeliği değişince TÜM set geçmişleri (önek) tazelenir', () => {
+    expect(izlemeGuncelleAnahtarlari(5, { set_idler: [1, 2] })).toContainEqual(
+      anahtar.setGecmisHepsi,
+    )
+    // Setlerin hepsinden çıkmak da üyelik değişikliğidir.
+    expect(izlemeGuncelleAnahtarlari(5, { set_idler: [] })).toContainEqual(
+      anahtar.setGecmisHepsi,
+    )
+  })
+
+  it('set geçmişi öneki, tekil set anahtarının ÖNEKİ (TanStack önek eşleşmesi)', () => {
+    expect(anahtar.setGecmis(3).slice(0, anahtar.setGecmisHepsi.length)).toEqual([
+      ...anahtar.setGecmisHepsi,
+    ])
+  })
+})
+
+describe('izlemeSilAnahtarlari', () => {
+  it('silinen ürün Fırsatlar, setler ve bildirimlerden de düşer', () => {
+    const k = izlemeSilAnahtarlari()
+    expect(k).toContainEqual(anahtar.firsatlar)
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.uyarilarHepsi)
+    expect(k).toContainEqual(anahtar.setGecmisHepsi)
+  })
+
+  it('bildirim öneki, süzgeçli bildirim anahtarlarının ÖNEKİ', () => {
+    expect(anahtar.uyarilar(true, ['HEDEF'], 4)[0]).toBe(anahtar.uyarilarHepsi[0])
+  })
+})
+
+describe('kaynakEkleAnahtarlari', () => {
+  it('detay, liste ve fırsatlar tazelenir', () => {
+    expect(kaynakEkleAnahtarlari(9)).toEqual([
+      anahtar.izleme(9),
+      anahtar.izlemeler,
+      anahtar.firsatlar,
+    ])
+  })
+})

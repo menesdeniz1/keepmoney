@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest'
 
-import { DURUM_METNI, enUcuzKaynak } from '../yardimcilar/kaynakDurumu'
+import {
+  BILINMEYEN_DURUM_METNI,
+  DURUM_METNI,
+  enUcuzKaynak,
+  kaynakDurumMetni,
+} from '../yardimcilar/kaynakDurumu'
+
+describe('kaynakDurumMetni', () => {
+  it('bilinen kodun cümlesini döner', () => {
+    expect(kaynakDurumMetni('ENGELLI')).toBe(DURUM_METNI.ENGELLI)
+  })
+
+  it('bilinmeyen kodda boş rozet yerine varsayılan metin', () => {
+    expect(kaynakDurumMetni('YENI_BIR_DURUM')).toBe(BILINMEYEN_DURUM_METNI)
+    // Nesne prototipinden gelen adlar da "bilinen" sayılmamalı.
+    expect(kaynakDurumMetni('toString')).toBe(BILINMEYEN_DURUM_METNI)
+  })
+})
 
 describe('DURUM_METNI', () => {
   it('her durum kodu için bir sebep cümlesi var', () => {

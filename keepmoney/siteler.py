@@ -30,9 +30,13 @@ VARSAYILAN: dict = {
 
 
 def host_cikar(url: str) -> str:
-    """URL'den normalize host: 'https://www.Amazon.com.tr/dp/X' → 'amazon.com.tr'"""
+    """URL'den normalize host: 'https://www.Amazon.com.tr/dp/X' → 'amazon.com.tr'
+
+    `netloc` değil `hostname`: netloc port ve kullanıcı bilgisini de taşır
+    ('amazon.com.tr:443') ve site kuralı bulunamıyordu.
+    """
     try:
-        host = (urlparse(url).netloc or "").lower()
+        host = (urlparse(url).hostname or "").lower()
     except ValueError:
         return "bilinmiyor"
     host = host.removeprefix("www.")

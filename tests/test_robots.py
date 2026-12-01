@@ -21,11 +21,29 @@ from keepmoney.robots import BOT_ADI, RobotsKapisi
 
 
 class _Yanit(SimpleNamespace):
-    """requests.Response'un bu modülün kullandığı yüzeyi."""
+    """requests.Response'un bu modülün kullandığı yüzeyi (akışlı okuma)."""
+
+    @property
+    def is_redirect(self) -> bool:
+        return self.status_code in (301, 302, 303, 307, 308) \
+            and "location" in self.headers
+
+    is_permanent_redirect = False
+
+    def iter_content(self, chunk_size=1):
+        for i in range(0, len(self.govde), chunk_size):
+            self.okunan += len(self.govde[i:i + chunk_size])
+            yield self.govde[i:i + chunk_size]
+
+    def close(self):
+        self.kapandi = True
 
 
-def _yanit(metin: str = "", kod: int = 200) -> _Yanit:
-    return _Yanit(status_code=kod, text=metin)
+def _yanit(metin: str | bytes = "", kod: int = 200,
+           konum: str | None = None) -> _Yanit:
+    govde = metin if isinstance(metin, bytes) else metin.encode()
+    return _Yanit(status_code=kod, govde=govde, okunan=0, kapandi=False,
+                  headers={"location": konum} if konum else {})
 
 
 def kapi(metin: str | None = "", kod: int = 200, patlasin: bool = False,
@@ -164,6 +182,68 @@ def test_bozuk_robots_izin_verir():
 def test_ayristirilamayan_url_izin_verir(url):
     k, _ = kapi("User-agent: *\nDisallow: /\n")
     assert k.izin_var_mi(url) is True
+
+
+def _haritali_kapi(yanitlar: dict) -> tuple[RobotsKapisi, list[dict]]:
+    """URL → yanıt eşlemesiyle çalışan kapı (yönlendirme senaryoları)."""
+    import keepmoney.robots as modul
+
+    istekler: list[dict] = []
+
+    def sahte_get(url, **kwargs):
+        istekler.append({"url": url, **kwargs})
+        return yanitlar.get(url) or _yanit(kod=404)
+
+    modul.requests.get = sahte_get
+    return RobotsKapisi(), istekler
+
+
+def test_robots_yonlendirmesi_ic_aga_sapamaz():
+    """KÖR SSRF: saldırganın robots.txt'si 302 ile metadata ucuna atıyordu
+    ve `allow_redirects=True` oraya doğrulamasız GET atıyordu. Her sıçrama
+    SSRF kapısından geçmeli; güvensizse 'alınamadı' yoluna düşülür."""
+    k, istekler = _haritali_kapi({
+        "https://saldirgan.com/robots.txt": _yanit(
+            kod=302, konum="http://169.254.169.254/latest/meta-data/"),
+    })
+    assert k.izin_var_mi("https://saldirgan.com/urun") is True
+    assert not any("169.254" in i["url"] for i in istekler)
+    assert all(i.get("allow_redirects") is False for i in istekler)
+    # 'alınamadı' yolu: KISA önbellek
+    import keepmoney.robots as modul
+    assert k._onbellek["https://saldirgan.com"][2] == modul.HATA_ONBELLEK_SN
+
+
+def test_robots_guvenli_yonlendirme_izlenir():
+    k, istekler = _haritali_kapi({
+        "http://magaza.com/robots.txt": _yanit(
+            kod=301, konum="https://magaza.com/robots.txt"),
+        "https://magaza.com/robots.txt": _yanit("User-agent: *\nDisallow: /\n"),
+    })
+    assert k.izin_var_mi("http://magaza.com/urun") is False
+    assert [i["url"] for i in istekler] == [
+        "http://magaza.com/robots.txt", "https://magaza.com/robots.txt"]
+
+
+def test_robots_govdesi_sinirli_okunur():
+    """`yanit.text` gövdeyi SINIRSIZ okuyordu. RFC 9309 en az 500 KiB
+    işlenmesini ister; 512 KiB sonrası atılır, öncesindeki kurallar geçerli."""
+    import keepmoney.robots as modul
+
+    dev = b"User-agent: *\nDisallow: /gizli\n" + b"#" * (20 * 1024 * 1024)
+    yanit = _yanit(dev)
+    k, _ = _haritali_kapi({"https://magaza.com/robots.txt": yanit})
+    assert k.izin_var_mi("https://magaza.com/gizli/x") is False
+    assert yanit.okunan <= modul.MAKS_ROBOTS_BAYT + 64 * 1024
+    assert modul.MAKS_ROBOTS_BAYT >= 500 * 1024
+    assert yanit.kapandi is True
+
+
+def test_bomlu_robots_ilk_grubu_kaybetmez():
+    """Gövde artık ham bayttan çözülüyor; baştaki UTF-8 BOM ilk satırı
+    bozup ilk kural grubunu yok saydırmamalı."""
+    k, _ = kapi(b"\xef\xbb\xbfUser-agent: *\nDisallow: /sepet\n")
+    assert k.izin_var_mi("https://magaza.com/sepet") is False
 
 
 def test_ic_ag_adresi_robots_indirmeye_calismaz():

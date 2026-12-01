@@ -241,3 +241,128 @@ def test_yorum_iyi_firsati_isaretler():
 def test_yorum_yuzdelik_her_zaman_var():
     b = fiyat_baglami(seri([1000, 1100, 1200, 1300, 1400, 950]), 950, BUGUN)
     assert "'inden ucuz" in yorum(b, 950)
+
+
+# ---------- README örneği (sözleşme) ----------
+
+def test_readme_ornegi_birebir_ayni_sonucu_verir():
+    """README'deki örnek kullanıcıya verilmiş bir söz: çıktısı değişmemeli."""
+    okumalar = [Okuma(datetime(2026, 8, g), f) for g, f in
+                [(1, 52000), (3, 51500), (7, 49900), (10, 53000), (14, 48500)]]
+    b = fiyat_baglami(okumalar, guncel=48500, bugun=date(2026, 8, 14))
+    assert f"{b.emoji} {b.etiket}" == "🟢 dip bölgesi"
+    assert b.dip90 == 48500
+    assert b.yuzdelik == 100
+    assert b.sahte_indirim is False
+    assert b.trend_yonu == "sabit"
+
+
+# ---------- sabit fiyat "dip" sayılmaz ----------
+
+def test_baglam_sabit_fiyat_dip_sayilmaz():
+    """120 gün boyunca hep 1000 TL olan ürün bugün de 1000 TL: bu bir dip
+    değil, ürünün olağan fiyatı. 'İyi fırsat' sinyali çıkmamalı."""
+    b = fiyat_baglami(seri([1000] * 120), 1000, BUGUN)
+    assert b is not None
+    assert b.sinyal != "dip"
+    assert b.etiket != "dip bölgesi"
+    assert b.iyi_firsat is False
+
+
+def test_baglam_sabit_fiyatta_yuzdelik_notr():
+    """Eşit günler 'daha pahalı' sayılırsa sabit fiyat %100 çıkar; aralık
+    yokken dürüst cevap ortadır."""
+    b = fiyat_baglami(seri([1000] * 120), 1000, BUGUN)
+    assert b.yuzdelik == 50
+
+
+def test_baglam_sabit_fiyatta_rekor_ve_firsat_cumlesi_yok():
+    b = fiyat_baglami(seri([1000] * 120), 1000, BUGUN)
+    assert b.en_dusuk_gun == 0
+    metin = yorum(b, 1000)
+    assert "en düşüğü" not in metin
+    assert "iyi bir alım noktası" not in metin
+
+
+def test_baglam_dar_bantta_oynayan_fiyat_dip_sayilmaz():
+    """%2'nin altında kıpırdayan fiyat (1000-1015) da pratikte sabittir."""
+    b = fiyat_baglami(seri([1010, 1015, 1005, 1012, 1000] * 10), 1000, BUGUN)
+    assert b.sinyal != "dip"
+
+
+def test_baglam_sabit_seriden_gercek_dusus_hala_dip():
+    """Aylarca 1000 olan ürün bugün 900'e indi → gerçek düşüş, dip kalmalı
+    (güncel fiyat okumalara henüz yazılmamış olsa bile)."""
+    gecmis = seri([1000] * 120, bitis=BUGUN - timedelta(days=1))
+    b = fiyat_baglami(gecmis, 900, BUGUN)
+    assert b.sinyal == "dip"
+    assert b.iyi_firsat is True
+    b2 = fiyat_baglami(seri([1000] * 120 + [900]), 900, BUGUN)
+    assert b2.sinyal == "dip"
+    assert b2.yuzdelik == 100
+
+
+def test_en_dusuk_sure_sabit_fiyatta_sifir():
+    """Her gün aynı fiyat → 'bu kadar ucuz değildi' denebilecek gün yok."""
+    assert en_dusuk_sure(seri([1000] * 120), 1000, BUGUN) == 0
+
+
+def test_en_dusuk_sure_esit_eski_gun_rekoru_keser():
+    """11 gün önce de 900'dü → rekor 11 değil, 10 gün."""
+    o = seri([900] + [1000] * 10 + [900])
+    assert en_dusuk_sure(o, 900, BUGUN) == 10
+
+
+def test_en_dusuk_sure_dusus_platosu_rekoru_korur():
+    """Dün 900'e inen fiyat bugün de 900: dünkü eşit gün aynı düşüşün
+    parçası, rekoru sıfırlamamalı."""
+    o = seri([1000] * 30 + [900, 900])
+    assert en_dusuk_sure(o, 900, BUGUN) == 31
+
+
+# ---------- trend takvime göre ----------
+
+def test_trend_aylarca_bosluk_kisa_vadeli_dusus_sayilmaz():
+    """200 gün önceki 5 gün 2000 + son 2 gün 1000: aradaki boşluk 'kısa
+    vadeli düşüş' değil; uzun pencerede yeterli gün yok → sabit."""
+    eski = seri([2000] * 5, bitis=BUGUN - timedelta(days=200))
+    yeni = seri([1000] * 2)
+    assert trend(gunluk_minimumlar(eski + yeni), BUGUN) == ("sabit", 0.0)
+
+
+def test_trend_bugune_gore_hesaplanir():
+    """Son kayıt 30 gün önce: o günkü düşüş BUGÜNÜN trendi değildir."""
+    o = seri([1200, 1150, 1100, 1000, 950, 900], bitis=BUGUN - timedelta(days=30))
+    assert trend(gunluk_minimumlar(o), BUGUN) == ("sabit", 0.0)
+
+
+def test_trend_ileri_tarihli_kaydi_saymaz():
+    o = seri([1000] * 7) + [Okuma(datetime(2026, 8, 17), 500)]
+    assert trend(gunluk_minimumlar(o), BUGUN) == ("sabit", 0.0)
+
+
+# ---------- pencere tam N gün ----------
+
+def test_baglam_90_gunluk_pencere_tam_90_gun():
+    """Bugün dahil son 90 gün; 90 gün önceki kayıt pencere dışında."""
+    o = seri([10] + [1000] * 90)          # ilk kayıt = BUGUN - 90 gün
+    b = fiyat_baglami(o, 1000, BUGUN)
+    assert b.gun_sayisi == 90
+    assert b.dip90 == 1000
+    assert "son 90 günün" in yorum(b, 1000)
+
+
+def test_baglam_ileri_tarihli_kaydi_pencereye_almaz():
+    o = seri([1000, 1100, 1050, 1000, 1080]) + [Okuma(datetime(2026, 8, 16), 10)]
+    b = fiyat_baglami(o, 1000, BUGUN)
+    assert b.dip90 == 1000
+    assert b.gun_sayisi == 5
+
+
+def test_dip_kirildi_pencere_tam_n_gun():
+    """30 gün önceki 800, 'son 30 günün dibi' penceresine girmez."""
+    o = seri([800] + [1000] * 29 + [900])   # ilk kayıt = BUGUN - 30 gün
+    kirildi, onceki_dip, gun = dip_kirildi_mi(o, 900, 30, BUGUN)
+    assert kirildi is True
+    assert onceki_dip == 1000
+    assert gun == 29

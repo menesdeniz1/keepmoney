@@ -3,7 +3,10 @@ import { ExternalLink, Search } from 'lucide-react'
 import { useKaynakOnerileri } from '../api/kancalar'
 import type { Kaynak } from '../api/tipler'
 import { goreliZaman, tl } from '../yardimcilar/bicim'
-import { DURUM_METNI, enUcuzKaynak } from '../yardimcilar/kaynakDurumu'
+import { enUcuzKaynak, kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
+
+// Bilinmeyen durum kodu (sunucu yeni bir değer gönderirse) için nötr stil.
+const VARSAYILAN_DURUM_STIL = 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
 
 const DURUM_STIL: Record<Kaynak['durum'], string> = {
   OK: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
@@ -79,9 +82,12 @@ export default function KaynakTablosu({
               <td className="py-2 pr-2">
                 <span
                   className={`inline-flex items-center rounded px-1.5 py-0.5
-                             text-xs font-medium ${DURUM_STIL[k.durum]}`}
+                             text-xs font-medium ${
+                               (DURUM_STIL as Partial<Record<string, string>>)[k.durum]
+                               ?? VARSAYILAN_DURUM_STIL
+                             }`}
                 >
-                  {DURUM_METNI[k.durum]}
+                  {kaynakDurumMetni(k.durum)}
                 </span>
                 {k.durum === 'ENGELLI' && (
                   <button

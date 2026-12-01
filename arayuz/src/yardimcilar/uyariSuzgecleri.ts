@@ -43,3 +43,17 @@ export function suzgeciCoz(secim: UyariSuzgeci): UyariSorguParametreleri {
       return { tur: null, sadeceOkunmamis: false }
   }
 }
+
+/**
+ * Süzgeç, "Hepsini okundu işaretle"nin kapsamından DAR mı? Arka uçtaki
+ * `POST /uyarilar/hepsi-okundu` parametre almıyor, TÜM bildirimleri okundu
+ * yapar. Tür ya da tek ürün süzgeci açıkken düğme, ekranda GÖRÜNMEYEN
+ * bildirimleri de etkiler. "Okunmamış" süzgeci bu sayılmaz: okunmamışların
+ * HEPSİNİ zaten gösteriyor, düğme tam olarak görüneni işaretler.
+ */
+export function suzgecDaraltiyorMu(
+  tur: UyariTuru[] | null,
+  watchId: number | null,
+): boolean {
+  return (tur != null && tur.length > 0) || watchId != null
+}

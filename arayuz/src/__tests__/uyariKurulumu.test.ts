@@ -5,6 +5,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  formBaslangici,
+  formdanTaslak,
+  HEDEF_GECERSIZ_MESAJI,
   ozetCumlesi,
   taslakBaslangici,
   taslaktanPatchGovdesi,
@@ -118,6 +121,80 @@ describe('ozetCumlesi', () => {
     const cumle = ozetCumlesi(taslak, null)
     expect(cumle).not.toContain('yaklaşık')
     expect(cumle).toContain('90 günlük medyanın %15 altına düşünce haber verilir')
+  })
+})
+
+describe('formBaslangici', () => {
+  it('taslakBaslangici üzerine kurulu: kayıtlı değerler kutuları işaretler', () => {
+    expect(
+      formBaslangici({ hedef_fiyat: 1299.9, dusus_yuzdesi: 15, yeniden_kur_gun: null }),
+    ).toEqual({
+      hedefAcik: true,
+      hedefMetin: '1299.9',
+      yuzdeAcik: true,
+      yuzdeMetin: '15',
+      yenidenKurGun: 7,
+    })
+  })
+
+  it('kayıtlı değer yoksa kutular kapalı, metinler boş', () => {
+    expect(
+      formBaslangici({ hedef_fiyat: null, dusus_yuzdesi: null, yeniden_kur_gun: 30 }),
+    ).toEqual({
+      hedefAcik: false,
+      hedefMetin: '',
+      yuzdeAcik: false,
+      yuzdeMetin: '',
+      yenidenKurGun: 30,
+    })
+  })
+})
+
+describe('formdanTaslak', () => {
+  const temel = {
+    hedefAcik: false,
+    hedefMetin: '',
+    yuzdeAcik: false,
+    yuzdeMetin: '',
+    yenidenKurGun: 7,
+  }
+
+  it('kutu işaretliyken BOŞ hedef hata verir — kayıtlı hedef sessizce silinmez', () => {
+    const { hata } = formdanTaslak({ ...temel, hedefAcik: true, hedefMetin: '' }, true)
+    expect(hata).toBe(HEDEF_GECERSIZ_MESAJI)
+  })
+
+  it('kutu işaretliyken geçersiz/sıfır/negatif hedef hata verir', () => {
+    for (const metin of ['abc', '0', '-5', '   ']) {
+      expect(formdanTaslak({ ...temel, hedefAcik: true, hedefMetin: metin }, true).hata).toBe(
+        HEDEF_GECERSIZ_MESAJI,
+      )
+    }
+  })
+
+  it('kuruşlu hedef kabul edilir', () => {
+    const { taslak, hata } = formdanTaslak(
+      { ...temel, hedefAcik: true, hedefMetin: '1299.90' },
+      true,
+    )
+    expect(hata).toBeNull()
+    expect(taslak.hedefFiyat).toBe(1299.9)
+  })
+
+  it('kutu işaretli DEĞİLSE hedef bilerek null gider (kaldırma yolu bu)', () => {
+    const { taslak, hata } = formdanTaslak({ ...temel, hedefMetin: '500' }, true)
+    expect(hata).toBeNull()
+    expect(taslak.hedefFiyat).toBeNull()
+  })
+
+  it('yüzde davranışı değişmedi: geçmiş yetersizse ya da boşsa null', () => {
+    expect(formdanTaslak({ ...temel, yuzdeAcik: true, yuzdeMetin: '15' }, true).taslak.yuzde).toBe(15)
+    expect(formdanTaslak({ ...temel, yuzdeAcik: true, yuzdeMetin: '15' }, false).taslak.yuzde).toBeNull()
+    expect(formdanTaslak({ ...temel, yuzdeAcik: true, yuzdeMetin: '' }, true).taslak.yuzde).toBeNull()
+  })
+
+  it('yeniden kurma süresi taslağa aynen geçer', () => {
+    expect(formdanTaslak({ ...temel, yenidenKurGun: 0 }, true).taslak.yenidenKurGun).toBe(0)
   })
 })
 

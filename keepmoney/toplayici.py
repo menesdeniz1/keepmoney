@@ -29,7 +29,7 @@ import threading
 from dataclasses import dataclass
 from urllib.parse import quote_plus, urljoin
 
-from .ayikla import _corba
+from .ayikla import _corba, guclu_engel_mi, zayif_engel_izi_var_mi
 from .cekici import Cekici
 from .gunluk import log
 
@@ -117,13 +117,28 @@ def ara(cekici: Cekici, sorgu: str, limit: int = 3) -> list[Oneri]:
     finally:
         _ARAMA_SLOTU.release()
 
-    if not cekim.html:
-        # Gövde yok: ağ hatası, bot duvarı ya da boş yanıt. `cek` zinciri
-        # cloudscraper ve tarayıcıyı da denedikten sonra buraya düşüyor.
-        logger.info("toplayici_arama_erisilemedi", sorgu=sorgu,
-                    kod=cekim.http_kodu, hata=cekim.hata)
-        raise ErisimHatasi("Toplayıcıya şu an ulaşılamıyor.")
-    return _sonuclari_ayikla(cekim.html, limit)
+    # Gövde yok (ağ hatası, boş yanıt) YA DA gövde bir bot duvarı (403/429,
+    # captcha sayfası). `cek` zinciri cloudscraper ve tarayıcıyı da denedikten
+    # sonra buraya düşüyor. Duvar gövdesinde ürün bağlantısı olmadığı için
+    # ayrıştırılsa "sonuç yok" ([]) çıkardı — tam da `ErisimHatasi`nın
+    # kapattığı yanlış teşhis.
+    if not cekim.html or cekim.engellendi or guclu_engel_mi(cekim.html):
+        _erisilemedi(sorgu, cekim)
+    oneriler = _sonuclari_ayikla(cekim.html, limit)
+    # ZAYIF imza (gömülü reCAPTCHA) tek başına engel değil. `engel_mi`nin
+    # "fiyat çıkıyor mu" ölçütü burada anlamsız — arama sonuç sayfası ürün
+    # sayfası değil. Ölçüt aday bulunup bulunmadığı: aday varsa sayfa
+    # okunmuştur; yoksa boş liste "sonuç yok" değil, duvar olabilir.
+    if not oneriler and zayif_engel_izi_var_mi(cekim.html):
+        _erisilemedi(sorgu, cekim)
+    return oneriler
+
+
+def _erisilemedi(sorgu: str, cekim) -> None:
+    logger.info("toplayici_arama_erisilemedi", sorgu=sorgu,
+                kod=cekim.http_kodu, hata=cekim.hata,
+                engel=bool(cekim.html))
+    raise ErisimHatasi("Toplayıcıya şu an ulaşılamıyor.")
 
 
 def _sonuclari_ayikla(html: str, limit: int) -> list[Oneri]:

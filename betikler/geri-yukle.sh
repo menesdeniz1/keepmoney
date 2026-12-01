@@ -8,6 +8,14 @@
 # sayılarına bak.
 #
 #   ./betikler/geri-yukle.sh yedekler/keepmoney-20260815-033000.dump
+#
+# DOCKER KURULUMU (compose.yaml): `veritabani` host'a port açmadığı için bu
+# betik oradan bağlanamaz. Konteynerin içindeki pg_restore kullanılır
+# (önce api/tarayici/bot durdurulur):
+#   docker compose stop api tarayici bot
+#   docker compose exec -T veritabani pg_restore -U keepmoney -d keepmoney \
+#       --clean --if-exists --no-owner --no-privileges --single-transaction < dosya.dump
+#   docker compose start api tarayici bot
 
 set -euo pipefail
 
@@ -18,7 +26,18 @@ KAYNAK="${1:?Kullanım: geri-yukle.sh <yedek-dosyası>}"
 
 echo "!! Bu işlem hedef veritabanının İÇERİĞİNİ DEĞİŞTİRİR:"
 echo "   $KEEPMONEY_VERITABANI_URL"
-# ONAYSIZ=1 yalnızca otomatik tatbikat içindir (bkz. testler).
+if [[ "$KEEPMONEY_VERITABANI_URL" == sqlite* ]]; then
+    # Dosya YERİNDE DEĞİŞTİRİLİYOR. Açık bağlantısı olan bir süreç (API,
+    # tarayıcı, bot) eski dosyaya yazmaya devam edebilir, WAL/journal
+    # dosyaları yeni veritabanıyla karışabilir — sonuç bozuk ya da sessizce
+    # eksik veri. Önce durdurulmalılar; bu betik onları KAPATMAZ. Uyarı
+    # onaydan ÖNCE basılır: onaydan sonra söylemek geç olur.
+    echo "!! SQLite: API, tarayıcı ve bot süreçleri ÇALIŞIYORSA ÖNCE DURDUR"
+    echo "   (Windows: dur.bat · macOS: dur.command · elle başlatıldıysa pencereleri kapat)."
+    echo "   Çalışırken geri yüklemek veritabanını bozabilir."
+fi
+# ONAYSIZ=1 yalnızca otomatik (betikli) tatbikat içindir; etkileşimli
+# onayı atlar. Depoda bu betiği koşan bir test YOK — tatbikat elle yapılır.
 if [[ "${ONAYSIZ:-}" != "1" ]]; then
     read -r -p "Devam etmek için 'evet' yaz: " onay
     [[ "$onay" == "evet" ]] || { echo "İptal edildi."; exit 1; }
@@ -49,7 +68,11 @@ PY
 else
     PG_URL="$(python3 -c "import os,re; print(re.sub(r'^postgresql\+\w+://','postgresql://',os.environ['KEEPMONEY_VERITABANI_URL']))")"
     # --clean --if-exists: mevcut nesneleri düşürüp yeniden kurar.
+    # --single-transaction: hepsi ya da hiçbiri. Onsuz yarıda kesilen bir
+    # geri yükleme (bozuk döküm, bağlantı kopması) tabloları düşürülmüş ama
+    # yeniden doldurulmamış bir veritabanı bırakır.
     pg_restore --clean --if-exists --no-owner --no-privileges \
+               --single-transaction \
                --dbname="$PG_URL" "$KAYNAK"
 fi
 

@@ -1427,3 +1427,569 @@ def test_uyeleri_ekle_tekrar_eden_kimligi_zaten_uye_sayar(db_uretim):
     assert sonuc["atlandi"] == [{"id": w.id, "sebep": "zaten_uye"}]
     db.refresh(s)
     assert [x.id for x in s.watches] == [w.id]
+
+
+# ═══════════════ Denetim 4. tur: tarama motoru düzeltmeleri ═══════════════
+
+# ---------- seçim sırası: önce hiç taranmamış, sonra en çok geciken ----------
+
+def test_hic_taranmamis_urun_cok_izlenen_vadesi_gelmisten_once_gelir(db):
+    """Docstring "hiç taranmamışlar önce" diyordu ama sıra yalnızca
+    `izleyen_sayisi`'ydi: yeni eklenen ürün, çok izlenen vadesi gelmiş
+    ürünler kotayı doldurdukça bekliyordu."""
+    db.add_all([
+        Product(ad="Çok izlenen", izleyen_sayisi=50,
+                sonraki_kontrol=utc_simdi() - timedelta(minutes=5)),
+        Product(ad="Yeni", izleyen_sayisi=1),
+    ])
+    db.commit()
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler(limit=1)] == ["Yeni"]
+
+
+def test_en_cok_geciken_urun_once_taranir(db):
+    """Az izlenen ürün, çok izlenenler her tur vadesi gelerek kotayı
+    doldurdukça süresiz aç kalıyordu. Gecikme önce gelir."""
+    simdi = utc_simdi()
+    db.add_all([
+        Product(ad="Çok izlenen", izleyen_sayisi=50,
+                sonraki_kontrol=simdi - timedelta(minutes=1)),
+        Product(ad="Az izlenen", izleyen_sayisi=1,
+                sonraki_kontrol=simdi - timedelta(days=3)),
+    ])
+    db.commit()
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler()] == ["Az izlenen", "Çok izlenen"]
+
+
+def test_esit_gecikmede_cok_izlenen_once_null_sayac_sifir_sayilir(db):
+    """NULL `izleyen_sayisi` Postgres'te DESC sıralamada BAŞA, SQLite'ta
+    SONA düşüyordu: iki motorda farklı sıra. NULL = 0 sayılır."""
+    vade = utc_simdi() - timedelta(hours=1)
+    db.add_all([
+        Product(ad="Sayaç NULL", izleyen_sayisi=None, sonraki_kontrol=vade),
+        Product(ad="Sayaç 0", izleyen_sayisi=0, sonraki_kontrol=vade),
+        Product(ad="Sayaç 3", izleyen_sayisi=3, sonraki_kontrol=vade),
+    ])
+    db.commit()
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler()] == ["Sayaç 3", "Sayaç NULL", "Sayaç 0"]
+
+
+# ---------- kalıcı engel / çöken okuma da "bozuk" sayılır ----------
+
+class _YasakKapi:
+    def izin_var_mi(self, url):
+        return False
+
+
+def test_robots_reddi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
+    """robots reddi `hata_serisi`'ni artırmıyordu: tek kaynağı yasaklı
+    üründe KAYNAK_BOZUK hiç gitmiyor, bayat fiyat sonsuza kadar duruyordu."""
+    from keepmoney.worker import BOZUK_HATA_ESIGI
+    _, p, s, _, t = kur(db)
+    t.robots = _YasakKapi()
+    for _ in range(BOZUK_HATA_ESIGI):
+        t.urun_tara(p)
+
+    assert s.hata_serisi == BOZUK_HATA_ESIGI
+    assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
+
+
+def test_bot_korumasi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
+    from keepmoney.worker import BOZUK_HATA_ESIGI
+    _, p, s, _, t = kur(db)
+    t.cekici.sayfalar[s.url] = "__403__"
+    for _ in range(BOZUK_HATA_ESIGI):
+        # Ceza süresi atlanır: her tur kaynak GERÇEKTEN denensin.
+        t.throttle = HostThrottle(min_gap=0)
+        t.urun_tara(p)
+
+    assert s.durum == "ENGELLI"
+    assert s.hata_serisi == BOZUK_HATA_ESIGI
+    assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
+
+
+def test_kaynak_okurken_istisna_hata_serisini_artirir(db):
+    """`kaynak_oku` içinde patlayan kaynak (çekici/ayrıştırıcı hatası) sayaca
+    hiç girmiyordu — her tur çöken kaynak hiç "bozuk" sayılmıyordu."""
+    from keepmoney.worker import BOZUK_HATA_ESIGI
+    _, p, s, _, t = kur(db)
+
+    def patlayan(url, kural=None):
+        raise RuntimeError("ayrıştırıcı çöktü")
+
+    t.cekici.cek = patlayan
+    for _ in range(BOZUK_HATA_ESIGI):
+        t.urun_tara(p)
+
+    assert s.hata_serisi == BOZUK_HATA_ESIGI
+    assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
+
+
+def test_ertelenen_kaynak_basarisizlik_sayilmaz(db):
+    """Throttle yüzünden HİÇ DENENMEYEN kaynak arızalı değildir."""
+    from keepmoney.worker import BOZUK_HATA_ESIGI
+    _, p, s, _, t = kur(db)
+    t.throttle.cezalandir("magaza.com")
+    for _ in range(BOZUK_HATA_ESIGI + 1):
+        t.urun_tara(p)
+
+    assert t.cekici.cagrilar == []
+    assert (s.hata_serisi or 0) == 0
+    assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 0
+
+
+def test_engelden_sonra_basarili_okuma_sayaci_sifirlar(db):
+    _, p, s, _, t = kur(db)
+    t.cekici.sayfalar[s.url] = "__403__"
+    for _ in range(2):
+        t.throttle = HostThrottle(min_gap=0)
+        t.urun_tara(p)
+    assert s.hata_serisi == 2
+
+    t.throttle = HostThrottle(min_gap=0)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("50000")
+    t.urun_tara(p)
+    assert s.durum == "OK"
+    assert s.hata_serisi == 0
+
+
+# ---------- en ucuz: bu tur okunamayan ama taze kaynak da aday ----------
+
+def _iki_magazali_kur(db, onceki_okuma):
+    """A (100) ucuz, B (120) pahalı; ikisi de daha önce OK okunmuş, ürünün
+    güncel fiyatı A'dan gelen 100."""
+    u = User(email="iki@x.com", password_hash="x")
+    p = Product(ad="İki mağaza", izleyen_sayisi=1, guncel_fiyat=100.0,
+                guncel_satici="A Mağaza")
+    db.add_all([u, p])
+    db.commit()
+    a = Source(product_id=p.id, url="https://a.com/u", host="a.com", durum="OK",
+               son_fiyat=100.0, son_kontrol=onceki_okuma)
+    b = Source(product_id=p.id, url="https://b.com/u", host="b.com", durum="OK",
+               son_fiyat=120.0, son_kontrol=onceki_okuma)
+    db.add_all([a, b])
+    db.add(Watch(user_id=u.id, product_id=p.id))
+    db.commit()
+    p.guncel_kaynak_id = a.id
+    db.commit()
+    t = Tarayici(db, SahteCekici({"https://a.com/u": urun_sayfasi("100"),
+                                  "https://b.com/u": urun_sayfasi("120")}),
+                 HostThrottle(min_gap=0))
+    return p, a, b, t
+
+
+def test_ertelenen_ucuz_kaynak_en_ucuz_adayi_olarak_kalir(db):
+    """A bu tur ertelendi, B okundu: `guncel_fiyat` 120'ye "yükseliyor",
+    sonraki tur 100'e "düşüyordu" — sahte bir düşüş (DIP/SAHTE_INDIRIM/
+    YUZDE) kaynağı."""
+    p, a, _, t = _iki_magazali_kur(db, utc_simdi() - timedelta(hours=1))
+    t.throttle.cezalandir("a.com")                 # A bu tur ertelenir
+
+    t.urun_tara(p)
+
+    assert t.cekici.cagrilar == ["https://b.com/u"]
+    assert p.guncel_fiyat == 100.0
+    assert p.guncel_kaynak_id == a.id
+    assert p.guncel_satici == "A Mağaza"
+
+
+def test_kazanan_onceki_okumaysa_fiyat_uyarisi_ve_baglam_yazilmaz(db):
+    """İnceleme bulgusu: A (50.000) ertelendi, yalnızca B (60.000) okundu.
+    Kazanan A'nın ESKİ fiyatı — bu tur okunmadı. "50.000 TL (hedef 52.000)"
+    HEDEF uyarısı gidiyordu; "fiyat bu tur okunmadıysa fiyat uyarısı yok"
+    kuralı delinmişti. Fiyat yerinde kalmalı ama uyarı ve "az önce
+    doğrulandı" anlamlı bağlam sütunları yazılmamalı."""
+    p, a, _, t = _iki_magazali_kur(db, utc_simdi() - timedelta(hours=1))
+    a.son_fiyat = 50000.0
+    b = db.query(Source).filter(Source.host == "b.com").one()
+    b.son_fiyat = 60000.0
+    p.guncel_fiyat = 50000.0
+    eski_baglam_ts = utc_simdi() - timedelta(hours=2)
+    p.baglam_ts = eski_baglam_ts
+    w = db.query(Watch).filter(Watch.product_id == p.id).one()
+    w.hedef_fiyat = 52000
+    db.commit()
+    t.cekici.sayfalar["https://a.com/u"] = urun_sayfasi("50000")
+    t.cekici.sayfalar["https://b.com/u"] = urun_sayfasi("60000")
+    t.throttle.cezalandir("a.com")
+
+    t.urun_tara(p)
+
+    assert t.cekici.cagrilar == ["https://b.com/u"]
+    assert p.guncel_fiyat == 50000.0
+    assert p.guncel_kaynak_id == a.id
+    assert p.baglam_ts == eski_baglam_ts
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+    assert w.son_bildirim_ts is None
+
+
+def test_okunan_kaynak_kazanirsa_hedef_uyarisi_uretilir(db):
+    """Kazanan BU TUR okunan kaynaksa davranış aynı: uyarı ve bağlam."""
+    p, _, b, t = _iki_magazali_kur(db, utc_simdi() - timedelta(days=3))
+    w = db.query(Watch).filter(Watch.product_id == p.id).one()
+    w.hedef_fiyat = 130
+    db.commit()
+    t.throttle.cezalandir("a.com")
+
+    t.urun_tara(p)
+
+    assert p.guncel_kaynak_id == b.id
+    assert p.baglam_ts is not None
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 1
+
+
+def test_onceki_okumasi_kazanan_toplayicida_gercek_satici_adi_kalir(db):
+    """Toplayıcıda kuralın `satici`'si "Cimri"; gerçek mağaza adı kaynağın
+    kendi `satici`'sinde. Önceki okuma kazanınca "Cimri" yazılıyordu."""
+    p, a, _, t = _iki_magazali_kur(db, utc_simdi() - timedelta(hours=1))
+    a.url = "https://www.cimri.com/u"
+    a.host = "www.cimri.com"
+    a.satici = "Gerçek Mağaza"
+    a.satici_sayisi = 4
+    p.guncel_kaynak_id = None
+    p.guncel_satici = None
+    db.commit()
+    t.throttle.cezalandir("www.cimri.com")
+
+    t.urun_tara(p)
+
+    assert p.guncel_kaynak_id == a.id
+    assert p.guncel_satici == "Gerçek Mağaza"
+
+
+def test_bayat_onceki_okuma_en_ucuz_adayi_sayilmaz(db):
+    """Tazelik eşiğinden eski okuma "şu anki fiyat" sayılamaz."""
+    p, _, b, t = _iki_magazali_kur(db, utc_simdi() - timedelta(days=3))
+    t.throttle.cezalandir("a.com")
+
+    t.urun_tara(p)
+
+    assert p.guncel_fiyat == 120.0
+    assert p.guncel_kaynak_id == b.id
+
+
+def test_bu_tur_engellenen_kaynagin_onceki_fiyati_aday_sayilmaz(db):
+    """Durumu OK olmayan (bu tur engellenen) kaynağın eski fiyatı aday değil."""
+    p, _, b, t = _iki_magazali_kur(db, utc_simdi() - timedelta(hours=1))
+    t.cekici.sayfalar["https://a.com/u"] = "__403__"
+
+    t.urun_tara(p)
+
+    assert p.guncel_fiyat == 120.0
+    assert p.guncel_kaynak_id == b.id
+
+
+@pytest.mark.parametrize("ariza", ["engelli", "ertelendi"])
+def test_hicbir_kaynak_okunamazsa_son_kontrol_yazilmaz_ve_kisa_aralik(db, ariza):
+    """Okunamayan turda `son_kontrol` "şimdi" yazılıyordu (arayüzde "az önce
+    kontrol edildi") ve bayat fiyatla normal (3 saatlik) aralık seçiliyordu."""
+    _, p, s, _, t = kur(db, hedef=1000)            # hedef fiyattan çok uzak
+    once = utc_simdi() - timedelta(hours=5)
+    p.son_kontrol = once
+    p.guncel_fiyat = 50000.0
+    db.commit()
+    if ariza == "engelli":
+        t.cekici.sayfalar[s.url] = "__403__"
+    else:
+        t.throttle.cezalandir("magaza.com")
+
+    t.urun_tara(p)
+
+    assert p.son_kontrol == once
+    assert p.kontrol_araligi_dk == ARALIK_MIN_DK
+    assert p.sonraki_kontrol <= utc_simdi() + timedelta(minutes=ARALIK_MIN_DK)
+
+
+def test_okunan_turda_son_kontrol_yazilir(db):
+    _, p, _, _, t = kur(db)
+    once = utc_simdi() - timedelta(hours=5)
+    p.son_kontrol = once
+    db.commit()
+    t.urun_tara(p)
+    assert p.son_kontrol > once
+
+
+# ---------- geçmiş sorgusu: pencereyle sınırlı, sonuç aynı ----------
+
+def _uzun_gecmis_kur(db, gunler, gunluk_okuma=3, tohum=7):
+    """`gunler`: {kaç_gün_önce: taban_fiyat}. Her güne `gunluk_okuma` kadar
+    (farklı saatlerde, tabana yakın) okuma yazar."""
+    import random
+    r = random.Random(tohum)
+    p = Product(ad="Uzun geçmiş", izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    s = Source(product_id=p.id, url="https://m.com/uzun", host="m.com")
+    db.add(s)
+    db.commit()
+    simdi = utc_simdi()
+    for gun, taban in gunler.items():
+        for n in range(gunluk_okuma):
+            db.add(PriceReading(
+                source_id=s.id, product_id=p.id,
+                fiyat=round(taban * r.uniform(1.0, 1.05), 2),
+                ts=simdi - timedelta(days=gun, hours=n * 5, minutes=r.randint(0, 50))))
+    db.commit()
+    return p
+
+
+def _tam_gecmis(db, product_id):
+    from keepmoney import analiz
+    satirlar = (db.query(PriceReading.ts, PriceReading.fiyat)
+                .filter(PriceReading.product_id == product_id)
+                .order_by(PriceReading.ts).all())
+    return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar if f]
+
+
+def _analiz_ciktilari(gecmis, guncel):
+    from keepmoney import analiz
+    return (analiz.fiyat_baglami(gecmis, guncel),
+            len(analiz.gunluk_minimumlar(gecmis)),
+            analiz.dip_kirildi_mi(gecmis, guncel),
+            analiz.en_dusuk_sure(gecmis, guncel))
+
+
+def test_gecmis_sorgusu_pencere_disini_ham_satir_olarak_cekmez(db):
+    """Her taramada TÜM geçmiş belleğe çekiliyordu. Pencere dışı (91+ gün)
+    geçmiş gün başına tek satıra iner."""
+    gunler = dict.fromkeys(range(1, 31), 1000)          # pencere içi: 30 gün
+    gunler.update(dict.fromkeys(range(120, 420), 900))  # pencere dışı: 300 gün
+    p = _uzun_gecmis_kur(db, gunler, gunluk_okuma=4)
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+
+    gecmis = t._okuma_gecmisi(p.id)
+
+    assert len(gecmis) <= 30 * 4 + 300 + 2, len(gecmis)
+    assert len(gecmis) < len(_tam_gecmis(db, p.id))
+
+
+@pytest.mark.parametrize("senaryo",
+                         ["eski_dip", "uzun_rekor", "seyrek_pencere", "yalniz_pencere"])
+def test_sinirli_gecmis_analiz_sonuclarini_degistirmez(db, senaryo):
+    """Bağlam (dip90, medyan, yüzdelik, tüm zamanların dibi ve tarihi,
+    trend, "son N günün en düşüğü"), gün sayısı ve dip kırılması — hepsi
+    tam geçmişle BİREBİR aynı çıkmalı."""
+    if senaryo == "eski_dip":                 # tüm zamanların dibi 300 gün önce
+        gunler = {g: 1000 + g for g in range(1, 60)}
+        gunler.update(dict.fromkeys(range(250, 320), 700))
+        guncel = 1010.0
+    elif senaryo == "uzun_rekor":             # pencerenin tamamından ucuz → geriye yürür
+        gunler = dict.fromkeys(range(1, 91), 1000)
+        gunler.update(dict.fromkeys(range(95, 200), 1100))
+        gunler.update(dict.fromkeys(range(200, 260), 800))
+        guncel = 950.0
+    elif senaryo == "seyrek_pencere":         # pencerede 5 gün: trend eski günlere uzanır
+        gunler = {g: 1000 + 10 * g for g in (1, 5, 20, 40, 80)}
+        gunler.update({g: 1500 - g for g in range(100, 140, 3)})
+        guncel = 990.0
+    else:
+        gunler = {g: 1000 - g for g in range(1, 40)}
+        guncel = 960.0
+    p = _uzun_gecmis_kur(db, gunler)
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+
+    beklenen = _analiz_ciktilari(_tam_gecmis(db, p.id), guncel)
+    gercek = _analiz_ciktilari(t._okuma_gecmisi(p.id), guncel)
+
+    assert gercek == beklenen
+    assert beklenen[0] is not None
+
+
+# ---------- en düşük hedef: ürün başına tek sorgu, pasif izleme yok ----------
+
+def test_en_dusuk_hedef_pasif_izlemeyi_saymaz(db):
+    """Duraklatılmış izlemenin hedefi koruma eşiğini belirlememeli."""
+    _, p, _, _, t = kur(db, hedef=1000)
+    ikinci = User(email="pasif@x.com", password_hash="x")
+    db.add(ikinci)
+    db.commit()
+    db.add(Watch(user_id=ikinci.id, product_id=p.id, hedef_fiyat=100, aktif=False))
+    db.commit()
+
+    assert t._en_dusuk_hedef(p.id) == 1000
+
+
+def test_en_dusuk_hedef_kaynak_basina_sorgulanmaz(db):
+    """Her KAYNAK için ayrı `watches` sorgusu atılıyordu."""
+    from sqlalchemy import event
+
+    u = User(email="a@x.com", password_hash="x")
+    p = Product(ad="Üç kaynaklı", izleyen_sayisi=1)
+    db.add_all([u, p])
+    db.commit()
+    sayfalar = {}
+    for n in range(3):
+        url = f"https://m{n}.com/u"
+        db.add(Source(product_id=p.id, url=url, host=f"m{n}.com"))
+        sayfalar[url] = urun_sayfasi("1000")
+    db.add(Watch(user_id=u.id, product_id=p.id, hedef_fiyat=900))
+    db.commit()
+    t = Tarayici(db, SahteCekici(sayfalar), HostThrottle(min_gap=0))
+
+    okurken = []
+    bayrak = {"ic": False}
+    gercek_oku = t.kaynak_oku
+
+    def izlenen_oku(kaynak):
+        bayrak["ic"] = True
+        try:
+            return gercek_oku(kaynak)
+        finally:
+            bayrak["ic"] = False
+
+    def yakala(conn, cursor, ifade, params, *a, **kw):
+        if bayrak["ic"] and "watches" in ifade:
+            okurken.append(ifade)
+
+    t.kaynak_oku = izlenen_oku
+    motor = db.get_bind()
+    event.listen(motor, "before_cursor_execute", yakala)
+    try:
+        t.urun_tara(p)
+    finally:
+        event.remove(motor, "before_cursor_execute", yakala)
+
+    assert okurken == [], f"{len(okurken)} izleme sorgusu kaynak okurken atıldı"
+    assert p.guncel_fiyat == 1000
+
+
+# ---------- bayat ürün metriği: yalnızca başarılı okuma tazeler ----------
+
+def test_bayat_urun_metrigi_basarisiz_okumayi_tazelik_saymaz(db):
+    """`son_kontrol` okuma başarısız olsa da yenilendiği için metrik sessiz
+    bozulmayı hiç göstermiyordu."""
+    from keepmoney import zamanlayici as zm
+    from keepmoney.olcumler import bayat_urun
+
+    simdi = utc_simdi()
+    sessiz = Product(ad="Sessizce bozulan", son_kontrol=simdi)
+    taze = Product(ad="Taze", son_kontrol=simdi)
+    tukenen = Product(ad="Stokta yok", son_kontrol=simdi)
+    hic = Product(ad="Hiç okunmamış")
+    db.add_all([sessiz, taze, tukenen, hic])
+    db.commit()
+    kaynaklar = {}
+    for urun in (sessiz, taze, tukenen):
+        k = Source(product_id=urun.id, url=f"https://m.com/{urun.id}", host="m.com")
+        db.add(k)
+        db.commit()
+        kaynaklar[urun.id] = k
+    db.add_all([
+        PriceReading(source_id=kaynaklar[sessiz.id].id, product_id=sessiz.id,
+                     fiyat=100.0, ts=simdi - timedelta(days=3)),
+        PriceReading(source_id=kaynaklar[taze.id].id, product_id=taze.id,
+                     fiyat=100.0, ts=simdi - timedelta(hours=1)),
+        # Stokta yok da BAŞARILI bir okumadır (sayfa sağlam okundu).
+        PriceReading(source_id=kaynaklar[tukenen.id].id, product_id=tukenen.id,
+                     fiyat=None, stokta_var=False, ts=simdi - timedelta(hours=1)),
+    ])
+    db.commit()
+
+    zm.Zamanlayici._olcumleri_guncelle(None, db)
+
+    assert bayat_urun._value.get() == 2           # sessizce bozulan + hiç okunmamış
+
+
+# ---------- nazik kapanma: tur, ürün aralarında durur ----------
+
+def test_durdurma_olayi_set_edilince_tur_kalan_urunleri_taramaz(db):
+    import threading
+
+    olay = threading.Event()
+    birinci = Product(ad="Bir", izleyen_sayisi=2)
+    ikinci = Product(ad="İki", izleyen_sayisi=1)
+    db.add_all([birinci, ikinci])
+    db.commit()
+    db.add_all([Source(product_id=birinci.id, url="https://m.com/1", host="m.com"),
+                Source(product_id=ikinci.id, url="https://m.com/2", host="m.com")])
+    db.commit()
+
+    class DurduranCekici(SahteCekici):
+        def cek(self, url, kural=None):
+            olay.set()                          # ilk ürün taranırken SIGTERM
+            return super().cek(url, kural)
+
+    cekici = DurduranCekici({"https://m.com/1": urun_sayfasi("100"),
+                             "https://m.com/2": urun_sayfasi("200")})
+    t = Tarayici(db, cekici, HostThrottle(min_gap=0), durdurma=olay)
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 1
+    assert cekici.cagrilar == ["https://m.com/1"]
+    assert ikinci.sonraki_kontrol is None       # sırası korunur, sonra taranır
+
+
+def test_durdurma_olayi_verilmezse_eski_cagri_calisir(db):
+    _, _p, _, _, t = kur(db)
+    assert t.tur_calistir().taranan_urun == 1
+
+
+def test_zamanlayici_kapanista_tarama_turunu_durdurur(motor, monkeypatch):
+    """SIGTERM yalnızca bir sonraki uykuyu kesiyordu; thread'de koşan tur
+    durdurma isteğine hiç bakmıyordu."""
+    import asyncio
+
+    from keepmoney import zamanlayici as zm
+    from keepmoney.worker import TaramaSonucu
+
+    yakalanan = {}
+
+    class SahteTarayici:
+        def __init__(self, db, cekici, throttle=None, robots=None, durdurma=None):
+            yakalanan["durdurma"] = durdurma
+
+        def tur_calistir(self, limit=100):
+            return TaramaSonucu()
+
+    async def _iletme(self, db):
+        return None
+
+    monkeypatch.setattr(zm, "Tarayici", SahteTarayici)
+    monkeypatch.setattr(zm, "SessionLocal", sessionmaker(bind=motor, autoflush=False))
+    monkeypatch.setattr(zm.Zamanlayici, "_uyarilari_ilet", _iletme)
+
+    z = zm.Zamanlayici()
+    asyncio.run(z.tur())
+    olay = yakalanan["durdurma"]
+    assert olay is not None
+    assert not olay.is_set()
+
+    z.durdur()
+    assert olay.is_set()
+
+
+# ---------- set bildirimi: satırlar toplamı tutar ----------
+
+def test_set_bildirimi_kilitli_uyede_toplama_giren_fiyati_gosterir(db):
+    """Kilitli üye için satırda güncel fiyat, toplamda kilitli fiyat
+    kullanılıyordu: satırların toplamı yazan toplamı tutmuyordu."""
+    from keepmoney.fiyat import kisa_tl
+
+    u = User(email="set@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="Kurulum", hedef_butce=1000)
+    db.add(s)
+    db.commit()
+    taranan = Product(ad="Fare", izleyen_sayisi=1)
+    kilitli = Product(ad="Klavye", izleyen_sayisi=1, guncel_fiyat=900.0)
+    db.add_all([taranan, kilitli])
+    db.commit()
+    db.add(Source(product_id=taranan.id, url="https://m.com/fare", host="m.com"))
+    w1 = Watch(user_id=u.id, product_id=taranan.id)
+    w2 = Watch(user_id=u.id, product_id=kilitli.id, kilitli=True, kilitli_fiyat=800.0)
+    db.add_all([w1, w2])
+    db.commit()
+    s.watches.extend([w1, w2])
+    db.commit()
+
+    t = Tarayici(db, SahteCekici({"https://m.com/fare": urun_sayfasi("100")}),
+                 HostThrottle(min_gap=0))
+    t.urun_tara(taranan)
+
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    satir = next(x for x in uyari.mesaj.splitlines() if "Klavye" in x)
+    assert kisa_tl(800.0) in satir, uyari.mesaj
+    assert kisa_tl(900.0) not in satir

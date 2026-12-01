@@ -142,3 +142,40 @@ def test_yol_gecisi_engellenir(istemci, derleme):
                 "/assets/../../gizli.txt", "/..%2fgizli.txt"):
         yanit = istemci.get(yol)
         assert "sır" not in yanit.text, f"{yol} dizin dışına çıktı"
+
+
+# ── Göreli arayüz dizini ──────────────────────────────────────────
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): `KEEPMONEY_ARAYUZ_DIZINI` göreli verilince
+# `kok` çözümlenmiyordu; `aday` mutlak olduğundan `kok in aday.parents` hiç
+# doğru olmuyor ve kökteki her dosya (favicon.ico, sw.js) 404 dönüyordu.
+
+
+@pytest.fixture
+def goreli_istemci(derleme: pathlib.Path, monkeypatch) -> TestClient:
+    from keepmoney.ayarlar import ayarlar
+
+    monkeypatch.chdir(derleme.parent)
+    monkeypatch.setenv("KEEPMONEY_ARAYUZ_DIZINI", derleme.name)
+    ayarlar.cache_clear()
+    app = FastAPI()
+    assert arayuzu_bagla(app) is True
+    yield TestClient(app)
+    monkeypatch.delenv("KEEPMONEY_ARAYUZ_DIZINI")
+    ayarlar.cache_clear()
+
+
+def test_goreli_dizinde_kokteki_dosyalar_sunulur(goreli_istemci, derleme):
+    (derleme / "favicon.ico").write_bytes(b"\x00\x00\x01\x00")
+    assert goreli_istemci.get("/favicon.ico").status_code == 200
+    yanit = goreli_istemci.get("/sw.js")
+    assert yanit.status_code == 200
+    assert "servis calisani" in yanit.text
+
+
+def test_goreli_dizinde_yol_gecisi_engellenir(goreli_istemci, derleme):
+    gizli = derleme.parent / "gizli.txt"
+    gizli.write_text("sır", encoding="utf-8")
+    for yol in ("/../gizli.txt", "/%2e%2e/gizli.txt",
+                "/assets/../../gizli.txt", "/..%2fgizli.txt"):
+        assert "sır" not in goreli_istemci.get(yol).text, yol

@@ -8,18 +8,22 @@ import CsvIndir from '../bilesenler/CsvIndir'
 import KaynakOnerileri from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
 import Onay from '../bilesenler/Onay'
+import SorguHatasi from '../bilesenler/SorguHatasi'
 // Recharts ~400 KB. Panel ve diğer sayfalar bunu indirmesin diye
 // yalnızca bu sayfa açıldığında yüklenir (kod bölme).
 const FiyatGrafigi = lazy(() => import('../bilesenler/FiyatGrafigi'))
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import YorumKarti from '../bilesenler/YorumKarti'
 import { goreliZaman, tl } from '../yardimcilar/bicim'
+import { bulunamadiMi } from '../yardimcilar/hataDurumu'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
 
 export default function IzlemeDetay() {
   const { id } = useParams()
   const izlemeId = Number(id)
-  const { data: izleme, isLoading } = useIzleme(izlemeId)
+  const {
+    data: izleme, isLoading, isError, error, refetch, isFetching,
+  } = useIzleme(izlemeId)
   const guncelle = useIzlemeGuncelle(izlemeId)
   const sil = useIzlemeSil()
   const navigate = useNavigate()
@@ -27,6 +31,18 @@ export default function IzlemeDetay() {
   const [silOnay, setSilOnay] = useState(false)
 
   if (isLoading) return <p className="text-sm text-slate-500">Yükleniyor…</p>
+  // 404 ile diğer hatalar AYRI: eskiden 500/ağ hatası da "İzleme
+  // bulunamadı" diyordu — kullanıcı ürününün silindiğini sanıyordu.
+  if (!izleme && isError && !bulunamadiMi(error)) {
+    return (
+      <SorguHatasi
+        hata={error}
+        onTekrar={() => void refetch()}
+        bekliyor={isFetching}
+        baslik="Ürün yüklenemedi."
+      />
+    )
+  }
   if (!izleme) return <p className="text-sm text-slate-500">İzleme bulunamadı.</p>
 
   const { urun } = izleme

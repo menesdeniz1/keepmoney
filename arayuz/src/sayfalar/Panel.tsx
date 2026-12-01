@@ -14,6 +14,7 @@ import IlkAcilisRehberi from '../bilesenler/IlkAcilisRehberi'
 import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
 import ListeKontrol from '../bilesenler/ListeKontrol'
+import SorguHatasi from '../bilesenler/SorguHatasi'
 import UstKutucuklar from '../bilesenler/UstKutucuklar'
 import { useGenisEkran } from '../yardimcilar/genisEkran'
 import { efektifGorunum, gorunumBaslangici, GORUNUM_ANAHTARI, type GorunumTercihi } from '../yardimcilar/gorunum'
@@ -32,7 +33,9 @@ import { izlemeleriSuz, SUZGEC_BOS, suzgecBosMu, type SuzgecDurumu } from '../ya
 const TABLO_ESIGI_PX = 768
 
 export default function Panel() {
-  const { data: izlemeler, isLoading } = useIzlemeler()
+  const {
+    data: izlemeler, isLoading, isError, error, refetch, isFetching,
+  } = useIzlemeler()
   // BACKLOG C1: "son değişim" sıralaması kıvılcım verisine bakıyor. Aynı
   // queryKey olduğu için IzlemeKarti'nin kendi çağrısıyla TEKİLLEŞTİRİLİR
   // (kancalar.ts) — burada ikinci bir HTTP isteği AÇILMAZ.
@@ -177,7 +180,9 @@ export default function Panel() {
         className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-4
                    sm:flex-row dark:border-slate-800 dark:bg-slate-900"
       >
+        <label htmlFor="izleme-url" className="sr-only">Ürün linki</label>
         <input
+          id="izleme-url"
           ref={urlKutusu}
           type="url"
           required
@@ -187,9 +192,15 @@ export default function Panel() {
           className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm
                      dark:border-slate-700 dark:bg-slate-950"
         />
+        <label htmlFor="izleme-hedef" className="sr-only">Hedef fiyat (isteğe bağlı)</label>
+        {/* `step="0.01"`: varsayılan adım 1'di, kuruşlu değer (1299.90)
+            girilince tarayıcı formu göndermiyordu. */}
         <input
+          id="izleme-hedef"
           type="number"
           min="1"
+          step="0.01"
+          inputMode="decimal"
           value={hedef}
           onChange={(e) => setHedef(e.target.value)}
           placeholder="Hedef ₺ (isteğe bağlı)"
@@ -235,6 +246,15 @@ export default function Panel() {
       )}
 
       {isLoading && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+
+      {isError && (
+        <SorguHatasi
+          hata={error}
+          onTekrar={() => void refetch()}
+          bekliyor={isFetching}
+          baslik="Takip listesi yüklenemedi."
+        />
+      )}
 
       {rehberGorunur && <IlkAcilisRehberi onOrnekLink={ornekLinkiKullan} />}
 

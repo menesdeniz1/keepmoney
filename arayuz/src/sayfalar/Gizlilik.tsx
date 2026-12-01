@@ -80,8 +80,9 @@ export default function Gizlilik() {
             bildirim geçmişin kalıcı olarak silinir. Geri alınamaz.
           </li>
           <li>
-            <strong>Düzeltme:</strong> Ürün adlarını ve tüm uyarı ayarlarını
-            arayüzden istediğin zaman değiştirebilirsin.
+            <strong>Düzeltme:</strong> Ürünlerin hedef fiyat, yüzde düşüş
+            ve yeniden kurma ayarlarını ürün sayfasından, setlerinin
+            bütçesini Setler sayfasından istediğin zaman değiştirebilirsin.
           </li>
         </ul>
       </Bolum>

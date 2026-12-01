@@ -48,6 +48,13 @@ ENGEL_YAPISAL = [
     "validatecaptcha",             # Amazon — yol öneki siteye göre değişiyor
     "captcha-delivery.com",        # DataDome (Trendyol vb.)
     "/cdn-cgi/challenge-platform",  # Cloudflare
+]
+
+# ZAYIF yapısal imzalar — TEK BAŞINA engel sayılmaz. Gömülü reCAPTCHA normal
+# ürün sayfalarında da bulunur (bülten/yorum formu); imzayı mutlak saymak,
+# fiyatı JSON-LD'de duran sağlam bir sayfayı "engelli" yapıp fiyatını hiç
+# okutmuyordu. Bu imza ancak sayfadan fiyat ÇIKARILAMIYORSA engel sayılır.
+ENGEL_YAPISAL_ZAYIF = [
     "g-recaptcha",                 # Google reCAPTCHA gömülü
 ]
 
@@ -107,8 +114,10 @@ class Cikarim:
     yorum_sayisi: int | None = None
     engelli: bool = False
     olu: bool = False
-    # Fiyat yok AMA sayfa sağlam: ürün tükenmiş. Ayıklayıcı arızasından
-    # ayrılması şart — biri düzeltilecek hata, diğeri söylenecek olgu.
+    # Sayfa sağlam AMA ürün tükenmiş: ya fiyat yok ve stok sinyali var, ya da
+    # fiyat var ama ana ürünün JSON-LD beyanı açıkça "stokta yok" (bkz.
+    # `cikar`). Ayıklayıcı arızasından ayrılması şart — biri düzeltilecek
+    # hata, diğeri söylenecek olgu.
     stok_yok: bool = False
     # Toplayıcı sayfalarında pazar derinliği (bkz. pazar_ayikla).
     satici_adi: str | None = None
@@ -123,16 +132,145 @@ def _corba(html: str) -> BeautifulSoup:
         return BeautifulSoup(html, "html.parser")
 
 
-def _ld_dugumler(dugum):
-    """JSON-LD ağacında gezinir: listeler, @graph, iç içe yapılar."""
+def _ld_dugumler(dugum, liste_atla: bool = False):
+    """JSON-LD ağacında gezinir: listeler, @graph, iç içe yapılar.
+
+    `liste_atla`: ItemList düğümlerine ve `itemListElement` dalına girilmez.
+    Fiyat/stok için gerekli — "önerilen ürünler" listesindeki ürünler ana
+    ürün değildir (bkz. `_ld_ana_urun`).
+    """
     if isinstance(dugum, list):
         for x in dugum:
-            yield from _ld_dugumler(x)
+            yield from _ld_dugumler(x, liste_atla)
     elif isinstance(dugum, dict):
+        if liste_atla and _ld_tip_mi(dugum, ("ItemList",)):
+            return
         yield dugum
         for anahtar in _LD_DALLAR:
+            if liste_atla and anahtar == "itemListElement":
+                continue
             if anahtar in dugum:
-                yield from _ld_dugumler(dugum[anahtar])
+                yield from _ld_dugumler(dugum[anahtar], liste_atla)
+
+
+def _ld_tip_mi(obj: dict, adlar: tuple[str, ...]) -> bool:
+    """`@type` (dize ya da liste; 'schema:Product', 'https://schema.org/Product'
+    biçimleri dahil) verilen adlardan birini taşıyor mu?"""
+    tip = obj.get("@type")
+    tipler = tip if isinstance(tip, list) else [tip]
+    for t in tipler:
+        ad = str(t or "").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        if ad in adlar:
+            return True
+    return False
+
+
+def _ld_urun_fiyati(urun: dict) -> float | None:
+    """Product düğümünün kendi fiyatı, yoksa `offers` alt ağacındaki ilk fiyat."""
+    v = _ld_fiyat(urun)
+    if v:
+        return v
+    for teklif in _ld_dugumler(urun.get("offers"), liste_atla=True):
+        v = _ld_fiyat(teklif)
+        if v:
+            return v
+    return None
+
+
+def _ld_ana_urun(bloklar: list) -> tuple[dict | None, float | None]:
+    """Sayfanın ANA ürünü: ItemList dışındaki ilk Product/ProductGroup düğümü.
+
+    Belge sırasındaki ilk fiyatlı düğümü almak yanlıştı: "önerilen ürünler"
+    ItemList'i ana Product'tan önce gelirse listedeki 99 TL'lik kablo,
+    45.999 TL'lik ekran kartının fiyatı diye EN YÜKSEK güvenle okunuyordu.
+
+    Fiyatı olan ilk ürün tercih edilir; hiçbirinde fiyat yoksa fiyatsız ilk
+    ürün döner (stok beyanı için). Dönüş: (düğüm, fiyat).
+    """
+    fiyatsiz = None
+    for blok in bloklar:
+        for obj in _ld_dugumler(blok, liste_atla=True):
+            if not _ld_tip_mi(obj, ("Product", "ProductGroup")):
+                continue
+            v = _ld_urun_fiyati(obj)
+            if v:
+                return obj, v
+            if fiyatsiz is None:
+                fiyatsiz = obj
+    return fiyatsiz, None
+
+
+def _ld_ana_urun_tukendi(bloklar: list) -> bool:
+    """Ana ürünün JSON-LD stok beyanı AÇIKÇA "yok" mu?
+
+    Yalnızca ana ürünün (ItemList dışı) kendisine ve teklif ağacına bakılır;
+    beyan edilen HER stok durumu tükenmiş olmalı. Varyantlı üründe tek bir
+    varyant tükenmişken ürünü "stokta yok" saymak, satılan ürünün fiyatını
+    kaydetmemize engel olurdu.
+
+    Fiyat taşıyıp stok beyanı OLMAYAN bir teklif de "tükendi" sayılmaz:
+    beyansız teklif satılıyor olabilir; susmayı "yok" diye okumak, satılan
+    ürünün fiyatını atmak olurdu.
+    """
+    urun, _ = _ld_ana_urun(bloklar)
+    if urun is None:
+        return False
+    durumlar = []
+    for obj in [urun, *_ld_dugumler(urun.get("offers"), liste_atla=True)]:
+        durum = str(obj.get("availability") or "").lower()
+        if durum:
+            durumlar.append(durum)
+        elif obj is not urun and _ld_fiyat(obj):
+            return False
+    return bool(durumlar) and all(
+        any(iz in d for iz in STOK_YOK_SCHEMA) for d in durumlar)
+
+
+def _secici_parcala(secici: str) -> list[str]:
+    """Virgüllü seçici listesini EN ÜST DÜZEY virgüllerden böler.
+
+    Parantez/köşeli parantez ve tırnak içindeki virgüller bölünmez:
+    `:is(a, b)`, `[data-x="a,b"]`.
+    """
+    parcalar: list[str] = []
+    derinlik = 0
+    tirnak = ""
+    bas = 0
+    for i, ch in enumerate(secici):
+        if tirnak:
+            if ch == tirnak and secici[i - 1] != "\\":
+                tirnak = ""
+        elif ch in "\"'":
+            tirnak = ch
+        elif ch in "([":
+            derinlik += 1
+        elif ch in ")]":
+            derinlik = max(0, derinlik - 1)
+        elif ch == "," and derinlik == 0:
+            parcalar.append(secici[bas:i].strip())
+            bas = i + 1
+    parcalar.append(secici[bas:].strip())
+    return [p for p in parcalar if p]
+
+
+def _sirali_sec(kok, secici: str):
+    """Seçici listesinin parçalarını SIRAYLA dener; her parça için eşleşen
+    elemanları üretir. Geçersiz parça atlanır, zinciri kesmez.
+
+    Neden: `select("a, b")` BELGE sırasıyla döner; kural dosyalarındaki
+    "sıra önemli: en dar kapsayıcı önce" varsayımı ancak böyle tutar.
+    """
+    for parca in _secici_parcala(secici):
+        try:
+            bulunan = kok.select(parca)
+        except Exception:
+            continue
+        yield from bulunan
+
+
+def _sirali_ilk(kok, secici: str):
+    """Seçici listesinde, parça sırasına göre eşleşen ilk eleman."""
+    return next(_sirali_sec(kok, secici), None)
 
 
 def _ld_bloklari(corba: BeautifulSoup) -> list:
@@ -172,11 +310,18 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
     corba = _corba(html)
 
     # 1) JSON-LD — sitenin kendi yapılandırılmış verisi.
-    # Kapı bilerek geniş: fiyat çoğu zaman Product'ın KENDİSİNDE değil, onun
-    # `offers` alt düğümündedir ve o düğümün @type'ı çoğu sitede boştur.
-    # Yanlış düğüm yakalama riskini para birimi kontrolü (_ld_fiyat) kapatır.
-    for blok in _ld_bloklari(corba):
-        for obj in _ld_dugumler(blok):
+    # ÖNCE ana ürün (ItemList dışındaki Product/ProductGroup) — bkz.
+    # `_ld_ana_urun`. Bulunamazsa kapı bilerek geniş: fiyat çoğu zaman
+    # Product'ın KENDİSİNDE değil, onun `offers` alt düğümündedir ve o
+    # düğümün @type'ı çoğu sitede boştur. Yanlış düğüm yakalama riskini para
+    # birimi kontrolü (_ld_fiyat) kapatır; ItemList altındaki ürünler (öneri
+    # listeleri) fiyat için hiç kullanılmaz.
+    bloklar = _ld_bloklari(corba)
+    _urun, v = _ld_ana_urun(bloklar)
+    if v:
+        return v, "json-ld"
+    for blok in bloklar:
+        for obj in _ld_dugumler(blok, liste_atla=True):
             tip = str(obj.get("@type") or "")
             fiyatli = "price" in obj or "lowPrice" in obj
             if "Product" in tip or "Offer" in tip or "offers" in obj or fiyatli:
@@ -184,10 +329,11 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
                 if v:
                     return v, "json-ld"
 
-    # 2) Siteye özel + genel CSS seçiciler
+    # 2) Siteye özel + genel CSS seçiciler. Virgüllü listede parçalar SIRAYLA
+    # denenir (bkz. `_sirali_sec`); her parçada en fazla 5 eleman.
     seciciler = []
     if site_cfg.get("fiyat_secici"):
-        seciciler.append(site_cfg["fiyat_secici"])
+        seciciler += _secici_parcala(site_cfg["fiyat_secici"])
     seciciler += GENEL_SECICILER
     for secici in seciciler:
         try:
@@ -214,7 +360,7 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
     # docstring'i): fiyatsız sayfada yanlış fiyat okumaktansa "yok" demek doğru.
     kapsam_secici = site_cfg.get("metin_alani")
     if kapsam_secici:
-        kapsam = corba.select_one(kapsam_secici)
+        kapsam = _sirali_ilk(corba, kapsam_secici)
         if kapsam is None:
             return None, "yok"
     else:
@@ -248,8 +394,19 @@ def puan_ayikla(html: str) -> tuple[float | None, int | None]:
                 puan = float(str(agg.get("ratingValue")).replace(",", "."))
             except (TypeError, ValueError):
                 pass
-            # 5'lik sisteme normalize et (bazı siteler 100 üzerinden verir)
-            if puan is not None and puan > 5:
+            # 5'lik sisteme normalize et. `bestRating` varsa ölçek odur
+            # (10'luk ölçekte 8.6 eskiden 0.43 oluyordu); yoksa bazı siteler
+            # 100 üzerinden verir.
+            en_iyi = None
+            try:
+                en_iyi = float(str(agg.get("bestRating")).replace(",", "."))
+            except (TypeError, ValueError):
+                pass
+            if puan is not None and en_iyi and en_iyi > 0:
+                puan = puan * 5 / en_iyi
+                if not 0 <= puan <= 5:
+                    puan = None
+            elif puan is not None and puan > 5:
                 puan = puan / 20 if puan <= 100 else None
 
             sayi = None
@@ -295,12 +452,12 @@ def baslik_ayikla(html: str, site_cfg: dict | None = None) -> str | None:
 
     secici = (site_cfg or {}).get("baslik_secici")
     if secici:
-        try:
-            el = corba.select_one(secici)
-            if el and el.get_text(strip=True):
+        # Virgüllü listede parçalar sırayla; her parçanın ilk eşleşmesi.
+        # Geçersiz parça atlanır — zinciri kesmesin.
+        for parca in _secici_parcala(secici):
+            el = _guvenli_sec(corba, parca)
+            if el is not None and el.get_text(strip=True):
                 return _baslik_temizle(el.get_text(" ", strip=True))
-        except Exception:
-            pass                      # geçersiz seçici zinciri kesmesin
 
     og = corba.select_one('meta[property="og:title"]')
     if og and og.get("content"):
@@ -333,8 +490,30 @@ def _baslik_temizle(t: str) -> str:
     return " ".join(t.split()).strip()[:120]
 
 
-def engel_mi(html: str) -> bool:
-    """Bot koruması / captcha sayfası mı?"""
+def engel_mi(html: str, *, site_cfg: dict | None = None) -> bool:
+    """Bot koruması / captcha sayfası mı?
+
+    `site_cfg` verilirse zayıf imza kontrolündeki fiyat denemesi o kuralla
+    yapılır: fiyatı yalnızca `fiyat_secici` ile okunan (JSON-LD'si olmayan)
+    bir sayfada gömülü reCAPTCHA varsa, kural olmadan fiyat bulunamaz ve
+    sağlam sayfa yine "engelli" sayılırdı.
+    """
+    if not html:
+        return False
+    if guclu_engel_mi(html):
+        return True
+    # Zayıf imza (gömülü reCAPTCHA) ancak fiyat ÇIKARILAMIYORSA engeldir.
+    # Regex basamağı sayılmaz: gövdede rastgele bir "… TL" geçmesi sayfanın
+    # ürün sayfası olduğunu kanıtlamaz.
+    if zayif_engel_izi_var_mi(html):
+        fiyat, guven = fiyat_ayikla(html, site_cfg)
+        return fiyat is None or guven == "regex"
+    return False
+
+
+def guclu_engel_mi(html: str) -> bool:
+    """Tek başına engel sayılan imzalar: güçlü yapısal imzalar ve
+    başlık/gövde metnindeki engel izleri. Zayıf imzalar HARİÇ."""
     if not html:
         return False
     # Yapısal imza ÖNCE: ucuz (ayrıştırma yok) ve dile bağlı değil.
@@ -347,6 +526,13 @@ def engel_mi(html: str) -> bool:
         return True
     govde = corba.get_text(" ", strip=True)[:3000].lower()
     return any(iz in govde for iz in ENGEL_IZLERI)
+
+
+def zayif_engel_izi_var_mi(html: str) -> bool:
+    """Tek başına engel SAYILMAYAN imza (gömülü reCAPTCHA) var mı?
+    Ne anlama geldiğine çağıran karar verir (bkz. `engel_mi`, toplayıcı)."""
+    ham = (html or "").lower()
+    return any(iz in ham for iz in ENGEL_YAPISAL_ZAYIF)
 
 
 def olu_mu(html: str, http_kodu: int | None = None) -> bool:
@@ -410,10 +596,8 @@ def pazar_ayikla(html: str,
 
 
 def _guvenli_sec(corba, secici: str):
-    try:
-        return corba.select_one(secici)
-    except Exception:
-        return None
+    """Seçici listesinde parça sırasına göre ilk eşleşme; geçersizse None."""
+    return _sirali_ilk(corba, secici)
 
 
 def _satir_fiyati(satir, fiyat_secici: str | None) -> float | None:
@@ -462,7 +646,7 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
     kapsam_secici = site_cfg.get("metin_alani")
     if not kapsam_secici:
         return False
-    kapsam = corba.select_one(kapsam_secici)
+    kapsam = _sirali_ilk(corba, kapsam_secici)
     if kapsam is None:
         return False
     metin = kapsam.get_text(" ", strip=True).lower()
@@ -474,15 +658,23 @@ def cikar(html: str, site_cfg: dict | None = None,
     """Tek geçişte her şeyi çıkarır. Tarama worker'ının çağırdığı fonksiyon."""
     if olu_mu(html, http_kodu):
         return Cikarim(olu=True, baslik=baslik_ayikla(html, site_cfg))
-    if engel_mi(html):
+    if engel_mi(html, site_cfg=site_cfg):
         return Cikarim(engelli=True)
 
     fiyat, guven = fiyat_ayikla(html, site_cfg)
     puan, yorum = puan_ayikla(html)
     satici, satici_sayisi, ikinci = pazar_ayikla(html, site_cfg)
+    # Fiyat yoksa tüm stok sinyallerine bakılır (bkz. `stok_yok_mu`). Fiyat
+    # VARSA yalnızca ana ürünün JSON-LD'deki AÇIK beyanı kazanır: sitenin
+    # kendisi "OutOfStock" diyorsa sayfada duran fiyat satın alınabilir bir
+    # fiyat değildir. Serbest metin ve mikroveri bu durumda yok sayılır.
+    if fiyat is None:
+        stok_yok = stok_yok_mu(html, site_cfg)
+    else:
+        stok_yok = _ld_ana_urun_tukendi(_ld_bloklari(_corba(html)))
     return Cikarim(fiyat=fiyat, guven=guven,
                    baslik=baslik_ayikla(html, site_cfg),
                    puan=puan, yorum_sayisi=yorum,
-                   stok_yok=fiyat is None and stok_yok_mu(html, site_cfg),
+                   stok_yok=stok_yok,
                    satici_adi=satici, satici_sayisi=satici_sayisi,
                    ikinci_fiyat=ikinci)

@@ -226,20 +226,25 @@ async def test_tur_basina_limit(db):
 
 def test_urun_adindaki_markdown_kacirilir(db):
     """Ürün adı KAZINMIŞ HTML'den gelir — saldırganın kontrolünde.
-    Kaçırılmazsa mağaza sayfası bot mesajına kimlik avı köprüsü sokabilir."""
-    w = izleme(db, urun(db, "[BEDAVA](https://kotu.site) *ürün*", fiyat=100))
+    Kaçırılmazsa mağaza sayfası bot mesajına kimlik avı köprüsü sokabilir.
+
+    Ad kartta KALIN yazılıyor: v1 kalının içinde kaçış işlemez, bu yüzden
+    metinde ters bölü aramak yetmez — Telegram'ın göreceği sonuca bakılır."""
+    ad = "[BEDAVA](https://kotu.site) *ürün*"
+    w = izleme(db, urun(db, ad, fiyat=100))
     metin = kartlar.urun_karti(w, None, "yorum")
-    assert "\\[BEDAVA\\]" in metin
-    assert "\\*ürün\\*" in metin
-    # Ham köprü sözdizimi kalmamalı
-    assert "[BEDAVA](https://kotu.site)" not in metin
+    duz, varliklar = _telegram_md1_coz(metin)       # hata = gönderilemez
+    assert not [v for v in varliklar if v[0] == "baglanti"]
+    assert duz.split("\n", 1)[0] == ad, "ad ekranda değişmiş görünüyor"
 
 
 def test_liste_metninde_de_kacirilir(db):
-    w = izleme(db, urun(db, "Ürün `kod` _italik_", fiyat=100))
+    ad = "Ürün `kod` _italik_ [x] *y*"
+    w = izleme(db, urun(db, ad, fiyat=100))
     metin = kartlar.liste_metni([w])
-    assert "\\`kod\\`" in metin
-    assert "\\_italik\\_" in metin
+    duz, varliklar = _telegram_md1_coz(metin)
+    assert not [v for v in varliklar if v[0] in ("italik", "kod", "baglanti")]
+    assert f"• {ad} — " in duz, "ad ekranda değişmiş görünüyor"
 
 
 def test_md_kacir_tum_ozel_karakterleri_kapsar():
@@ -758,3 +763,395 @@ async def test_basarili_gonderim_sayaci_ARTIRMIYOR(db):
     uyari = db.query(Alert).one()
     assert uyari.telegram_gonderildi is True
     assert uyari.telegram_deneme == 0
+
+
+# ── Kart başlıkları ve dış veri: Telegram v1 ile ekranda AYNI ─────
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): kart başlıkları `md_kacir` çıktısını kalının
+# İÇİNE koyuyordu. Adında `_` olan ürün ekranda ters bölüyle görünüyor,
+# adında `*` olan ürünün kartı ise "can't parse entities" ile HİÇ
+# gönderilemiyordu. E-posta ve kazınmış satıcı adı da kaçışsızdı:
+# `ali_veli@x.com` ile bağlanan kullanıcıya onay mesajı gidemiyordu.
+
+_KOTU_ADLAR = [
+    "Kingston_Fury Beast",
+    "Ürün *yıldızlı* [16GB] `x`",
+    "[BEDAVA](https://kotu.example)",
+    "*",
+    "a\\_b",
+]
+
+
+def _v1_temiz(metin: str) -> tuple[str, list[tuple]]:
+    """v1 ile ayrıştırır; köprü ya da kalın dışı biçim üretmediğini doğrular."""
+    duz, varliklar = _telegram_md1_coz(metin)   # ayrıştırma hatası = kırmızı
+    assert not [v for v in varliklar if v[0] in ("italik", "kod", "baglanti")], (
+        "dış veri biçim/köprü üretti")
+    return duz, varliklar
+
+
+@pytest.mark.parametrize("ad", _KOTU_ADLAR)
+def test_urun_karti_basligi_v1_ile_ozgun_ad(ad):
+    urun_ = _SahteUrun([], ad=ad)
+    duz, _ = _v1_temiz(kartlar.urun_karti(_SahteIzleme(urun_), None, "yorum"))
+    assert duz.split("\n", 1)[0] == ad
+
+
+@pytest.mark.parametrize("ad", _KOTU_ADLAR)
+def test_eklendi_metni_basligi_v1_ile_ozgun_ad(ad):
+    duz, _ = _v1_temiz(kartlar.eklendi_metni(_SahteIzleme(_SahteUrun([], ad=ad)), None))
+    assert duz.split("\n", 1)[0] == f"✅ Takibe alındı: {ad}"
+
+
+@pytest.mark.parametrize("ad", _KOTU_ADLAR)
+def test_hedef_kondu_metni_basligi_v1_ile_ozgun_ad(ad):
+    duz, _ = _v1_temiz(kartlar.hedef_kondu_metni(
+        _SahteIzleme(_SahteUrun([], ad=ad)), 100))
+    assert duz.split("\n", 1)[0] == f"🎯 {ad}"
+
+
+def test_kart_basligi_kalin_kaliyor():
+    _, varliklar = _v1_temiz(kartlar.urun_karti(
+        _SahteIzleme(_SahteUrun([], ad="Kingston_Fury")), None, "yorum"))
+    assert ("kalin", "Kingston_Fury") in varliklar
+
+
+def test_kart_basligi_kirpma_korunur():
+    ad = "A_" * 100
+    duz, _ = _v1_temiz(kartlar.urun_karti(
+        _SahteIzleme(_SahteUrun([], ad=ad)), None, "yorum"))
+    baslik = duz.split("\n", 1)[0]
+    assert baslik == ad[:59] + "…"
+
+
+@pytest.mark.parametrize("satici", ["Kingston_Store", "Satıcı_[Mağaza] *ucuz*",
+                                    "[tıkla](https://kotu.example)"])
+def test_urun_kartinda_satici_v1_ile_ozgun(satici):
+    urun_ = _SahteUrun([], ad="Ürün")
+    urun_.guncel_satici = satici
+    duz, _ = _v1_temiz(kartlar.urun_karti(_SahteIzleme(urun_), None, "yorum"))
+    assert f"  ·  {satici}" in duz
+
+
+@pytest.mark.parametrize("eposta", ["ali_veli@x.com", "a*b@x.com", "[a]@x.com"])
+def test_baglama_ve_karsilama_epostasi_v1_ile_ozgun(eposta):
+    for metin in (kartlar.baglama_basarili(eposta),
+                  kartlar.karsilama(True, eposta)):
+        duz, _ = _v1_temiz(metin)
+        assert eposta in duz
+
+
+def test_karsilama_ve_baglama_metinleri_v1_ile_gecerli():
+    for metin in (kartlar.karsilama(False), kartlar.baglama_basarisiz(),
+                  kartlar.YARDIM):
+        _telegram_md1_coz(metin)
+
+
+@pytest.mark.parametrize("metin", ["inf", "1e400", "nan", "9" * 400])
+def test_sonsuz_hedef_kabul_edilmez(metin):
+    """`float()` "inf"/"nan" ve taşan sayıyı kabul ediyor — hedef olamaz."""
+    assert kartlar.sayi_coz(metin) is None
+    assert kartlar.link_ve_hedef(f"https://magaza.com/u {metin}")[1] is None
+
+
+# ── Grup sohbeti: bot YALNIZCA özel sohbette çalışır ──────────────
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): `/start <token>` grupta da hesabı bağlıyordu
+# (kimlik `chat.id` ile çözülüyor); bağlandıktan sonra gruptaki HERKES
+# düğmelerle izleme silebiliyor, `/liste` ile kişisel veriyi görebiliyordu.
+# Testler gerçek dispatcher'dan geçer (filtreler dahil); ağa çıkmayan bir
+# oturum Telegram'a giden istekleri kaydeder.
+
+def _kayit_oturumu():
+    from aiogram.client.session.base import BaseSession
+
+    class _KayitOturumu(BaseSession):
+        def __init__(self):
+            super().__init__()
+            self.istekler: list = []
+
+        async def make_request(self, bot, method, timeout=None):
+            self.istekler.append(method)
+            return True
+
+        async def close(self):
+            pass
+
+        async def stream_content(self, *a, **k):     # pragma: no cover
+            yield b""
+
+    return _KayitOturumu()
+
+
+def _guncelleme(sohbet_turu: str, *, metin: str | None = None,
+                veri: str | None = None):
+    from datetime import UTC, datetime
+
+    from aiogram.types import CallbackQuery, Chat, Message, Update
+    from aiogram.types import User as TgKullanici
+
+    kimse = TgKullanici(id=5, is_bot=False, first_name="x")
+    sohbet = Chat(id=99 if sohbet_turu == "private" else -100, type=sohbet_turu)
+    mesaj = Message(message_id=1, date=datetime.now(UTC), chat=sohbet,
+                    from_user=kimse, text=metin or "kart")
+    if veri is None:
+        return Update(update_id=1, message=mesaj)
+    return Update(update_id=1, callback_query=CallbackQuery(
+        id="1", from_user=kimse, chat_instance="c", data=veri, message=mesaj))
+
+
+@pytest.fixture
+def bot_ortami(motor, monkeypatch):
+    """Dispatcher + kayıt oturumu; handler'lar test DB'sini kullanır ve hangi
+    servis çağrılarının yapıldığı kaydedilir."""
+    from aiogram import Bot
+
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    cagrilar: list[str] = []
+    for ad in ("telegram_dogrula", "chat_id_ile"):
+        asil = getattr(uygulama.kullanici_svc, ad)
+
+        def sarmal(*a, _asil=asil, _ad=ad, **k):
+            cagrilar.append(_ad)
+            return _asil(*a, **k)
+
+        monkeypatch.setattr(uygulama.kullanici_svc, ad, sarmal)
+    oturum = _kayit_oturumu()
+    bot = Bot(token="42:TEST", session=oturum)
+    return uygulama.dp, bot, oturum, cagrilar
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tur", ["group", "supergroup"])
+@pytest.mark.parametrize("metin", ["/start abc123", "/start"])
+async def test_grupta_baglama_yapilmaz_ozel_sohbet_istenir(bot_ortami, tur, metin):
+    dp, bot, oturum, cagrilar = bot_ortami
+    await dp.feed_update(bot, _guncelleme(tur, metin=metin))
+    assert "telegram_dogrula" not in cagrilar, "grupta bağlama denendi"
+    assert len(oturum.istekler) == 1
+    assert "özel sohbet" in oturum.istekler[0].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("metin", ["/liste", "/durum", "/yardim", "kart",
+                                   "https://magaza.com/u"])
+async def test_grupta_mesajlar_islenmez(bot_ortami, metin):
+    dp, bot, oturum, cagrilar = bot_ortami
+    await dp.feed_update(bot, _guncelleme("group", metin=metin))
+    assert cagrilar == [], "grupta hesap çözüldü"
+    assert oturum.istekler == [], "grupta yanıt verildi"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("veri", ["sl:1", "hs:1:100", "ss:1:7", "yz:1:15",
+                                  "dr:1", "hd:1", "he:1"])
+async def test_grupta_dugmeler_islenmez(bot_ortami, veri):
+    from aiogram.methods import AnswerCallbackQuery
+
+    dp, bot, oturum, cagrilar = bot_ortami
+    await dp.feed_update(bot, _guncelleme("group", veri=veri))
+    assert cagrilar == [], "grupta düğme işlendi"
+    # Dönen çark kalmasın diye düğmeye kısa bir ret yanıtı verilir.
+    assert [type(i) for i in oturum.istekler] == [AnswerCallbackQuery]
+
+
+@pytest.mark.asyncio
+async def test_ozel_sohbette_isleyiciler_calisir(bot_ortami):
+    """Kontrol: filtre her şeyi kesmiyor."""
+    dp, bot, oturum, cagrilar = bot_ortami
+    await dp.feed_update(bot, _guncelleme("private", metin="/liste"))
+    assert cagrilar == ["chat_id_ile"]
+    assert len(oturum.istekler) == 1
+
+
+# ── Düğme verisi: sınır değerler handler'ı çökertmesin ───────────
+#
+# ÖLÇÜLDÜ (düzeltmeden önce): `float("inf")`/"nan"/negatif hedef kabul
+# ediliyordu; `ss:<id>:99999999999` `timedelta` taşmasıyla handler'ı
+# çökertiyordu. Düğme verisi istemciden gelir — elle üretilebilir.
+
+def _sahte_cb(veri: str):
+    from types import SimpleNamespace
+
+    cevaplar: list[tuple[str | None, bool]] = []
+
+    async def cevapla(text=None, show_alert=False):
+        cevaplar.append((text, show_alert))
+
+    cb = SimpleNamespace(data=veri, answer=cevapla,
+                         message=SimpleNamespace(chat=SimpleNamespace(id="99")))
+    return cb, cevaplar
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_ek, kuyruk", [
+    ("hs", "inf"), ("hs", "nan"), ("hs", "-5"), ("hs", "0"), ("hs", "1e400"),
+    ("hs", "abc"), ("ss", "-1"), ("ss", "0"), ("ss", "1.5"), ("ss", "abc"),
+    ("yz", "-15"), ("yz", "0"), ("yz", "15.5"), ("yz", "nan"),
+])
+async def test_gecersiz_dugme_degeri_reddedilir(motor, db, monkeypatch, on_ek, kuyruk):
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    w = izleme(db, urun(db, "Ürün", fiyat=1000), hedef=500)
+    cb, cevaplar = _sahte_cb(f"{on_ek}:{w.id}:{kuyruk}")
+    isleyici = {"hs": uygulama.hedef_secildi, "ss": uygulama.sustur,
+                "yz": uygulama.yuzde_dususu}[on_ek]
+
+    await isleyici(cb)
+
+    assert cevaplar == [(uygulama.GECERSIZ_DEGER, True)]
+    db.expire_all()
+    w2 = db.query(Watch).filter(Watch.id == w.id).one()
+    assert (w2.hedef_fiyat, w2.sustur_bitis, w2.dusus_yuzdesi) == (500, None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("veri", ["sl:abc", "dr:-1", "hd:", "he:x", "hs:1"])
+async def test_bozuk_dugme_kimligi_reddedilir(motor, monkeypatch, veri):
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    cb, cevaplar = _sahte_cb(veri)
+    isleyici = {"sl": uygulama.sil, "dr": uygulama.duraklat,
+                "hd": uygulama.hedef_menusu, "he": uygulama.hedef_elle,
+                "hs": uygulama.hedef_secildi}[veri[:2]]
+    await isleyici(cb)
+    assert cevaplar == [(uygulama.GECERSIZ_DEGER, True)]
+
+
+@pytest.mark.asyncio
+async def test_tasan_susturma_handleri_cokertmez(motor, db, monkeypatch):
+    """Ayrıştırılabilen ama servisin kabul edemeyeceği değer: servis
+    istisnası (bugün `timedelta` taşması, servis doğrulaması gelince
+    `IzlemeHatasi`) kullanıcıya "geçersiz değer" olarak döner."""
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    w = izleme(db, urun(db, "Ürün", fiyat=1000))
+    cb, cevaplar = _sahte_cb(f"ss:{w.id}:99999999999")
+    await uygulama.sustur(cb)
+    assert cevaplar == [(uygulama.GECERSIZ_DEGER, True)]
+
+
+@pytest.mark.asyncio
+async def test_servis_dogrulama_hatasi_gecersiz_deger_olarak_doner(
+        motor, db, monkeypatch):
+    """Servis sınır dışı değeri `IzlemeHatasi` ile reddettiğinde kullanıcı
+    "ürün listende yok" gibi YANLIŞ bir sebep görmemeli."""
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+
+    def reddet(*a, **k):
+        raise uygulama.izleme_svc.IzlemeHatasi("dusus_yuzdesi aralık dışı")
+
+    monkeypatch.setattr(uygulama.izleme_svc, "guncelle", reddet)
+    w = izleme(db, urun(db, "Ürün", fiyat=1000))
+    cb, cevaplar = _sahte_cb(f"yz:{w.id}:150")
+    await uygulama.yuzde_dususu(cb)
+    assert cevaplar == [(uygulama.GECERSIZ_DEGER, True)]
+
+    # Gerçekten olmayan izleme ise sebep doğru kalır.
+    cb, cevaplar = _sahte_cb("yz:987654:15")
+    await uygulama.yuzde_dususu(cb)
+    assert cevaplar == [("Bu ürün listende yok", True)]
+
+
+# ── Outbox: gönderilen ikinci kez gitmesin, 429 sayaç yakmasın ────
+
+class _Coktu(BaseException):
+    """Süreç ölümü taklidi — `except Exception` yakalayamaz."""
+
+
+class _IkincideCokenPostaci:
+    def __init__(self):
+        self.gonderilenler: list[tuple[str, str]] = []
+
+    async def gonder(self, chat_id: str, metin: str) -> bool:
+        if self.gonderilenler:
+            raise _Coktu
+        self.gonderilenler.append((chat_id, metin))
+        return True
+
+
+@pytest.mark.asyncio
+async def test_tur_ortasinda_cokme_gonderileni_yeniden_gondermez(db):
+    """ÖLÇÜLDÜ (düzeltmeden önce): commit yalnızca turun sonundaydı; süreç
+    ortada ölünce gönderilmiş uyarılar sonraki turda YENİDEN gidiyordu."""
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="1")
+    db.add(u)
+    db.commit()
+    for i in range(3):
+        db.add(Alert(user_id=u.id, tur="DIP", baslik=f"b{i}", mesaj="m"))
+    db.commit()
+
+    with pytest.raises(_Coktu):
+        await bekleyenleri_gonder(db, _IkincideCokenPostaci())
+    db.rollback()                                   # commit edilmeyen kaybolur
+
+    gonderilen = db.query(Alert).filter(Alert.telegram_gonderildi.is_(True)).count()
+    assert gonderilen == 1, "gönderilmiş uyarı kalıcılaşmadı — yeniden gidecek"
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 2
+
+
+class _SahteBot:
+    """`AiogramPostaci`nin gördüğü Telegram: 429 döndürür."""
+
+    def __init__(self, retry_after: int = 30):
+        self.retry_after = retry_after
+        self.denemeler = 0
+
+    async def send_message(self, chat_id, metin, parse_mode=None):
+        from aiogram.exceptions import TelegramRetryAfter
+        from aiogram.methods import SendMessage
+
+        self.denemeler += 1
+        raise TelegramRetryAfter(
+            method=SendMessage(chat_id=chat_id, text=metin),
+            message="Too Many Requests", retry_after=self.retry_after)
+
+
+@pytest.mark.asyncio
+async def test_hiz_siniri_deneme_sayacini_artirmaz_ve_turu_durdurur(db):
+    """ÖLÇÜLDÜ (düzeltmeden önce): 429 kalıcı hata gibi sayılıyordu; birikmiş
+    uyarılar 5 hız sınırı turunda Telegram'a hiç gitmeden bırakılıyordu."""
+    from keepmoney.bot.gonderici import TELEGRAM_AZAMI_DENEME
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="1")
+    db.add(u)
+    db.commit()
+    for i in range(3):
+        db.add(Alert(user_id=u.id, tur="DIP", baslik=f"b{i}", mesaj="m"))
+    db.commit()
+
+    bot = _SahteBot()
+    postaci = AiogramPostaci(bot)
+    for _ in range(TELEGRAM_AZAMI_DENEME + 1):
+        assert await bekleyenleri_gonder(db, postaci) == 0
+
+    # Tur ilk 429'da durur: kalanlar zorlanmaz.
+    assert bot.denemeler == TELEGRAM_AZAMI_DENEME + 1
+    db.expire_all()
+    uyarilar = db.query(Alert).all()
+    assert all(a.telegram_deneme == 0 for a in uyarilar)
+    assert all(a.telegram_gonderildi is False for a in uyarilar)
+
+    # Sınır kalkınca hepsi gider.
+    assert await bekleyenleri_gonder(db, SahtePostaci()) == 3
+
+
+@pytest.mark.asyncio
+async def test_aiogram_postaci_kalici_hatada_false_doner():
+    """Geriye uyumluluk: 429 dışındaki hata eskisi gibi `False` (sayaç artar)."""
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    class _BozukBot:
+        async def send_message(self, *a, **k):
+            raise RuntimeError("Forbidden: bot was blocked by the user")
+
+    assert await AiogramPostaci(_BozukBot()).gonder("1", "m") is False

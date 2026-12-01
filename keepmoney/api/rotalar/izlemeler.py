@@ -86,6 +86,9 @@ def guncelle(izleme_id: int, istek: semalar.IzlemeGuncelleIstegi,
     try:
         return svc.guncelle(db, k, izleme_id,
                             **istek.model_dump(exclude_unset=True))
+    except svc.GecersizDeger as e:
+        # Kayıt var, değer kurala uymuyor: "bulunamadı" değil, hatalı istek.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except svc.IzlemeHatasi as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 

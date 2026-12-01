@@ -1,4 +1,6 @@
 """Çıkarıcı testleri — gerçek Türk e-ticaret sayfa kalıpları üzerinden."""
+import pytest
+
 from keepmoney.ayikla import (
     baslik_ayikla,
     cikar,
@@ -347,12 +349,28 @@ def test_stok_var_olan_sayfa_stok_yok_sayilmaz():
 
 
 def test_fiyat_bulunursa_stok_yok_ISARETLENMEZ():
-    """Sıralama kasıtlı: bulunan fiyat her zaman kazanır. Yanlış bir 'stokta
-    yok' tespiti, satılan ürünün fiyatını kaydetmemize engel olurdu."""
-    html = sayfa(ld('{"@type":"Product","offers":'
+    """Fiyat bulunduğunda zayıf stok sinyalleri kazanamaz. Yanlış bir 'stokta
+    yok' tespiti, satılan ürünün fiyatını kaydetmemize engel olurdu.
+
+    Varyantlı ürün: tek bir varyant tükenmiş, diğeri satışta → stokta VAR.
+    Ana ürünün TÜM teklifleri tükenmişse durum farklı (bkz.
+    `test_jsonld_stok_yok_beyani_fiyat_olsa_da_isaretlenir`)."""
+    html = sayfa(ld('{"@type":"Product","offers":['
                     '{"availability":"https://schema.org/OutOfStock",'
-                    '"price":"1500.00","priceCurrency":"TRY"}}'))
+                    '"price":"1500.00","priceCurrency":"TRY"},'
+                    '{"availability":"https://schema.org/InStock",'
+                    '"price":"1600.00","priceCurrency":"TRY"}]}'))
     c = cikar(html)
+    assert c.fiyat == 1500.0
+    assert c.stok_yok is False
+
+
+def test_fiyat_bulunursa_serbest_metin_stok_yok_ISARETLEMEZ():
+    """Fiyat varken serbest metin ('tükendi') ve mikroveri yok sayılır."""
+    html = sayfa('<div id="anaKolon"><span class="price">1.500,00 TL</span>'
+                 'Bu renk tükendi</div>'
+                 '<link itemprop="availability" href="https://schema.org/SoldOut">')
+    c = cikar(html, {"metin_alani": "#anaKolon"})
     assert c.fiyat == 1500.0
     assert c.stok_yok is False
 
@@ -423,3 +441,198 @@ def test_cikar_pazar_verisini_tasir():
     assert c.satici_adi == "UcuzSepet"
     assert c.satici_sayisi == 3
     assert c.ikinci_fiyat == 41500.0
+
+
+# ---------- denetim 3. tur regresyonları ----------
+
+# JSON-LD: "Önerilen ürünler" ItemList'i ana Product'tan ÖNCE gelince listedeki
+# ilk fiyat en yüksek güvenle ("json-ld") ana fiyat sanılıyordu.
+ONERI_LISTESI = ('{"@type":"ItemList","itemListElement":[{"@type":"ListItem",'
+                 '"position":1,"item":{"@type":"Product","name":"Kablo",'
+                 '"offers":{"price":"99.00","priceCurrency":"TRY"}}}]}')
+ANA_URUN = ('{"@type":"Product","name":"RTX 5080",'
+            '"offers":{"price":"45999.00","priceCurrency":"TRY"}}')
+
+
+def test_jsonld_oneri_listesi_ana_urunu_golgelemez():
+    html = sayfa(ld(ONERI_LISTESI) + ld(ANA_URUN))
+    assert fiyat_ayikla(html) == (45999.0, "json-ld")
+
+
+def test_jsonld_graph_icindeki_oneri_listesi_atlanir():
+    html = sayfa(ld('{"@graph":[' + ONERI_LISTESI + ',' + ANA_URUN + ']}'))
+    assert fiyat_ayikla(html) == (45999.0, "json-ld")
+
+
+def test_jsonld_ana_urun_oncelikli_tekil_offer_dugumunden():
+    """Kökte tipsiz bir fiyatlı düğüm Product'tan önce gelse de Product kazanır."""
+    html = sayfa(ld('{"@type":"Offer","price":"10.00","priceCurrency":"TRY"}')
+                 + ld(ANA_URUN))
+    assert fiyat_ayikla(html) == (45999.0, "json-ld")
+
+
+def test_jsonld_yalnizca_oneri_listesi_varsa_json_ld_fiyati_yok():
+    """Listedeki ürünler fiyat için hiç kullanılmaz — yanlış ürün fiyatını
+    en yüksek güvenle okumaktansa alt basamaklara düşmek doğru."""
+    html = sayfa(ld(ONERI_LISTESI))
+    _fiyat, guven = fiyat_ayikla(html)
+    assert guven != "json-ld"
+
+
+def test_jsonld_product_group_offers():
+    html = sayfa(ld('{"@type":"ProductGroup","name":"Tişört",'
+                    '"offers":{"@type":"AggregateOffer","lowPrice":"349.90",'
+                    '"priceCurrency":"TRY"}}'))
+    assert fiyat_ayikla(html) == (349.90, "json-ld")
+
+
+# Seçici listesi: virgüllü liste BELGE sırasıyla eşleşiyordu; kural dosyasındaki
+# "en dar kapsayıcı önce" sırası hiçbir şey ifade etmiyordu.
+SIRA_SAYFASI = sayfa('<div id="rel"><span class="b">1.111,00 TL</span></div>'
+                     '<div id="main"><span class="a">22.222,00 TL</span></div>')
+
+
+def test_secici_listesi_sirayla_denenir():
+    kural = {"fiyat_secici": "#main .a, #rel .b"}
+    assert fiyat_ayikla(SIRA_SAYFASI, kural) == (22222.0, "secici")
+
+
+def test_secici_listesi_ilk_parca_tutmazsa_sonrakine_gecer():
+    kural = {"fiyat_secici": "#yok .a, #rel .b"}
+    assert fiyat_ayikla(SIRA_SAYFASI, kural) == (1111.0, "secici")
+
+
+def test_secici_listesi_parantez_ve_nitelik_icindeki_virgulu_bolmez():
+    html = sayfa('<span data-x="a,b" class="z">5.555,00 TL</span>'
+                 '<div id="m"><i class="p">7.777,00 TL</i></div>')
+    kural = {"fiyat_secici": '#m :is(.p, .q), [data-x="a,b"]'}
+    assert fiyat_ayikla(html, kural) == (7777.0, "secici")
+    kural = {"fiyat_secici": '[data-x="a,b"], #m :is(.p, .q)'}
+    assert fiyat_ayikla(html, kural) == (5555.0, "secici")
+
+
+def test_baslik_secici_listesi_sirayla_denenir():
+    html = sayfa('<span class="kisa">Önerilen Ürün Adı Burada</span>'
+                 '<span id="productTitle">Asıl Ürün Adı Burada</span>')
+    ad = baslik_ayikla(html, {"baslik_secici": "#productTitle, .kisa"})
+    assert ad == "Asıl Ürün Adı Burada"
+
+
+def test_metin_alani_listesi_sirayla_denenir():
+    html = sayfa('<div class="genis">Öneri 999,00 TL</div>'
+                 '<div id="dar">Fiyat 8.750,00 TL</div>')
+    assert fiyat_ayikla(html, {"metin_alani": "#dar, .genis"}) == (8750.0, "regex")
+
+
+def test_satici_secici_listesi_sirayla_denenir():
+    kural = dict(TOPLAYICI,
+                 satici_secici="#PL > li:first-child img[alt], img[alt]")
+    html = AKAKCE_SAYFASI.replace(
+        '<span class="pt_v8">38.999,00 TL</span>\n  <ul',
+        '<img alt="Reklam"><span class="pt_v8">38.999,00 TL</span>\n  <ul')
+    ad, _sayi, _ikinci = pazar_ayikla(html, kural)
+    assert ad == "UcuzSepet"
+
+
+# reCAPTCHA: bülten/yorum formunda reCAPTCHA olan NORMAL ürün sayfası engel
+# sayılıyor ve fiyatı hiç okunmuyordu.
+RECAPTCHA_FORMU = ('<script src="https://www.google.com/recaptcha/api.js" async>'
+                   '</script><form id="bulten"><div class="g-recaptcha" '
+                   'data-sitekey="x"></div><button>Abone ol</button></form>')
+
+
+def test_recaptcha_formlu_urun_sayfasi_engel_sayilmaz():
+    html = sayfa(ld(ANA_URUN) + RECAPTCHA_FORMU, baslik="RTX 5080 | Mağaza")
+    assert engel_mi(html) is False
+    c = cikar(html)
+    assert c.engelli is False
+    assert c.fiyat == 45999.0
+
+
+def test_recaptcha_fiyatsiz_sayfa_hala_engel():
+    """Karşı test: fiyat yoksa reCAPTCHA imzası engel kalır."""
+    html = sayfa(RECAPTCHA_FORMU, baslik="Mağaza")
+    assert engel_mi(html) is True
+
+
+def test_guclu_yapisal_imza_fiyat_olsa_da_engel():
+    """Diğer yapısal imzaların davranışı değişmedi: fiyat olsa da engel."""
+    html = sayfa(ld(ANA_URUN)
+                 + '<script src="https://ct.captcha-delivery.com/c.js"></script>')
+    assert engel_mi(html) is True
+
+
+# Puan: bestRating'e göre 5'lik ölçeğe çevrilmiyordu (8.6/10 → 0.43).
+def test_puan_best_rating_10_ise_5lige_cevrilir():
+    html = sayfa(ld('{"@type":"Product","aggregateRating":'
+                    '{"ratingValue":"8.6","bestRating":"10","reviewCount":"12"}}'))
+    puan, sayi = puan_ayikla(html)
+    assert puan == pytest.approx(4.3)
+    assert sayi == 12
+
+
+def test_puan_best_rating_5_degismez():
+    html = sayfa(ld('{"@type":"Product","aggregateRating":'
+                    '{"ratingValue":"4.5","bestRating":5}}'))
+    assert puan_ayikla(html)[0] == pytest.approx(4.5)
+
+
+def test_puan_best_rating_100():
+    html = sayfa(ld('{"@type":"Product","aggregateRating":'
+                    '{"ratingValue":"90","bestRating":"100"}}'))
+    assert puan_ayikla(html)[0] == pytest.approx(4.5)
+
+
+# Stok: ana ürünün JSON-LD beyanı "stokta yok" iken fiyat da varsa beyan yok
+# sayılıyordu.
+def test_jsonld_stok_yok_beyani_fiyat_olsa_da_isaretlenir():
+    html = sayfa(ld('{"@type":"Product","offers":'
+                    '{"availability":"https://schema.org/OutOfStock",'
+                    '"price":"1500.00","priceCurrency":"TRY"}}'))
+    assert cikar(html).stok_yok is True
+
+
+def test_jsonld_soldout_fiyat_olsa_da_isaretlenir():
+    html = sayfa(ld('{"@type":"Product","offers":[{"availability":"SoldOut",'
+                    '"price":"1500.00","priceCurrency":"TRY"}]}'))
+    assert cikar(html).stok_yok is True
+
+
+def test_oneri_listesindeki_tukenmis_urun_ana_urunu_isaretlemez():
+    tukenmis_oneri = ONERI_LISTESI.replace(
+        '"price":"99.00"', '"availability":"OutOfStock","price":"99.00"')
+    html = sayfa(ld(tukenmis_oneri) + ld(ANA_URUN))
+    c = cikar(html)
+    assert c.fiyat == 45999.0
+    assert c.stok_yok is False
+
+
+# İnceleme: zayıf imza kontrolü site kuralı OLMADAN fiyat arıyordu; fiyatı
+# yalnızca `fiyat_secici` ile okunan sayfa (JSON-LD yok) hâlâ engel sayılıyordu.
+SECICILI_RECAPTCHA = sayfa('<div id="fyt"><b class="tutar">1.234,00</b></div>'
+                           + RECAPTCHA_FORMU)
+SECICI_KURALI = {"fiyat_secici": "#fyt .tutar"}
+
+
+def test_recaptcha_site_secicisiyle_fiyat_okunursa_engel_sayilmaz():
+    assert fiyat_ayikla(SECICILI_RECAPTCHA, SECICI_KURALI) == (1234.0, "secici")
+    assert engel_mi(SECICILI_RECAPTCHA, site_cfg=SECICI_KURALI) is False
+    c = cikar(SECICILI_RECAPTCHA, SECICI_KURALI)
+    assert c.engelli is False
+    assert c.fiyat == 1234.0
+
+
+def test_engel_mi_kuralsiz_cagri_geriye_uyumlu():
+    """Kural verilmezse eski davranış: genel zincirde fiyat yok → engel."""
+    assert engel_mi(SECICILI_RECAPTCHA) is True
+
+
+# İnceleme: fiyatlı ama stok beyanı OLMAYAN teklif yok sayılıyordu.
+def test_beyansiz_fiyatli_teklif_varsa_tumu_tukendi_sayilmaz():
+    html = sayfa(ld('{"@type":"Product","offers":['
+                    '{"price":"100.00","priceCurrency":"TRY",'
+                    '"availability":"https://schema.org/OutOfStock"},'
+                    '{"price":"120.00","priceCurrency":"TRY"}]}'))
+    c = cikar(html)
+    assert c.fiyat == 100.0
+    assert c.stok_yok is False

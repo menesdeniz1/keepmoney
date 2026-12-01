@@ -14,8 +14,9 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 WORKDIR /uygulama
 
-# lxml derlemesi için gerekli; sonra silinmiyor çünkü slim imajda
-# çalışma zamanı kütüphaneleri de lazım.
+# Yalnızca ÇALIŞMA ZAMANI paketleri: libxml2/libxslt1.1 lxml'in bağlandığı
+# paylaşımlı kütüphaneler (lxml hazır wheel'den kurulur, derleme yapılmaz),
+# curl ise HEALTHCHECK için.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libxml2 libxslt1.1 curl \
     && rm -rf /var/lib/apt/lists/*
@@ -52,11 +53,14 @@ RUN pip install --no-cache-dir "psycopg[binary]>=3.2"
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 # libatomic1: yeni Playwright sürümlerinin paketlediği node bu kütüphaneyi ister;
 # slim imajda yoktur ve `playwright install` daha çalışmadan düşer.
+# apt listeleri SONDA da silinir: `--with-deps` kendi `apt-get update`ini
+# yapıyor; yalnızca baştaki temizlik, listeleri bu katmanda bırakıyordu.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir playwright \
     && playwright install --with-deps chromium \
-    && chmod -R a+rX /opt/pw-browsers
+    && chmod -R a+rX /opt/pw-browsers \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY keepmoney/ ./keepmoney/
 COPY migrations/ ./migrations/

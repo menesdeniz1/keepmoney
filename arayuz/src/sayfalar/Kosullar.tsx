@@ -60,7 +60,8 @@ export default function Kosullar() {
           </li>
           <li>
             Hesabını istediğin an{' '}
-            <Link to="/gizlilik" className="underline">
+            {/* Hesap silme Ayarlar sayfasında ("Hesabı sil" bölümü). */}
+            <Link to="/ayarlar" className="underline">
               silebilirsin
             </Link>
             .

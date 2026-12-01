@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.enums import ChatType
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
@@ -28,9 +31,27 @@ from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
 from ..servisler import urun as urun_svc
 from . import kartlar
+from .gonderici import SonraDene
 
 log = logging.getLogger("keepmoney.bot")
 dp = Dispatcher()
+
+# ── YALNIZCA ÖZEL SOHBET ──────────────────────────────────────────
+#
+# Kimlik `chat.id` ile çözülüyor. Bot bir gruba eklenip orada bağlanırsa
+# (`/start@Bot <token>` ya da `?startgroup=`) grubun chat.id'si hesaba
+# yazılıyor ve gruptaki HERKES düğmelerle izleme silebiliyor, hedef
+# değiştirebiliyor, `/liste` ile kişisel veriyi görebiliyordu. Kural tek
+# yerde: bütün iş handler'ları bu router'da ve router düzeyindeki filtre
+# özel olmayan sohbetten gelen hiçbir güncellemeyi içeri almıyor — yeni bir
+# handler eklendiğinde filtreyi unutmak mümkün değil.
+ozel = Router(name="ozel_sohbet")
+ozel.message.filter(F.chat.type == ChatType.PRIVATE)
+ozel.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
+
+# Düğme verisi istemciden gelir ve elle üretilebilir; ayrıştırılamayan ya da
+# servisin reddettiği değerin kullanıcıya dönen tek cevabı.
+GECERSIZ_DEGER = "Geçersiz değer"
 
 
 def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
@@ -48,7 +69,69 @@ async def _kullanici(chat_id: int | str):
         return kullanici_svc.chat_id_ile(db, str(chat_id))
 
 
-@dp.message(CommandStart(deep_link=True))
+def _pozitif_tam(ham: str) -> int | None:
+    try:
+        deger = int(ham)
+    except ValueError:
+        return None
+    return deger if deger > 0 else None
+
+
+def _pozitif_sayi(ham: str) -> float | None:
+    """`float()` "inf"/"nan"/"1e400"ü de kabul eder — sonlu olmayan değer
+    hedef fiyat olamaz."""
+    try:
+        deger = float(ham)
+    except ValueError:
+        return None
+    return deger if math.isfinite(deger) and deger > 0 else None
+
+
+def _cb_degerleri(veri: str | None, *ceviriciler) -> tuple | None:
+    """'hs:12:45000' + (_pozitif_tam, _pozitif_sayi) → (12, 45000.0).
+
+    Parça sayısı tutmazsa ya da bir parça çevrilemezse None: handler
+    `GECERSIZ_DEGER` ile döner, çökmez."""
+    _, parcalar = kartlar.callback_coz(veri or "")
+    if len(parcalar) != len(ceviriciler):
+        return None
+    degerler = tuple(c(p) for c, p in zip(ceviriciler, parcalar, strict=True))
+    return None if any(d is None for d in degerler) else degerler
+
+
+def _guncelle(db, k, izleme_id: int, **alanlar) -> str | None:
+    """`izleme_svc.guncelle` — hata varsa kullanıcıya gidecek kısa sebep.
+
+    Servis hem "izleme yok" hem "değer geçersiz" için `IzlemeHatasi`
+    yükseltiyor; ayrım yalnızca hata yolunda, izlemenin varlığına bakılarak
+    yapılır. `OverflowError`: servis sınırı olmayan bir gün sayısını
+    `timedelta`ya çevirirken taşabilir — handler çökmesin.
+    """
+    try:
+        izleme_svc.guncelle(db, k, izleme_id, **alanlar)
+    except (izleme_svc.IzlemeHatasi, OverflowError):
+        db.rollback()
+        try:
+            izleme_svc.izleme_getir(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            return "Bu ürün listende yok"
+        return GECERSIZ_DEGER
+    return None
+
+
+@dp.message(CommandStart(), F.chat.type != ChatType.PRIVATE)
+async def grupta_baslat(mesaj: Message) -> None:
+    """Grupta `/start` (bağlama dahil): bağlama YAPILMAZ, kısa yanıt."""
+    await mesaj.answer(kartlar.YALNIZCA_OZEL)
+
+
+@dp.callback_query(F.message.chat.type != ChatType.PRIVATE)
+async def grupta_dugme(cb: CallbackQuery) -> None:
+    """Grupta kalmış eski bir karttaki düğme: işlem yok, çark dönmesin."""
+    await cb.answer(kartlar.YALNIZCA_OZEL, show_alert=True)
+
+
+@ozel.message(CommandStart(deep_link=True))
 async def baslat_deep_link(mesaj: Message, command: CommandObject) -> None:
     """`/start <token>` — hesap bağlama.
 
@@ -64,7 +147,7 @@ async def baslat_deep_link(mesaj: Message, command: CommandObject) -> None:
         await mesaj.answer(kartlar.baglama_basarili(k.email), parse_mode="Markdown")
 
 
-@dp.message(CommandStart())
+@ozel.message(CommandStart())
 async def baslat(mesaj: Message) -> None:
     k = await _kullanici(mesaj.chat.id)
     await mesaj.answer(
@@ -72,12 +155,12 @@ async def baslat(mesaj: Message) -> None:
         parse_mode="Markdown")
 
 
-@dp.message(Command("yardim"))
+@ozel.message(Command("yardim"))
 async def yardim(mesaj: Message) -> None:
     await mesaj.answer(kartlar.YARDIM, parse_mode="Markdown")
 
 
-@dp.message(Command("liste"))
+@ozel.message(Command("liste"))
 async def liste(mesaj: Message) -> None:
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
@@ -88,7 +171,7 @@ async def liste(mesaj: Message) -> None:
         await mesaj.answer(kartlar.liste_metni(izlemeler), parse_mode="Markdown")
 
 
-@dp.message(Command("durum"))
+@ozel.message(Command("durum"))
 async def durum(mesaj: Message) -> None:
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
@@ -100,10 +183,13 @@ async def durum(mesaj: Message) -> None:
             parse_mode="Markdown")
 
 
-@dp.callback_query(F.data.startswith("hd:"))
+@ozel.callback_query(F.data.startswith("hd:"))
 async def hedef_menusu(cb: CallbackQuery) -> None:
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id = int(parcalar[0])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
@@ -120,41 +206,45 @@ async def hedef_menusu(cb: CallbackQuery) -> None:
     await cb.answer()
 
 
-@dp.callback_query(F.data.startswith("hs:"))
+@ozel.callback_query(F.data.startswith("hs:"))
 async def hedef_secildi(cb: CallbackQuery) -> None:
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id, yeni_hedef = int(parcalar[0]), float(parcalar[1])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam, _pozitif_sayi)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    izleme_id, yeni_hedef = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
             await cb.answer("Hesabın bağlı değil", show_alert=True)
             return
-        try:
-            izleme_svc.guncelle(db, k, izleme_id, hedef_fiyat=yeni_hedef)
-        except izleme_svc.IzlemeHatasi:
-            await cb.answer("Bu ürün listende yok", show_alert=True)
+        hata = _guncelle(db, k, izleme_id, hedef_fiyat=yeni_hedef)
+        if hata:
+            await cb.answer(hata, show_alert=True)
             return
     await cb.answer(f"Hedef güncellendi: {yeni_hedef:,.0f} ₺", show_alert=False)
 
 
-@dp.callback_query(F.data.startswith("ss:"))
+@ozel.callback_query(F.data.startswith("ss:"))
 async def sustur(cb: CallbackQuery) -> None:
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id, gun = int(parcalar[0]), int(parcalar[1])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    izleme_id, gun = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
             await cb.answer("Hesabın bağlı değil", show_alert=True)
             return
-        try:
-            izleme_svc.guncelle(db, k, izleme_id, sustur_gun=gun)
-        except izleme_svc.IzlemeHatasi:
-            await cb.answer("Bu ürün listende yok", show_alert=True)
+        hata = _guncelle(db, k, izleme_id, sustur_gun=gun)
+        if hata:
+            await cb.answer(hata, show_alert=True)
             return
     await cb.answer(f"{gun} gün susturuldu")
 
 
-@dp.callback_query(F.data.startswith("yz:"))
+@ozel.callback_query(F.data.startswith("yz:"))
 async def yuzde_dususu(cb: CallbackQuery) -> None:
     """"%15 düşünce haber ver" — BACKLOG E5.
 
@@ -163,22 +253,25 @@ async def yuzde_dususu(cb: CallbackQuery) -> None:
     ve web'de iki ayrı yerde yaşamasın. Bottan kurulan değer bu yüzden
     web'de de doğrudan görünür, ayrı bir eşitleme gerekmez.
     """
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id, yuzde = int(parcalar[0]), int(parcalar[1])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    # Üst sınır (aralık) servisin kuralı; ihlali `_guncelle` yakalar.
+    izleme_id, yuzde = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
             await cb.answer("Hesabın bağlı değil", show_alert=True)
             return
-        try:
-            izleme_svc.guncelle(db, k, izleme_id, dusus_yuzdesi=yuzde)
-        except izleme_svc.IzlemeHatasi:
-            await cb.answer("Bu ürün listende yok", show_alert=True)
+        hata = _guncelle(db, k, izleme_id, dusus_yuzdesi=yuzde)
+        if hata:
+            await cb.answer(hata, show_alert=True)
             return
     await cb.answer(f"%{yuzde} düşünce haber vereceğim")
 
 
-@dp.callback_query(F.data.startswith("dr:"))
+@ozel.callback_query(F.data.startswith("dr:"))
 async def duraklat(cb: CallbackQuery) -> None:
     """Duraklat / Devam ettir.
 
@@ -188,8 +281,11 @@ async def duraklat(cb: CallbackQuery) -> None:
     hâli; klavye kodları ile handler'lar arasındaki boşluğu artık bir test
     koruyor.
     """
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id = int(parcalar[0])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
@@ -210,7 +306,7 @@ async def duraklat(cb: CallbackQuery) -> None:
     await cb.answer("Takip sürüyor" if yeni else "Duraklatıldı")
 
 
-@dp.callback_query(F.data.startswith("he:"))
+@ozel.callback_query(F.data.startswith("he:"))
 async def hedef_elle(cb: CallbackQuery) -> None:
     """"✍️ Elle yaz" — hedefi kullanıcı yazsın.
 
@@ -223,8 +319,11 @@ async def hedef_elle(cb: CallbackQuery) -> None:
     belleğinde durum tutmak, worker/bot yeniden başladığında kullanıcıyı
     yarım kalmış bir diyalogda bırakırdı.
     """
-    _, parcalar = kartlar.callback_coz(cb.data or "")
-    izleme_id = int(parcalar[0])
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
     await cb.message.answer(
         kartlar.hedef_iste_metni(izleme_id),
         parse_mode="Markdown",
@@ -232,7 +331,7 @@ async def hedef_elle(cb: CallbackQuery) -> None:
     await cb.answer()
 
 
-@dp.message(F.reply_to_message)
+@ozel.message(F.reply_to_message)
 async def hedef_yaniti(mesaj: Message) -> None:
     """Kullanıcı `ForceReply` mesajına cevap verdi: hedefi yaz."""
     kaynak = (mesaj.reply_to_message.text or "") if mesaj.reply_to_message else ""
@@ -253,28 +352,31 @@ async def hedef_yaniti(mesaj: Message) -> None:
         if k is None:
             await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
             return
-        try:
-            izleme_svc.guncelle(db, k, izleme_id, hedef_fiyat=hedef)
-            w = izleme_svc.izleme_getir(db, k, izleme_id)
-        except izleme_svc.IzlemeHatasi:
-            await mesaj.answer("Bu ürün listende yok.")
+        hata = _guncelle(db, k, izleme_id, hedef_fiyat=hedef)
+        if hata:
+            await mesaj.answer(f"{hata}.")
             return
+        w = izleme_svc.izleme_getir(db, k, izleme_id)
         await mesaj.answer(kartlar.hedef_kondu_metni(w, hedef),
                            parse_mode="Markdown",
                            reply_markup=_klavye(
                                kartlar.urun_klavyesi(w.id, w.aktif)))
 
 
-@dp.callback_query(F.data.startswith("sl:"))
+@ozel.callback_query(F.data.startswith("sl:"))
 async def sil(cb: CallbackQuery) -> None:
-    _, parcalar = kartlar.callback_coz(cb.data or "")
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
         if k is None:
             await cb.answer("Hesabın bağlı değil", show_alert=True)
             return
         try:
-            izleme_svc.sil(db, k, int(parcalar[0]))
+            izleme_svc.sil(db, k, izleme_id)
         except izleme_svc.IzlemeHatasi:
             await cb.answer("Bu ürün listende yok", show_alert=True)
             return
@@ -288,7 +390,7 @@ async def sil(cb: CallbackQuery) -> None:
 # düştü" gibi cümle içine gömülü linkler — Telegram'da en yaygın biçim —
 # handler'a hiç ulaşmıyor, arama handler'ına düşüp "ürün bulamadım" cevabı
 # alıyordu. `func` ile `search` kullanılıyor.
-@dp.message(F.text.func(lambda t: bool(kartlar.LINK.search(t or ""))))
+@ozel.message(F.text.func(lambda t: bool(kartlar.LINK.search(t or ""))))
 async def link_ekle(mesaj: Message) -> None:
     """Bota LİNK yapıştırınca ürünü takibe alır.
 
@@ -330,7 +432,7 @@ async def link_ekle(mesaj: Message) -> None:
                                kartlar.urun_klavyesi(w.id, w.aktif)))
 
 
-@dp.message(F.text)
+@ozel.message(F.text)
 async def serbest_metin(mesaj: Message) -> None:
     """Komut olmayan mesaj: ürün adıyla arama."""
     with SessionLocal() as db:
@@ -358,6 +460,11 @@ async def serbest_metin(mesaj: Message) -> None:
             reply_markup=_klavye(kartlar.urun_klavyesi(w.id, w.aktif)))
 
 
+# Router'ın bütün handler'ları yukarıda kayıtlı; dispatcher'a bağlanır.
+# Dispatcher'ın KENDİ handler'ları (grupta ret) alt router'lardan önce denenir.
+dp.include_router(ozel)
+
+
 class AiogramPostaci:
     """`gonderici.Postaci` uygulaması — gerçek Telegram gönderimi."""
 
@@ -368,6 +475,9 @@ class AiogramPostaci:
         try:
             await self.bot.send_message(chat_id, metin, parse_mode="Markdown")
             return True
+        except TelegramRetryAfter as e:
+            # 429 kalıcı hata DEĞİL: deneme sayacı yanmasın, tur dursun.
+            raise SonraDene(e.retry_after) from e
         except Exception as e:
             log.warning("Telegram gönderimi başarısız (chat=%s): %s", chat_id, e)
             return False

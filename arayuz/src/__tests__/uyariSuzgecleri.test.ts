@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { suzgeciCoz } from '../yardimcilar/uyariSuzgecleri'
+import { suzgecDaraltiyorMu, suzgeciCoz } from '../yardimcilar/uyariSuzgecleri'
 
 describe('suzgeciCoz', () => {
   it('tumu hiçbir tür süzmez, okunmamışa bakmaz', () => {
@@ -25,5 +25,21 @@ describe('suzgeciCoz', () => {
 
   it('okunmamış tür göndermez, yalnızca okunma durumuna bakar', () => {
     expect(suzgeciCoz('okunmamis')).toEqual({ tur: null, sadeceOkunmamis: true })
+  })
+})
+
+describe('suzgecDaraltiyorMu', () => {
+  it('süzgeç yokken "hepsini okundu" görünenle aynı kapsamda', () => {
+    expect(suzgecDaraltiyorMu(null, null)).toBe(false)
+  })
+
+  it('"okunmamış" süzgeci daraltma sayılmaz — tüm okunmamışlar zaten görünüyor', () => {
+    expect(suzgecDaraltiyorMu(suzgeciCoz('okunmamis').tur, null)).toBe(false)
+  })
+
+  it('tür süzgeci ya da tek ürün daraltması varsa kapsam dar', () => {
+    expect(suzgecDaraltiyorMu(suzgeciCoz('hedef').tur, null)).toBe(true)
+    expect(suzgecDaraltiyorMu(suzgeciCoz('dusus').tur, null)).toBe(true)
+    expect(suzgecDaraltiyorMu(null, 7)).toBe(true)
   })
 })

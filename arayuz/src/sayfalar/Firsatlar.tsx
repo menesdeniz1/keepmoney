@@ -4,6 +4,7 @@ import { useFirsatlar, useIzlemeler, useKivilcimlar } from '../api/kancalar'
 import type { Izleme } from '../api/tipler'
 import Kivilcim from '../bilesenler/Kivilcim'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
+import SorguHatasi from '../bilesenler/SorguHatasi'
 import { goreliZaman, tl, yuzde } from '../yardimcilar/bicim'
 import { firsatlarBosDurumu } from '../yardimcilar/firsatlarBosDurum'
 
@@ -21,7 +22,9 @@ import { firsatlarBosDurumu } from '../yardimcilar/firsatlarBosDurum'
  * zaten detay sayfası ikisini de gösteriyor.
  */
 export default function Firsatlar() {
-  const { data: firsatlar, isLoading } = useFirsatlar()
+  const {
+    data: firsatlar, isLoading, isError, error, refetch, isFetching,
+  } = useFirsatlar()
   const { data: kivilcimlar } = useKivilcimlar()
   // BACKLOG D3: "boş" listenin ÜÇ AYRI sebebi olabilir — hangisi olduğunu
   // ayırt etmek için SÜZÜLMEMİŞ tam listeye ihtiyaç var (bu sayfanın kendi
@@ -42,6 +45,15 @@ export default function Firsatlar() {
       </section>
 
       {isLoading && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+
+      {isError && (
+        <SorguHatasi
+          hata={error}
+          onTekrar={() => void refetch()}
+          bekliyor={isFetching}
+          baslik="Fırsatlar yüklenemedi."
+        />
+      )}
 
       {bosDurum?.tur === 'hic_urun_yok' && (
         <div className="rounded-lg border border-dashed border-slate-300 p-8

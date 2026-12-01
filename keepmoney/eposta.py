@@ -23,6 +23,7 @@ fiyat uyarısı gibi kalıcı olması gereken bir veri değil.
 from __future__ import annotations
 
 import smtplib
+import ssl
 from email.message import EmailMessage
 from typing import Protocol
 
@@ -93,14 +94,20 @@ class SmtpPostaci:
         mesaj["To"] = alici
         mesaj.set_content(govde)
 
+        # SERTİFİKA DOĞRULAYAN context. `starttls()`/`SMTP_SSL()` context
+        # verilmeden çağrılınca stdlib doğrulamayan bir context kullanıyor:
+        # aradaki biri (MITM) SMTP parolasını ve e-postadaki sıfırlama
+        # bağlantısını — hesabı devralmaya yeten token'ı — okuyabilirdi.
+        tls = ssl.create_default_context()
         try:
             if self.port == 465:
-                baglanti = smtplib.SMTP_SSL(self.sunucu, self.port, timeout=15)
+                baglanti = smtplib.SMTP_SSL(self.sunucu, self.port, timeout=15,
+                                            context=tls)
             else:
                 baglanti = smtplib.SMTP(self.sunucu, self.port, timeout=15)
             with baglanti as s:
                 if self.port != 465:
-                    s.starttls()
+                    s.starttls(context=tls)
                 if self.kullanici:
                     s.login(self.kullanici, self.parola or "")
                 s.send_message(mesaj)

@@ -47,6 +47,16 @@ OTURUM_SURUMU = "c5f2a71e8d40"
 # `alerts.telegram_deneme` — iletim kuyruğunun tıkanmasını önleyen sayaç.
 TELEGRAM_DENEME = "846b4730b906"
 
+# Yabancı anahtar sütunlarına eksik indeksler (denetim 3. tur).
+YABANCI_ANAHTAR_INDEKSLERI = "ffefea117eb9"
+BEKLENEN_INDEKSLER = {
+    "watches": ("ix_watches_product_id", ["product_id"]),
+    "sources": ("ix_sources_product_id", ["product_id"]),
+    "watch_sets": ("ix_watch_sets_user_id", ["user_id"]),
+    "set_uyeleri": ("ix_set_uyeleri_set_id", ["set_id"]),
+    "alerts": ("ix_alerts_watch_id", ["watch_id"]),
+}
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -510,4 +520,93 @@ def test_telegram_deneme_gocu_veri_varken_geri_alinabiliyor(gecici_veritabani):
         assert b.execute(sa.text("SELECT count(*) FROM alerts")).scalar() == 1
         assert b.execute(sa.text("SELECT count(*) FROM watches")).scalar() == 1
         assert b.execute(sa.text("SELECT count(*) FROM users")).scalar() == 1
+    motor.dispose()
+
+
+def _indeksler(motor, tablo: str) -> dict[str, list[str]]:
+    return {i["name"]: i["column_names"]
+            for i in sa.inspect(motor).get_indexes(tablo)}
+
+
+def _indeks_verisi_kur(motor) -> None:
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "INSERT INTO users (id, email, password_hash, eposta_dogrulandi, "
+            "oturum_surumu) VALUES (1, 'a@b.c', 'x', 0, 0)"))
+        b.execute(sa.text("INSERT INTO products (id, ad) VALUES (1, 'Ürün')"))
+        b.execute(sa.text(
+            "INSERT INTO sources (id, product_id, url, host, durum) "
+            "VALUES (1, 1, 'https://m.com/u', 'm.com', 'OK')"))
+        b.execute(sa.text(
+            "INSERT INTO watches (id, user_id, product_id) VALUES (1, 1, 1)"))
+        b.execute(sa.text(
+            "INSERT INTO watch_sets (id, user_id, ad) VALUES (1, 1, 'Set')"))
+        b.execute(sa.text(
+            "INSERT INTO set_uyeleri (watch_id, set_id) VALUES (1, 1)"))
+        b.execute(sa.text(
+            "INSERT INTO alerts (id, user_id, watch_id, tur, baslik, mesaj) "
+            "VALUES (1, 1, 1, 'DIP', 'b', 'm')"))
+
+
+def _satir_sayilari(motor) -> dict[str, int]:
+    with motor.begin() as b:
+        return {t: b.execute(sa.text(f"SELECT count(*) FROM {t}")).scalar()
+                for t in BEKLENEN_INDEKSLER}
+
+
+def test_yabanci_anahtar_indeksleri_gocu_indeksleri_kuruyor(gecici_veritabani):
+    """Beş yabancı anahtar sütununa indeks: `watches.product_id` (worker'ın
+    ürün → izleyenler sorgusu), `sources.product_id`, `watch_sets.user_id`,
+    `set_uyeleri.set_id` (birincil anahtar `watch_id` ile BAŞLIYOR, `set_id`
+    ile arama onu kullanamaz), `alerts.watch_id` (izleme silinince ON DELETE
+    SET NULL bu sütunu tarıyor). Göç veriye dokunmamalı."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, TELEGRAM_DENEME)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _indeks_verisi_kur(motor)
+    for tablo, (ad, _) in BEKLENEN_INDEKSLER.items():
+        assert ad not in _indeksler(motor, tablo), f"{ad} göçten önce var"
+
+    command.upgrade(cfg, YABANCI_ANAHTAR_INDEKSLERI)
+
+    for tablo, (ad, sutunlar) in BEKLENEN_INDEKSLER.items():
+        assert _indeksler(motor, tablo).get(ad) == sutunlar, f"{ad} kurulmamış"
+    assert set(_satir_sayilari(motor).values()) == {1}, "göç veriye dokundu"
+    motor.dispose()
+
+
+def test_yabanci_anahtar_indeksleri_gocu_veri_varken_geri_alinabiliyor(
+        gecici_veritabani):
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, YABANCI_ANAHTAR_INDEKSLERI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _indeks_verisi_kur(motor)
+
+    command.downgrade(cfg, TELEGRAM_DENEME)
+
+    for tablo, (ad, _) in BEKLENEN_INDEKSLER.items():
+        assert ad not in _indeksler(motor, tablo), f"{ad} geri almada kalmış"
+    assert set(_satir_sayilari(motor).values()) == {1}, \
+        "geri alma veriye dokundu"
+    motor.dispose()
+
+
+def test_head_indeksleri_modelle_birebir(gecici_veritabani):
+    """Model ↔ göç tutarlılığı: `upgrade head` sonrası bu beş tablodaki
+    indeksler (ad + sütun) modelin (`Base.metadata`) tanımıyla AYNI olmalı.
+    Biri modele eklenip göçü unutulursa `create_all` kullanan testler
+    yeşil kalır ama üretim şemasında indeks olmaz."""
+    from keepmoney import models  # noqa: F401 — metadata dolsun
+    from keepmoney.db import Base
+
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, "head")
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    for tablo in BEKLENEN_INDEKSLER:
+        model = {i.name: [c.name for c in i.columns]
+                 for i in Base.metadata.tables[tablo].indexes}
+        assert _indeksler(motor, tablo) == model, f"{tablo}: model ≠ göç"
     motor.dispose()

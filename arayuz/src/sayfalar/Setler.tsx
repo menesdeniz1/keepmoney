@@ -11,12 +11,15 @@ import Onay from '../bilesenler/Onay'
 const SetGecmisBolumu = lazy(() => import('../bilesenler/SetGecmisBolumu'))
 import SetUyeSecici from '../bilesenler/SetUyeSecici'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
+import SorguHatasi from '../bilesenler/SorguHatasi'
 import { kisaTl, tl } from '../yardimcilar/bicim'
 import { butceDurumu, enPahaliUye } from '../yardimcilar/setButcesi'
 import { eksikParcalar, SABLON_SECENEKLERI } from '../yardimcilar/setSablonlari'
 
 export default function Setler() {
-  const { data: setler, isLoading } = useSetler()
+  const {
+    data: setler, isLoading, isError, error, refetch, isFetching,
+  } = useSetler()
   const olustur = useSetOlustur()
   const guncelle = useSetGuncelle()
   const sil = useSetSil()
@@ -66,7 +69,7 @@ export default function Setler() {
         <label htmlFor="set-butce" className="sr-only">Hedef bütçe</label>
         <input
           id="set-butce"
-          type="number" min="1" value={butce}
+          type="number" min="1" step="0.01" inputMode="decimal" value={butce}
           onChange={(e) => setButce(e.target.value)} placeholder="Bütçe ₺"
           className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm
                      sm:w-40 dark:border-slate-700 dark:bg-slate-950"
@@ -99,6 +102,15 @@ export default function Setler() {
       )}
 
       {isLoading && <p className="text-sm text-slate-500">Yükleniyor…</p>}
+
+      {isError && (
+        <SorguHatasi
+          hata={error}
+          onTekrar={() => void refetch()}
+          bekliyor={isFetching}
+          baslik="Setler yüklenemedi."
+        />
+      )}
 
       <div className="space-y-3">
         {setler?.map((s) => {
@@ -202,7 +214,8 @@ export default function Setler() {
                   </label>
                   <input
                     id={`butce-${s.id}`}
-                    type="number" min="1" value={yeniButce} autoFocus
+                    type="number" min="1" step="0.01" inputMode="decimal"
+                    value={yeniButce} autoFocus
                     onChange={(e) => setYeniButce(e.target.value)}
                     placeholder="Bütçe ₺ (boş = kaldır)"
                     className="flex-1 rounded-md border border-slate-300 px-3 py-1.5

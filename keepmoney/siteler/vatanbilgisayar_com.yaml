@@ -1,4 +1,7 @@
 domain: "vatanbilgisayar.com"
 satici: "Vatan Bilgisayar"
 render: false
-fiyat_secici: ".product-list__price, .product-detail__price"
+# Sıra önemli (seçiciler sırayla denenir): önce ürün DETAY fiyatı, yoksa
+# liste fiyatı. Tersi, detay sayfasındaki "benzer ürünler" listesinin
+# fiyatını ana ürünün önüne geçirirdi.
+fiyat_secici: ".product-detail__price, .product-list__price"

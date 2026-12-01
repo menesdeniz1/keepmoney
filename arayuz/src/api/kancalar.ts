@@ -12,9 +12,18 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
 
+import {
+  izlemeEkleAnahtarlari,
+  izlemeGuncelleAnahtarlari,
+  izlemeSilAnahtarlari,
+  kaynakEkleAnahtarlari,
+} from '../yardimcilar/gecersizKilma'
+import { benYenidenDenensinMi } from '../yardimcilar/hataDurumu'
+import { anahtar, type SorguAnahtari } from './anahtarlar'
 import { api } from './istemci'
 import type {
   Izleme,
@@ -28,30 +37,26 @@ import type {
   UyariTuru,
 } from './tipler'
 
-/** Sorgu anahtarları tek yerde — yazım hatası kaynaklı "neden tazelenmiyor"
- *  hatalarının en yaygın sebebi dağınık anahtar dizileridir. */
-export const anahtar = {
-  ben: ['ben'] as const,
-  izlemeler: ['izlemeler'] as const,
-  izleme: (id: number) => ['izleme', id] as const,
-  kivilcimlar: ['kivilcimlar'] as const,
-  kivilcimlarGunle: (gun: number) => ['kivilcimlar', gun] as const,
-  firsatlar: ['firsatlar'] as const,
-  setler: ['setler'] as const,
-  setGecmis: (id: number) => ['set-gecmis', id] as const,
-  // BACKLOG G2 — `tur`/`watchId` de anahtara girer: aksi hâlde süzgeç
-  // değişince önbellek eskisini gösterir (bu dosyanın kendi kuralı, üstteki
-  // yorum).
-  uyarilar: (sadeceOkunmamis: boolean, tur: UyariTuru[] | null, watchId: number | null) =>
-    ['uyarilar', sadeceOkunmamis, tur, watchId] as const,
-  uyariSayisi: ['uyari-sayisi'] as const,
+// Sorgu anahtarları `anahtarlar.ts`'e taşındı (gerekçe orada); mevcut
+// `import { anahtar } from '../api/kancalar'` çağrıları bozulmasın diye
+// buradan yeniden dışa aktarılıyor.
+export { anahtar }
+
+/** Bir mutasyonun etkilediği sorguları geçersiz kılar — liste saf eşlemeden
+ *  (`yardimcilar/gecersizKilma.ts`) gelir. */
+function gecersizKil(qc: QueryClient, anahtarlar: SorguAnahtari[]) {
+  for (const queryKey of anahtarlar) void qc.invalidateQueries({ queryKey })
 }
 
 export function useBen(): UseQueryResult<Kullanici> {
   return useQuery({
     queryKey: anahtar.ben,
     queryFn: api.ben,
-    retry: false, // 401 tekrar denenmez — oturum yok demektir
+    // 401 tekrar denenmez — oturum yok demektir. AMA geçici hatalar (502,
+    // ağ kopması) 2 kez daha denenir: eskiden `retry: false` + App'teki
+    // `isError` dalı, yenileme anında tek bir 502'de geçerli çereze rağmen
+    // kullanıcıyı giriş ekranına atıyordu.
+    retry: benYenidenDenensinMi,
     staleTime: 5 * 60_000,
   })
 }
@@ -162,10 +167,7 @@ export function useIzlemeEkle() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (girdi: IzlemeEkleGirdi) => api.izlemeEkle(girdi),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-    },
+    onSuccess: () => gecersizKil(qc, izlemeEkleAnahtarlari()),
   })
 }
 
@@ -173,11 +175,7 @@ export function useIzlemeGuncelle(id: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (girdi: IzlemeGuncelleGirdi) => api.izlemeGuncelle(id, girdi),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: anahtar.izleme(id) })
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-    },
+    onSuccess: (_veri, girdi) => gecersizKil(qc, izlemeGuncelleAnahtarlari(id, girdi)),
   })
 }
 
@@ -185,16 +183,8 @@ export function useIzlemeSil() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => api.izlemeSil(id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-      // BACKLOG G3 — Bildirimler'den "Takipten çıkar" da bu kancayı
-      // kullanır: izleme gidince `Alert.watch_id` `SET NULL` olur (bkz.
-      // models.py), bildirim satırındaki eylem düğmeleri (Ürüne git/
-      // Mağazaya git/Sustur) tazelenmezse eskiden var olan izlemeye
-      // işaret etmeye devam eder.
-      void qc.invalidateQueries({ queryKey: ['uyarilar'] })
-    },
+    // Bildirim listesinin de tazelenme gerekçesi (BACKLOG G3) eşlemede.
+    onSuccess: () => gecersizKil(qc, izlemeSilAnahtarlari()),
   })
 }
 
@@ -221,10 +211,7 @@ export function useKaynakEkle(id: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (url: string) => api.kaynakEkle(id, url),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: anahtar.izleme(id) })
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-    },
+    onSuccess: () => gecersizKil(qc, kaynakEkleAnahtarlari(id)),
   })
 }
 
@@ -290,7 +277,7 @@ export function useUyariOkundu() {
   return useMutation({
     mutationFn: (id: number) => api.uyariOkundu(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['uyarilar'] })
+      void qc.invalidateQueries({ queryKey: anahtar.uyarilarHepsi })
       void qc.invalidateQueries({ queryKey: anahtar.uyariSayisi })
     },
   })
@@ -301,7 +288,7 @@ export function useHepsiOkundu() {
   return useMutation({
     mutationFn: api.hepsiOkundu,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['uyarilar'] })
+      void qc.invalidateQueries({ queryKey: anahtar.uyarilarHepsi })
       void qc.invalidateQueries({ queryKey: anahtar.uyariSayisi })
     },
   })

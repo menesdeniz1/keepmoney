@@ -73,10 +73,9 @@ def main(argv: list[str] | None = None) -> int:
         kullanici = (db.query(User)
                      .filter(User.email == secim.eposta).one_or_none())
         if kullanici is None:
-            print(f"Hesap bulunamadı: {secim.eposta}", file=sys.stderr)
-            mevcut = [k.email for k in db.query(User).all()]
-            print(f"Kayıtlı hesaplar: {', '.join(mevcut) or '(yok)'}",
-                  file=sys.stderr)
+            # Kayıtlı hesaplar LİSTELENMEZ: çok kullanıcılı bir veritabanında
+            # bu, herkesin e-postasını ekrana (ve loglara) dökmek demekti.
+            print(f"Bu e-postayla hesap yok: {secim.eposta}", file=sys.stderr)
             return 2
 
         for url in linkler:

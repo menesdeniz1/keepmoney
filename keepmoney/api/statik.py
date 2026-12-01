@@ -47,6 +47,10 @@ def arayuzu_bagla(app: FastAPI, dizin: Path | None = None) -> bool:
     """
     ayarli = ayarlar().arayuz_dizini
     kok = dizin or (Path(ayarli) if ayarli else VARSAYILAN_DIZIN)
+    # MUTLAK yola çözülmeli: aşağıdaki `aday` çözümlenmiş (mutlak) bir yol;
+    # göreli `KEEPMONEY_ARAYUZ_DIZINI` ile karşılaştırma hiç tutmuyor ve
+    # kökteki her dosya (favicon.ico, sw.js) 404 dönüyordu (ÖLÇÜLDÜ).
+    kok = kok.resolve()
     if not (kok / "index.html").is_file():
         logger.info("arayuz_bulunamadi", dizin=str(kok))
         return False
@@ -64,7 +68,8 @@ def arayuzu_bagla(app: FastAPI, dizin: Path | None = None) -> bool:
 
         # Kökteki gerçek dosyalar (favicon, manifest, sw.js …) doğrudan.
         aday = (kok / yol).resolve()
-        if yol and kok in aday.parents and aday.is_file():
+        # Yol geçişi koruması: çözümlenmiş aday kökün İÇİNDE kalmalı.
+        if yol and aday.is_relative_to(kok) and aday.is_file():
             return FileResponse(aday)
 
         # DOSYA GİBİ GÖRÜNÜP BULUNAMAYAN yol → 404, index.html DEĞİL.

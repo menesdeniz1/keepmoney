@@ -27,7 +27,7 @@ KeepMoney projesinde çalışıyoruz. Önce şunları oku:
   docs/CALISTIRMA.md — kurulum ve çalıştırma
 
 Ben Windows'tayım, PowerShell kullanıyorum, proje
-C:\Users\enes\Desktop\myprojects\keepmoney altında. Ana dal: main.
+<depo-yolu>\keepmoney altında. Ana dal: main.
 
 DEVIR.md §4'teki "Sıradaki iş" listesinin ilk maddesinden başla.
 ```
@@ -43,7 +43,7 @@ KeepMoney projesinde arayüz işini yapacaksın. Tek kaynağın bu:
   docs/DEVIR.md   — projenin ölçülmüş durumu
   docs/MIMARI.md  — K1-K66 tasarım kararları
 
-Ben Windows'tayım, PowerShell, C:\Users\enes\Desktop\myprojects\keepmoney.
+Ben Windows'tayım, PowerShell, <depo-yolu>\keepmoney.
 Ana dal: main. Kod, yorum, commit mesajı, belge hepsi Türkçe.
 
 BACKLOG.md §3'teki sıradan git. A1 ile başla.
@@ -88,8 +88,8 @@ tek tek geri getirildi (bkz. §5).
 
 ### Kod ve testler
 
-- **792 test yeşil** — uçtan uca arayüz dosyası DAHİL (34 senaryo,
-  gerçek tarayıcı + gerçek sunucu). Tam paket 161 sn.
+- **Tam test paketi yeşil** — uçtan uca arayüz dosyası DAHİL (gerçek
+  tarayıcı + gerçek sunucu). Güncel sayı ve süre için CI'a bak.
 - **CI 7 iş**: `test`, `windows`, `postgres`, `tarayici-motoru`,
   `uctan-uca`, `arayuz`, `imaj` (Docker imajı derlenip container ayağa
   kaldırılıyor, chromium ve arayüz doğrulanıyor)
@@ -200,7 +200,7 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 - 51 okuma, 21 üründe geçmiş, veritabanı **144 KB** — büyüme sorun değil
 - 4 üründe fiyat değişti; en büyüğü 26.999 → 45.499 (yükseliş)
 - **0 uyarı üretildi ve bu DOĞRU.** HyperX'te %7,2 düşüş oldu ama
-  `worker.py:467` dip uyarısı için `gun_sayisi >= 7` şart koşuyor; düşüş 2.
+  `worker.py` (`_watch_uyarilari`) dip uyarısı için `gun_sayisi >= 7` şart koşuyor; düşüş 2.
   günde gerçekleşti. Sistem 4 günlük veriyle "rekor" demeyi reddetti (K57).
 - Kaynak durumları: 20 OK · 6 ENGELLI · 3 STOKTA_YOK · 6 BEKLEMEDE
 
@@ -225,10 +225,12 @@ Plan `docs/ARAYUZ-PLANI.md`, **task listesi `docs/BACKLOG.md`**
 (34 task / 8 epik / ~11 gün, dosya ve kabul ölçütü seviyesinde).
 
 Uygulama tohumlanmış kopyada gerçek tarayıcıyla açılıp yedi ekranı incelendi,
-Keepa'nın özellikleri araştırıldı. **En büyük kusur ölçüldü:** analiz motoru
-(`analiz.fiyat_baglami` — dip/ucuz/pahalı sinyali, medyan, yüzdelik, sahte
-indirim) panelde HİÇ görünmüyor; `worker.py:424` her taramada hesaplayıp
-atıyor. Sinyali karta koymak yeni hesap değil, zaten hesaplananı saklamak.
+Keepa'nın özellikleri araştırıldı. **O incelemedeki en büyük kusur:** analiz
+motoru (`analiz.fiyat_baglami` — dip/ucuz/pahalı sinyali, medyan, yüzdelik,
+sahte indirim) panelde hiç görünmüyordu; worker her taramada hesaplayıp
+atıyordu. **Artık giderildi:** `worker.py` (`urun_tara`) bağlamı taze okumada
+ürüne yazıyor (BACKLOG A2) ve arayüz bunu `SinyalRozeti` (kart, tablo,
+fırsatlar, setler) ve `YorumKarti` (izleme detayı) ile gösteriyor.
 
 Üç katmanlık plan ayrı dosyada. Katman 1 (kartta sinyal + kıvılcım, grafikte
 zaman aralığı, listeyi sıralama) iki-üç günlük iş ve yeni bağımlılık
@@ -438,7 +440,7 @@ kullan: işaret ancak sunucu cevabı gelip sorgu tazelenince döndüğü için
 
 ### Kullanıcı hakkında
 
-- Windows / PowerShell, `C:\Users\enes\Desktop\myprojects\keepmoney`
+- Windows / PowerShell, `<depo-yolu>\keepmoney`
 - Ana dal **`main`**. Sen commit'ler ve push'larsın, o `git pull` yapar
 - Türkçe konuşuyor; **kod, yorum, commit mesajı, belge hepsi Türkçe**
 - Uzun teorik anlatım istemiyor. **Somut adım ve gerekçe** istiyor
@@ -467,7 +469,7 @@ girmez; `.env.example` yalnızca güvenli yer tutucu içerir.
 ### Her değişiklikten sonra
 
 ```powershell
-pytest -q                    # 716 test (uçtan uca dahil, ~2,5 dk)
+pytest -q                    # tam paket (uçtan uca dahil, birkaç dakika)
 ruff check .
 cd arayuz ; npm run lint ; npx tsc --noEmit ; npm test ; cd ..
 ```
@@ -513,7 +515,7 @@ Seçici yazarken gereken döngü budur.
 
 ---
 
-*Son güncelleme: 716 test yeşil (uçtan uca dahil), arayüz temiz (eslint, tsc,
+*Son güncelleme: tam test paketi yeşil (uçtan uca dahil), arayüz temiz (eslint, tsc,
 18 vitest), `pip-audit` ve `npm audit` sıfır açık, `alembic check` temiz.
 CI bu makineden DOĞRULANAMADI: depo özel ve `gh` kurulu değil — push sonrası
 GitHub Actions'a elle bakılmalı. Docker da yerelde denenemedi (kurulu değil);

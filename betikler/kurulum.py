@@ -105,14 +105,14 @@ ANAHTAR_ADI = "KEEPMONEY_JWT_GIZLI_ANAHTAR"
 
 # Dinlenecek adres. VARSAYILAN 127.0.0.1 = YALNIZCA bu bilgisayar.
 #
-# Ev ağındaki telefondan bakmak için `KEEPMONEY_DINLEME=0.0.0.0` verilir.
-# Bu bilinçli olarak ORTAM DEĞİŞKENİ, varsayılan değil: 0.0.0.0 demek
-# "aynı ağdaki HERKES erişebilir" demektir. Ev ağında kabul edilebilir,
-# ama kafede/otelde/ortak Wi-Fi'da değildir — ve hız sınırı vekil arkasında
-# olmayı varsaydığı için (bkz. docs/MIMARI.md K24) doğrudan internete
-# açılmamalıdır.
+# Ev ağındaki telefondan bakmak için `KEEPMONEY_DINLEME=0.0.0.0` verilir —
+# ortam değişkeni ya da `.env` satırı olarak (bkz. `dinleme_adresi`).
+# Bilinçli olarak varsayılan DEĞİL: 0.0.0.0 demek "aynı ağdaki HERKES
+# erişebilir" demektir. Ev ağında kabul edilebilir, ama kafede/otelde/ortak
+# Wi-Fi'da değildir — ve hız sınırı vekil arkasında olmayı varsaydığı için
+# (bkz. docs/MIMARI.md K24) doğrudan internete açılmamalıdır.
 VARSAYILAN_HOST = "127.0.0.1"
-API_HOST = os.environ.get("KEEPMONEY_DINLEME", "").strip() or VARSAYILAN_HOST
+DINLEME_ADI = "KEEPMONEY_DINLEME"
 
 # Sağlık yoklaması HER ZAMAN yerel arayüzden yapılır: 0.0.0.0 bir hedef
 # adres değil, "tüm arayüzler" demektir; ona bağlanmak platforma göre
@@ -203,16 +203,54 @@ def env_degeri(satirlar: list[str], ad: str) -> str | None:
     (`KEEPMONEY_SMTP_PORT=587   # 465 → doğrudan SSL`). python-dotenv de
     tırnaksız değerlerde aynısını yapıyor; burada farklı davranmak, dosyayı
     uygulamanın okuduğundan BAŞKA türlü okumak olurdu.
+
+    Tırnaklı değerin ARDINDAN gelen yorum da atılır
+    (`X="0.0.0.0"  # yorum` → `0.0.0.0`); tırnağın İÇİNDEKİ `#` değere
+    aittir. Yorum ayracı, önünde boşluk YA DA SEKME olan `#`tır.
     """
     for satir in satirlar:
         eslesme = _ATAMA.match(satir)
         if not eslesme or eslesme.group(1) != ad:
             continue
         ham = eslesme.group(2).strip()
-        if len(ham) >= 2 and ham[:1] in {'"', "'"} and ham[-1:] == ham[:1]:
-            return ham[1:-1]
-        return ham.split(" #")[0].strip()
+        if ham[:1] in {'"', "'"}:
+            kapanis = ham.find(ham[0], 1)
+            if kapanis != -1:
+                kalan = ham[kapanis + 1:].strip()
+                if not kalan or kalan.startswith("#"):
+                    return ham[1:kapanis]
+        if ham.startswith("#"):              # `X=   # yalnızca yorum` → boş
+            return ""
+        return re.split(r"\s#", ham, maxsplit=1)[0].strip()
     return None
+
+
+def dinleme_adresi(kok: pathlib.Path = KOK,
+                   ortam: dict[str, str] | None = None) -> str:
+    """API'nin dinleyeceği adres: önce ortam değişkeni, sonra `.env`.
+
+    NEDEN `.env` DE OKUNUYOR: docs/CALISTIRMA.md kullanıcıya
+    `KEEPMONEY_DINLEME=0.0.0.0` satırını `.env`e yazmasını söylüyor; ama bu
+    değişken `ayarlar.py`de değil (uvicorn'un `--host`u, uygulama ayarı
+    değil) ve `basla.bat` yolunda kimse `.env`i ortama yüklemiyor. Yalnızca
+    ortamdan okununca satır SESSİZCE etkisiz kalıyordu: API yine 127.0.0.1'i
+    dinliyor, telefon bağlanamıyordu.
+
+    Ortam değişkeni ÖNCELİKLİ: elle verilen değer dosyadakini geçer
+    (python-dotenv/pydantic-settings ile aynı sıra). Boş değer "tanımsız"
+    sayılır. `.env` okunamıyorsa varsayılana düşülür — bu bir güvenlik
+    ayarı; belirsizlikte DAR olan seçilir.
+    """
+    ortam = os.environ if ortam is None else ortam
+    deger = (ortam.get(DINLEME_ADI) or "").strip()
+    if deger:
+        return deger
+    env = kok / ".env"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if env.is_file():
+            deger = (env_degeri(env.read_text(encoding="utf-8").splitlines(),
+                                DINLEME_ADI) or "").strip()
+    return deger or VARSAYILAN_HOST
 
 
 def anahtar_satirini_doldur(satirlar: list[str],
@@ -825,7 +863,7 @@ def komut_basla(kok: pathlib.Path = KOK) -> int:
     py = venv_python(kok)
     surecler = [
         ("api", [str(py), "-m", "uvicorn", "keepmoney.api.app:app",
-                 "--host", API_HOST, "--port", str(API_PORT)]),
+                 "--host", dinleme_adresi(kok), "--port", str(API_PORT)]),
         ("tarayici", [str(py), "-m", "keepmoney.zamanlayici"]),
     ]
 
