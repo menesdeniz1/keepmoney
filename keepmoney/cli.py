@@ -231,6 +231,75 @@ def k_setler(db: Session, a) -> tuple[object, str]:
     return veri, "\n".join(satirlar) or "Set yok."
 
 
+def _set_satiri(s: dict) -> str:
+    return (f"[{s['id']}] {s['ad']} · bütçe {tl(s['hedef_butce'])} · "
+            f"toplam {tl(s['toplam'])} · {s['uye_sayisi']} üye")
+
+
+def _uyelik_metni(sonuc: dict) -> list[str]:
+    satirlar = []
+    if sonuc["eklendi"]:
+        satirlar.append("Eklendi: " + ", ".join(f"#{i}" for i in sonuc["eklendi"]))
+    satirlar += [f"Atlandı: #{k['id']} ({k['sebep']})" for k in sonuc["atlandi"]]
+    return satirlar
+
+
+def k_set_olustur(db: Session, a) -> tuple[object, str]:
+    """Set kurar; `--izleme` verilirse üyeleri de aynı komutta ekler.
+
+    Doğrulama API ile AYNI şemadan geçer (ad uzunluğu, bütçe sınırı): kural
+    iki yüzde iki farklı yazılmasın."""
+    k = _kullanici(db, a.eposta)
+    istek = semalar.SetIstegi(ad=a.ad, hedef_butce=a.butce)
+    s = set_svc.olustur(db, k, istek.ad, hedef_butce=istek.hedef_butce)
+    uyelik = {"eklendi": [], "atlandi": []}
+    if a.izleme:
+        uyelik = set_svc.uyeleri_ekle(db, k, s.id, a.izleme)
+    veri = _sema(semalar.SetYaniti, set_svc.ozet(db, s)) | uyelik
+    return veri, "\n".join(["Set kuruldu: " + _set_satiri(veri), *_uyelik_metni(uyelik)])
+
+
+def k_set_ekle(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    uyelik = set_svc.uyeleri_ekle(db, k, a.set_id, a.izleme_idler)
+    s = set_svc.getir(db, k, a.set_id)
+    veri = _sema(semalar.SetYaniti, set_svc.ozet(db, s)) | uyelik
+    return veri, "\n".join([_set_satiri(veri), *_uyelik_metni(uyelik)])
+
+
+def k_set_cikar(db: Session, a) -> tuple[object, str]:
+    """Ürünleri setten çıkarır; İZLEMELER SİLİNMEZ."""
+    k = _kullanici(db, a.eposta)
+    cikarildi = [i for i in a.izleme_idler
+                 if set_svc.uye_cikar(db, k, a.set_id, i)]
+    uye_degil = [i for i in a.izleme_idler if i not in cikarildi]
+    s = set_svc.getir(db, k, a.set_id)
+    veri = _sema(semalar.SetYaniti, set_svc.ozet(db, s)) | {
+        "cikarildi": cikarildi, "uye_degil": uye_degil}
+    satirlar = [_set_satiri(veri)]
+    if cikarildi:
+        satirlar.append("Çıkarıldı: " + ", ".join(f"#{i}" for i in cikarildi))
+    if uye_degil:
+        satirlar.append("Üye değildi: " + ", ".join(f"#{i}" for i in uye_degil))
+    return veri, "\n".join(satirlar)
+
+
+def k_set_sil(db: Session, a) -> tuple[object, str]:
+    """Seti siler; üyesi olan izlemeler DURUR, yalnızca gruplama kalkar."""
+    k = _kullanici(db, a.eposta)
+    s = set_svc.getir(db, k, a.set_id)
+    ad = s.ad
+    if not a.evet:
+        if not sys.stdin.isatty():
+            raise CliHatasi("Onay gerekiyor: etkileşimsiz ortamda --evet ver")
+        print(f"[{s.id}] {ad} seti silinsin mi? (izlemeler kalır) [e/H] ",
+              end="", file=sys.stderr, flush=True)
+        if input().strip().lower() not in ("e", "evet", "y", "yes"):
+            raise CliHatasi("Vazgeçildi")
+    set_svc.sil(db, k, a.set_id)
+    return {"silindi": a.set_id}, f"[{a.set_id}] {ad} seti silindi; izlemeler duruyor."
+
+
 def k_uyarilar(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     veri = [_sema(semalar.UyariYaniti, u)
@@ -411,6 +480,19 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("--evet", action="store_true", help="onay sorma")
     ekle("firsatlar", k_firsatlar, "iyi fiyattaki izlemeler")
     ekle("setler", k_setler, "setler ve bütçe durumu")
+    sp = ekle("set-olustur", k_set_olustur, "yeni set kur (isteğe bağlı üyelerle)")
+    sp.add_argument("ad")
+    sp.add_argument("--butce", type=_fiyat, metavar="FIYAT")
+    sp.add_argument("--izleme", type=int, nargs="+", metavar="ID")
+    sp = ekle("set-ekle", k_set_ekle, "sete izleme ekle")
+    sp.add_argument("set_id", type=int)
+    sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
+    sp = ekle("set-cikar", k_set_cikar, "izlemeyi setten çıkar (izleme silinmez)")
+    sp.add_argument("set_id", type=int)
+    sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
+    sp = ekle("set-sil", k_set_sil, "seti sil (izlemeler kalır)")
+    sp.add_argument("set_id", type=int)
+    sp.add_argument("--evet", action="store_true", help="onay sorma")
     sp = ekle("uyarilar", k_uyarilar, "son uyarılar")
     sp.add_argument("--okunmamis", action="store_true")
     sp.add_argument("--limit", type=_uyari_limiti, default=uyari_svc.VARSAYILAN_LIMIT)
