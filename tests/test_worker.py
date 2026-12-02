@@ -2155,7 +2155,9 @@ def test_tarayip_kirayi_birakan_urunu_eski_listeli_tarayici_yeniden_taramaz(
 
 
 def test_suresi_asilan_kirayi_birakmak_yeni_sahibinin_kirasini_silmez(
-        db_uretim, motor):
+        db_uretim, motor, monkeypatch):
+    import keepmoney.worker as worker_modulu
+
     db_b = sessionmaker(bind=motor, autoflush=False)()
     try:
         urun_id, cekici = _kiralik_urun(db_uretim)
@@ -2164,11 +2166,14 @@ def test_suresi_asilan_kirayi_birakmak_yeni_sahibinin_kirasini_silmez(
         kira_a = a._kirala(urun_id)
 
         # A'nın taraması kira süresini aştı: süre doldu, B ürünü aldı.
-        db_b.query(Product).filter(Product.id == urun_id).update(
-            {Product.kira_bitis: utc_simdi() - timedelta(seconds=1)})
-        db_b.commit()
+        # Saat GERÇEKTEN ileri alınır: kiranın kimliği bitiş zamanıdır ve iki
+        # kira aynı anda alınmış gibi görünürse (Windows saatinin ~15 ms
+        # çözünürlüğünde ardışık iki çağrı aynı değeri döndürebiliyor) test
+        # olmayacak bir durumu sınardı. Gerçekte B en erken 10 dk sonra alır.
+        sonra = utc_simdi() + timedelta(minutes=worker_modulu.KIRA_SURESI_DK + 1)
+        monkeypatch.setattr(worker_modulu, "utc_simdi", lambda: sonra)
         kira_b = b._kirala(urun_id)
-        assert kira_b is not None
+        assert kira_b is not None and kira_b != kira_a
 
         a._kirayi_birak(urun_id, kira_a)
         assert _kira(motor, urun_id) == kira_b
