@@ -9,9 +9,11 @@ FastAPI'ninkine benziyor ve v3 ile tip desteği güçlü. Sürdürülen, güncel
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import math
+import signal
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
@@ -493,10 +495,35 @@ def bot_olustur() -> Bot | None:
     return Bot(token=token)
 
 
+async def _durdurulana_kadar_bekle() -> None:
+    """Token yokken süreç ÇIKMAZ, boşta bekler.
+
+    Eskiden hemen 0 ile çıkıyordu. compose'da `restart: unless-stopped`
+    çıkış kodu ne olursa olsun yeniden başlatır: token tanımlamamış bir
+    kurulumda bot konteyneri sonsuz bir başla-çık döngüsüne giriyor ve
+    günlüğü dolduruyordu. Politikayı `on-failure` yapmak çözüm değil — o
+    zaman temiz kapanan (0) gerçek bot da makine yeniden başlayınca geri
+    gelmezdi.
+
+    Sinyal işleyicileri açıkça kurulur: konteynerde bu süreç PID 1'dir ve
+    PID 1 işleyicisi olmayan SIGTERM'i YOK SAYAR — `docker stop` 10 saniye
+    bekleyip öldürmek zorunda kalırdı. Windows'ta `add_signal_handler` yok;
+    orada Ctrl+C zaten KeyboardInterrupt ile keser.
+    """
+    log.info("Bot boşta bekliyor; token tanımlayıp yeniden başlatınca çalışır")
+    dur = asyncio.Event()
+    dongu = asyncio.get_running_loop()
+    for sinyal in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            dongu.add_signal_handler(sinyal, dur.set)
+    await dur.wait()
+
+
 async def calistir() -> None:
     """Uzun yoklama ile bot döngüsü. `python -m keepmoney.bot` ile çalışır."""
     bot = bot_olustur()
     if bot is None:
+        await _durdurulana_kadar_bekle()
         return
     log.info("Telegram botu başlatılıyor (uzun yoklama)")
     await dp.start_polling(bot)

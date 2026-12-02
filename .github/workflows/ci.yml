@@ -296,12 +296,16 @@ jobs:
           done
           curl -fsS http://127.0.0.1:9100/metrics | grep -q '^python_info'
 
+      # `bot` da listede: CI'da token YOK. Eskiden bu durumda süreç çıkıyor,
+      # compose da onu sonsuz döngüde yeniden başlatıyordu (durumu `restarting`).
       - name: Servisler çalışıyor
         run: |
           docker compose ps -a
-          for s in veritabani api tarayici vekil; do
+          for s in veritabani api tarayici vekil bot; do
             docker compose ps --status running --services | grep -qx "$s"               || { echo "$s çalışmıyor"; exit 1; }
           done
+          # Anlık "running" yanıltabilir: döngüdeki konteyner de arada çalışır.
+          test "$(docker inspect -f '{{.RestartCount}}' "$(docker compose ps -q bot)")" = 0
 
       - name: Günlükler (hata olursa)
         if: failure()
