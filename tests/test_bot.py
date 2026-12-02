@@ -1155,3 +1155,21 @@ async def test_aiogram_postaci_kalici_hatada_false_doner():
             raise RuntimeError("Forbidden: bot was blocked by the user")
 
     assert await AiogramPostaci(_BozukBot()).gonder("1", "m") is False
+
+
+@pytest.mark.asyncio
+async def test_token_yokken_bot_cikmaz_bosta_bekler(monkeypatch):
+    """Token yokken süreç hemen çıkarsa compose onu sonsuza dek yeniden
+    başlatır. Çıkmamalı; durdurma işareti gelince temiz dönmeli."""
+    import asyncio
+
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "bot_olustur", lambda: None)
+    gorev = asyncio.create_task(uygulama.calistir())
+    await asyncio.sleep(0.2)
+    assert not gorev.done()
+
+    gorev.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await gorev
