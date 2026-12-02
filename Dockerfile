@@ -8,7 +8,7 @@ COPY arayuz/ ./
 RUN npm run build
 
 # ── Python katmanı ───────────────────────────────────────────────
-FROM python:3.12-slim AS taban
+FROM python:3.15-slim AS taban
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
