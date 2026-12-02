@@ -21,12 +21,17 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli ekle <url> --hedef <fiyat>
 .venv\Scripts\python.exe -m keepmoney.cli hedef <id> <fiyat|yok>
 .venv\Scripts\python.exe -m keepmoney.cli tara --izleme <id>
+.venv\Scripts\python.exe -m keepmoney.cli set-olustur "<ad>" --butce <fiyat> --izleme <id> <id>
+.venv\Scripts\python.exe -m keepmoney.cli set-ekle <set_id> <id> <id>
+.venv\Scripts\python.exe -m keepmoney.cli set-cikar <set_id> <id>
+.venv\Scripts\python.exe -m keepmoney.cli set-sil <set_id>
 ```
 
 - Birden fazla hesap varsa komutlar `--eposta` ister. Hangi hesap olduğunu
   kullanıcıya sor; e-postaları veritabanından listeleme.
-- `ekle`, `hedef`, `sil` veriyi değiştirir: kullanıcı açıkça istediğinde çalıştır.
-  `sil` her zaman onay ister (`--evet` yalnızca kullanıcı onayladıysa).
+- `ekle`, `hedef`, `sil` ve `set-*` veriyi değiştirir: kullanıcı açıkça
+  istediğinde çalıştır. `sil` ve `set-sil` her zaman onay ister (`--evet`
+  yalnızca kullanıcı onayladıysa). `set-cikar`/`set-sil` izlemeleri silmez.
 - `tara` gerçek mağaza sitelerine istek atar ve dakikalar sürebilir; yalnızca
   istendiğinde ve dar kapsamla (`--izleme`) çalıştır. Telegram'a göndermez.
 - `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.

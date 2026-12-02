@@ -446,3 +446,62 @@ def test_yardim_ve_kullanim_hatasi(capsys):
     assert cli.main(["--help"]) == 0
     assert cli.main([]) == 2
     assert cli.main(["detay", "abc"]) == 2
+
+
+# ── Set komutları ────────────────────────────────────────────────
+
+def _iki_izleme(fabrika, capsys):
+    _, a = jcalistir(fabrika, capsys, "ekle", URL)
+    _, b = jcalistir(fabrika, capsys, "ekle", URL.replace("/urun", "/baska-urun"))
+    return a["id"], b["id"]
+
+
+def test_set_olustur_uyeleriyle_kurar(fabrika, db, capsys):
+    kullanici(db)
+    a, b = _iki_izleme(fabrika, capsys)
+    kod, veri = jcalistir(fabrika, capsys, "set-olustur", "Masa + monitör",
+                          "--butce", "60.000", "--izleme", str(a), str(b), "999")
+    assert kod == 0
+    assert veri["ad"] == "Masa + monitör" and veri["hedef_butce"] == 60000.0
+    assert veri["eklendi"] == [a, b]
+    assert veri["atlandi"] == [{"id": 999, "sebep": "bulunamadi"}]
+    assert veri["uye_sayisi"] == 2
+
+    kod, setler = jcalistir(fabrika, capsys, "setler")
+    assert [s["ad"] for s in setler] == ["Masa + monitör"]
+
+
+def test_set_ekle_cikar_ve_sil_izlemeleri_silmez(fabrika, db, capsys):
+    kullanici(db)
+    a, b = _iki_izleme(fabrika, capsys)
+    _, s = jcalistir(fabrika, capsys, "set-olustur", "Deneme")
+    sid = str(s["id"])
+
+    kod, veri = jcalistir(fabrika, capsys, "set-ekle", sid, str(a), str(b), str(a))
+    assert kod == 0 and veri["eklendi"] == [a, b]
+    assert veri["atlandi"] == [{"id": a, "sebep": "zaten_uye"}]
+
+    kod, veri = jcalistir(fabrika, capsys, "set-cikar", sid, str(a), "999")
+    assert kod == 0
+    assert veri["cikarildi"] == [a] and veri["uye_degil"] == [999]
+    assert veri["uye_sayisi"] == 1
+
+    kod, veri = jcalistir(fabrika, capsys, "set-sil", sid, "--evet")
+    assert (kod, veri) == (0, {"silindi": s["id"]})
+    assert jcalistir(fabrika, capsys, "setler") == (0, [])
+    _, liste = jcalistir(fabrika, capsys, "liste")
+    assert {w["id"] for w in liste} == {a, b}          # izlemeler duruyor
+
+
+def test_set_komutlari_hatalari_anlasilir(fabrika, db, capsys, monkeypatch):
+    kullanici(db)
+    kod, veri = jcalistir(fabrika, capsys, "set-ekle", "42", "1")
+    assert kod == 1 and "hata" in veri                  # olmayan set
+    kod, veri = jcalistir(fabrika, capsys, "set-olustur", "x" * 61)
+    assert kod == 1 and "hata" in veri                  # şema: ad en çok 60
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    _, s = jcalistir(fabrika, capsys, "set-olustur", "Kalsın")
+    kod, veri = jcalistir(fabrika, capsys, "set-sil", str(s["id"]))
+    assert kod == 1 and "--evet" in veri["hata"]
+    assert len(jcalistir(fabrika, capsys, "setler")[1]) == 1
