@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from . import siteler
 from .aglar import (
     MAKS_GOVDE_BAYT,
     MAKS_YONLENDIRME,
@@ -434,6 +435,8 @@ class HttpCekici:
         denemeler: list[Cekim] = []
 
         kural = kural or {}
+        # Yalnızca www'lu adreste yanıt veren siteler (bkz. `cekim_adresi`).
+        url = siteler.cekim_adresi(url, kural)
 
         if kural.get("render"):
             c = self._playwright(url, kural)

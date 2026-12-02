@@ -1,0 +1,9 @@
+domain: "ikea.com.tr"
+satici: "IKEA"
+render: false
+# Fiyat varsayılan zincirle (JSON-LD) okunuyor. Ama JSON-LD'nin STOK beyanı
+# güvenilmez: satışta olan ürünlerde de `OutOfStock` yazıyor (ölçüldü). Ana
+# ürünün "Sepete Ekle" bağlantısı sayfadaysa ürün satıştadır. `a.btn-basket`
+# yalnızca ana ürünün düğmesi; önerilen ürünlerinki `span.mini-basket-btn`.
+satista_secici: "a.btn-basket.product-addtobasket[data-sprcode]"
+notlar: "JSON-LD availability alanına güvenme; bkz. ayikla._satista_gorunuyor"

@@ -21,6 +21,7 @@ from pydantic import (
 )
 
 from .guvenlik import MAKS_PAROLA_BAYT
+from .models import PARA_UST_SINIR
 
 # ── İstek boyut sınırları ─────────────────────────────────────────
 # Sınırsız alan, tek istekte megabaytlarca veri yazma girişimine açık
@@ -38,6 +39,11 @@ MAKS_SET_IDLER = 100
 # `Infinity`/`NaN` kabul ediyor ve `gt=0` sonsuzu durdurmuyor (ÖLÇÜLDÜ:
 # PATCH hedef_fiyat=Infinity → 200). Sonsuz hedef "her fiyat hedefte"
 # demek; NaN her karşılaştırmada False döner.
+#
+# Aynı alanlarda `le=PARA_UST_SINIR`: sütun PostgreSQL'de NUMERIC(12,2)
+# (models.Para); sığmayan değer veritabanında "numeric field overflow" ile
+# 500 dönüyordu, burada 422 ile reddedilir. Servis katmanı da aynı sınırı
+# uygular (servisler/izleme.py) — bot ve CLI bu şemadan geçmiyor.
 
 # ─────────────────────────── Kimlik ───────────────────────────
 
@@ -236,18 +242,23 @@ class UrunDetay(UrunOzet):
 class IzlemeEkleIstegi(BaseModel):
     """Kullanıcı sadece linki yapıştırır; ad/kategori sayfadan çıkarılır."""
     url: HttpUrl
-    hedef_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    acil_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    hedef_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                      allow_inf_nan=False)
+    acil_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                     allow_inf_nan=False)
     # Bir ürün BİRDEN ÇOK sette olabilir (bkz. models.set_uyeleri).
     set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
 
 
 class IzlemeGuncelleIstegi(BaseModel):
-    hedef_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    acil_fiyat: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    hedef_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                      allow_inf_nan=False)
+    acil_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                     allow_inf_nan=False)
     aktif: bool | None = None
     kilitli: bool | None = None
-    kilitli_fiyat: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    kilitli_fiyat: float | None = Field(default=None, ge=0, le=PARA_UST_SINIR,
+                                        allow_inf_nan=False)
     # PATCH semantiği: anahtarın VARLIĞI "üyelikleri şu listeye eşitle"
     # demek. Boş liste "hiçbir sette olmasın" — silme değil, tanım.
     set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
@@ -297,7 +308,8 @@ class IzlemeDetay(IzlemeYaniti):
 
 class SetIstegi(BaseModel):
     ad: str = Field(min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    hedef_butce: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                      allow_inf_nan=False)
     sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
 
@@ -325,7 +337,8 @@ class SetGuncelleIstegi(BaseModel):
     Oluşturma ile güncellemenin sözleşmesi aynı değildir.
     """
     ad: str | None = Field(default=None, min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    hedef_butce: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                      allow_inf_nan=False)
     sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
 

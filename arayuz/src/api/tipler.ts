@@ -24,6 +24,12 @@ export interface Kullanici {
   created_at: string
 }
 
+/** `GET /api/sistem/yapilandirma` — kimliksiz, kuruluma ait (kullanıcıya değil). */
+export interface SistemYapilandirmasi {
+  /** `false` → SMTP yok; sıfırlama/doğrulama bağlantıları e-postayla gitmez. */
+  eposta_gonderimi: boolean
+}
+
 export interface SetGuncelleGirdi {
   ad?: string
   hedef_butce?: number | null

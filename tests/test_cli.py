@@ -309,6 +309,81 @@ def test_tara_baskasinin_izlemesi(fabrika, db, capsys):
     assert kod == 1 and cekici.cagrilar == []
 
 
+def _kirala(db, urun_id, dk=5):
+    """Başka bir worker'ın o an tuttuğu kira."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    bitis = utc_simdi() + timedelta(minutes=dk)
+    db.query(Product).filter(Product.id == urun_id).update({Product.kira_bitis: bitis})
+    db.commit()
+    return bitis
+
+
+def test_tara_izleme_kirali_urunu_atlar_json_ayirt_eder(fabrika, db, capsys,
+                                                         telegram_yasak):
+    """Ürün başka bir worker'da taranırken CLI aynı ürünü taramaz, çökmez;
+    kısmi başarı çıkış kodu 0 ve `kirada` alanıyla bildirilir."""
+    u = kullanici(db)
+    kirali = _taranabilir(db, u)
+    serbest = _taranabilir(db, u, url="https://magaza.com/baska")
+    bitis = _kirala(db, kirali.product_id)
+    cekici = KapanirSahteCekici({"https://magaza.com/baska": urun_sayfasi("100")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme",
+                          str(kirali.id), str(serbest.id), cekici=cekici)
+
+    assert kod == 0
+    assert veri["taranan_urun"] == 1
+    assert cekici.cagrilar == ["https://magaza.com/baska"]
+    assert veri["kirada"] == [{"urun_id": kirali.product_id, "ad": "Test",
+                               "izleme_idler": [kirali.id]}]
+    db.expire_all()
+    assert db.get(Product, kirali.product_id).kira_bitis == bitis,         "başkasının kirasına dokunuldu"
+    assert db.get(Product, serbest.product_id).kira_bitis is None
+
+
+def test_tara_izleme_kirali_urun_duz_metinde_anlasilir(fabrika, db, capsys,
+                                                       telegram_yasak):
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+    _kirala(db, w.product_id)
+
+    kod, out, _ = calistir(fabrika, capsys, "tara", "--izleme", str(w.id),
+                           cekici=KapanirSahteCekici({}))
+    assert kod == 0
+    assert "başka bir tarayıcıda taranıyor" in out and f"izleme {w.id}" in out
+
+
+def test_tara_izleme_sirasi_gelmemis_urunu_de_tarar_ve_kirayi_birakir(
+        fabrika, db, capsys, telegram_yasak):
+    """İsteğe bağlı tarama sıra şartına bakmaz (eski davranış); kira alınır
+    ve tarama bitince bırakılır."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+    db.query(Product).filter(Product.id == w.product_id).update(
+        {Product.sonraki_kontrol: utc_simdi() + timedelta(hours=5)})
+    db.commit()
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme", str(w.id), cekici=cekici)
+
+    assert kod == 0 and veri["taranan_urun"] == 1 and veri["kirada"] == []
+    db.expire_all()
+    assert db.get(Product, w.product_id).kira_bitis is None
+
+
+def test_tara_tur_json_kirada_alani_bos(fabrika, db, capsys, telegram_yasak):
+    kullanici(db)
+    kod, veri = jcalistir(fabrika, capsys, "tara", cekici=KapanirSahteCekici({}))
+    assert kod == 0 and veri["kirada"] == []
+
+
 # ─────────────────────────── durum ───────────────────────────
 
 def test_durum_json_anahtarlar(fabrika, db, capsys):
@@ -328,6 +403,28 @@ def test_durum_json_anahtarlar(fabrika, db, capsys):
 
     kod, out, _ = calistir(fabrika, capsys, "durum")
     assert kod == 0 and "Göç sürümü" in out
+
+
+@pytest.mark.parametrize(("sunucu", "beklenen", "satir"),
+                         [("smtp.ornek.com", True, "E-posta gönderimi: açık"),
+                          ("", False, "E-posta gönderimi: KAPALI")])
+def test_durum_eposta_gonderimini_gosterir(fabrika, capsys, monkeypatch,
+                                           sunucu, beklenen, satir):
+    """Kendi sunucusunu kuran kişi "neden e-posta gelmedi"yi buradan görür."""
+    from keepmoney.ayarlar import ayarlar
+
+    monkeypatch.setenv("KEEPMONEY_SMTP_SUNUCU", sunucu)
+    ayarlar.cache_clear()
+    try:
+        kod, veri = jcalistir(fabrika, capsys, "durum")
+        assert kod == 0 and veri["eposta_gonderimi"] is beklenen
+        # Sunucu adı JSON'a sızmaz; yalnızca boolean.
+        assert "smtp.ornek.com" not in json.dumps(veri)
+
+        kod, out, _ = calistir(fabrika, capsys, "durum")
+        assert kod == 0 and satir in out
+    finally:
+        ayarlar.cache_clear()
 
 
 def test_durum_parolayi_maskeler(motor, capsys, monkeypatch):

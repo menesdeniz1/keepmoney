@@ -155,7 +155,7 @@ kullanabilen bir kodlama asistanına ("birikenleri analiz et", "şu linki ekle",
 "fiyatları şimdi kontrol et") iş yaptırmak için.
 
 ```bash
-python -m keepmoney.cli durum                      # sistem özeti: göç, sayılar, kaynak durumları
+python -m keepmoney.cli durum                      # sistem özeti: göç, sayılar, kaynak durumları, e-posta gönderimi açık mı
 python -m keepmoney.cli liste                      # izlemeler, güncel fiyat, hedef, sinyal
 python -m keepmoney.cli detay 12                   # kaynaklar + fiyat analizi (90g dip, trend, yorum)
 python -m keepmoney.cli ekle <url> --hedef 45000   # yeni izleme

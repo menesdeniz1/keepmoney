@@ -7,10 +7,16 @@
 domain: "ornek.com"        # www. YAZMA
 satici: "Örnek Mağaza"
 render: false              # fiyat boş geliyorsa true yap (JS ile yükleniyor)
+# www: true                # site YALNIZCA www'lu adreste yanıt veriyorsa (çıplak
+#                          # alan adı zaman aşımına düşüyorsa). Saklanan URL değişmez.
 toplayici: false           # karşılaştırma sitesi mi (akakçe gibi)
 
 # Varsayılan zincir fiyatı bulamıyorsa siteye özel CSS seçici:
 fiyat_secici: ".product-price"
+
+# Sitenin JSON-LD'si satıştaki ürüne de "OutOfStock" diyorsa (ikea.com.tr):
+# satışta olmanın DOM'daki kanıtı. Sayfada bulunursa stok beyanı yok sayılır.
+# satista_secici: "a.sepete-ekle"
 
 # Gövde regex'inin bakacağı alanı DARALT. Ana fiyat bloğu sayfada yoksa
 # (stok tükendi) regex sponsorlu ürünün fiyatını okuyabiliyor; bu alan

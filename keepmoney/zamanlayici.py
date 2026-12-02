@@ -14,9 +14,11 @@ Bu döngü tek süreçte çalışır ve şunu yapar:
   3. ölçümleri güncelle
   4. uyu
 
-İkinci worker gerektiğinde geçiş yolu açık: `taranacak_urunler`e
-`SELECT ... FOR UPDATE SKIP LOCKED` eklemek (Postgres) tek satırlık iştir ve
-kuyruk kütüphanesi olmadan yatay ölçekleme sağlar.
+Bu süreçten birden çok çalıştırmak güvenli: `tur_calistir` her ürünü
+taramadan önce süreli bir kira (`Product.kira_bitis`) alır, iki süreç aynı
+ürünü taramaz (MIMARI K67). `SKIP LOCKED` gerekmez, SQLite'ta da çalışır.
+Uyarı iletimi (adım 2) de aynı desenle korunur (`Alert.gonderim_kira_bitis`):
+iki süreç aynı uyarıyı iki kez göndermez.
 """
 from __future__ import annotations
 

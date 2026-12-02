@@ -636,3 +636,39 @@ def test_beyansiz_fiyatli_teklif_varsa_tumu_tukendi_sayilmaz():
     c = cikar(html)
     assert c.fiyat == 100.0
     assert c.stok_yok is False
+
+
+# ── JSON-LD stok beyanı güvenilmez siteler (ikea.com.tr) ─────────
+
+_IKEA_BENZERI = """<html><head><script type="application/ld+json">
+{"@context":"https://schema.org/","@type":"Product","name":"MICKE masa",
+ "offers":{"@type":"Offer","priceCurrency":"TRY","price":"6999.00",
+           "availability":"https://schema.org/OutOfStock"}}
+</script></head><body><h1>MICKE masa</h1>%s""" + "<p>dolgu</p>" * 200 + "</body></html>"
+
+_SEPETE_EKLE = ('<a href="javascript:;" class="btn-basket btn product-addtobasket"'
+                ' data-sprcode="80213074">Sepete Ekle</a>')
+_ONERILEN = '<span class="mini-basket-btn product-addtobasket" data-sprcode="9"></span>'
+
+
+def test_satista_kaniti_varsa_jsonld_stok_yok_beyani_yok_sayilir():
+    """Gerçek ikea.com.tr sayfasında ölçüldü: satıştaki ürünün JSON-LD'si
+    OutOfStock diyor. Kural dosyasındaki kanıt sayfadaysa fiyat geçerlidir."""
+    from keepmoney.siteler import kural
+
+    c = cikar(_IKEA_BENZERI % _SEPETE_EKLE, kural("ikea.com.tr"))
+    assert c.fiyat == 6999.0
+    assert c.stok_yok is False
+
+
+def test_satista_kaniti_yoksa_jsonld_beyani_gecerli_kalir():
+    """Düğme yoksa (ya da yalnızca ÖNERİLEN ürünlerin mini düğmesi varsa)
+    site gerçekten tükenmiş diyor demektir."""
+    from keepmoney.siteler import kural
+
+    assert cikar(_IKEA_BENZERI % "", kural("ikea.com.tr")).stok_yok is True
+    assert cikar(_IKEA_BENZERI % _ONERILEN, kural("ikea.com.tr")).stok_yok is True
+
+
+def test_satista_secici_tanimsiz_sitede_davranis_degismez():
+    assert cikar(_IKEA_BENZERI % _SEPETE_EKLE, {}).stok_yok is True

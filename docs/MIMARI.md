@@ -289,6 +289,8 @@ Gönderim başarısızsa bayrak çevrilmez → sonraki turda yeniden denenir. Te
 
 **Geçiş yolu açık:** İkinci worker gerektiğinde `taranacak_urunler`'e Postgres'in `SELECT ... FOR UPDATE SKIP LOCKED`'ı eklenir — kuyruk kütüphanesi olmadan yatay ölçekleme. O gün gelmeden altyapı kurmak, kullanılmayan karmaşıklıktır.
 
+**Güncelleme (K67):** Çoklu worker, `SKIP LOCKED` yerine veritabanından bağımsız süreli bir ürün kirasıyla (`Product.kira_bitis`) çözüldü — yine kuyruk kütüphanesi yok.
+
 ---
 
 ## K25 — Ortaklık (affiliate): kanonik URL'ye dokunulmaz
@@ -1054,3 +1056,80 @@ ikincil kolaylık olarak kalır.
 
 Set üyeleri API yanıtına eklendi; **ek sorgu maliyeti yok**, üyeler
 `selectinload` ile zaten yükleniyordu (bkz. `servisler/setler.py::_UYELERLE`).
+
+---
+
+## K67 — Çoklu worker: süreli ürün kirası, `SKIP LOCKED` değil
+
+**Sorun:** `taranacak_urunler` + `tur_calistir` kilitsizdi; iki worker süreci
+aynı anda çalışırsa sırası gelen ürünü ikisi de tarıyordu — çift okuma, çift
+uyarı.
+
+**Karar:** `Product.kira_bitis` (nullable tarih). Worker her ürünü taramadan
+ÖNCE tek bir koşullu UPDATE ile kiralar:
+
+    UPDATE products SET kira_bitis = :simdi + KIRA_SURESI_DK
+    WHERE id = :id
+      AND (kira_bitis IS NULL OR kira_bitis < :simdi)
+      AND (sonraki_kontrol IS NULL OR sonraki_kontrol <= :simdi)
+
+`rowcount == 1` değilse ürün atlanır. Kira hemen commit edilir (tarama
+sürerken diğer worker'lar görsün), tarama bitince — hatada da — yalnızca
+KENDİ kirası (`kira_bitis = <aldığı değer>`) kaldırılır. Seçim sorgusu da
+kirası süren ürünü süzer, ama bu yalnızca boşa denemeyi azaltır; asıl kapı
+UPDATE'tir.
+
+**Neden `SKIP LOCKED` değil:** SQLite'ta yok; iki motorda farklı kod yolu
+olurdu ve SQLite'ta (geliştirme, testler) çoklu worker hiç sınanamazdı.
+Satır kilidi işlem boyunca tutulmak zorunda — tarama dakikalar sürüyor ve ağ
+beklemesi boyunca açık işlem tutmak istemiyoruz. Süreli kira kilitsizdir ve
+kendini iyileştirir: kirayı tutan worker çökerse ürün `KIRA_SURESI_DK`
+(10 dk) sonra başkasına geçer.
+
+**Neden koşulda "sırası gelmiş" da var:** A ve B aynı listeyi seçer, A
+ürünü tarayıp kirayı bırakır; B'nin UPDATE'i kirasız satır görür. Sıra şartı
+olmasa ürün aynı turda ikinci kez taranırdı. A'nın taraması `sonraki_kontrol`'ü
+ileri aldığı için B'nin koşulu tutmaz.
+
+**Bilinen sınır:** Bir ürünün taranması `KIRA_SURESI_DK`'yı aşarsa kira dolar
+ve ikinci bir worker ürünü alabilir. Kira yenileme (heartbeat) eklenmedi;
+süre, tek ürün taramasından beklenen sürenin çok üstünde seçildi (ölçülmedi).
+
+**Tek yol:** `Tarayici.kirala_ve_tara` — `tur_calistir` ve CLI
+`tara --izleme` ikisi de onu çağırır. CLI sıra şartı olmadan kiralar
+(kullanıcı ürünü ŞİMDİ istiyor); ürün başka worker'daysa taramaz, çıkış kodu
+0 ve JSON'da `kirada` listesiyle bildirir.
+
+**Aynı desen uyarı iletiminde:** `Alert.gonderim_kira_bitis`
+(`bot/gonderici._sahiplen`, `GONDERIM_KIRASI_DK` = 5). Her uyarı
+göndermeden önce koşullu UPDATE (gönderilmemiş + eşik aşılmamış + kirasız)
+ile sahiplenilir; başarıda ve başarısızlıkta (hız sınırı dahil) kira hemen
+bırakılır. Süreç gönderim SIRASINDA çökerse o uyarı kira dolana kadar
+bekler — gidip gitmediği bilinmiyor; süre dolunca yeniden denenir (en kötü
+durumda çift mesaj, ama yalnızca çökme anında).
+
+---
+
+## K68 — Para PostgreSQL'de `NUMERIC(12,2)`, uygulamada yine `float`
+
+**Karar:** TL tutarı taşıyan 12 sütun (`models.Para`) PostgreSQL'de
+`NUMERIC(12, 2)` saklanır; `asdecimal=False` ile Python'a `float` döner. Alan
+katmanı (`analiz`, `karar`, `fiyat`) değişmedi — Decimal'e geçiş yok, yalnızca
+saklama tipi değişti. `Product.puan` para değil, `Float` kaldı.
+
+**SQLite'ta `Float` kalır** (`Float().with_variant(Numeric(...), "postgresql")`):
+SQLite dinamik tipli, `NUMERIC` bildirilse de ondalıklı değeri REAL saklar —
+kazanç yok. Modelde düz `Numeric` deseydik `alembic check` SQLite'ta FLOAT ≠
+NUMERIC görürdü ve bunu kapatmanın tek yolu `batch_alter_table` ile tabloyu
+yeniden kurmaktı (DEVIR §5.19 tuzağı). Göç (`8f3a6c2d1e95`) bu yüzden yalnızca
+PostgreSQL'de `ALTER COLUMN ... TYPE NUMERIC(12,2)` yapar, SQLite'ta iki yönde de
+no-op'tur. `env.py`de tip karşılaştırmasını kapatmak reddedildi: her sütunun
+gerçek tip farkını da körleştirirdi.
+
+**PostgreSQL'de sonuçları:** değerler kuruşa yuvarlanır; 10 milyar TL ve üstü
+yazılamaz ("numeric field overflow"). Ayıklayıcı zaten 100 milyonun üstünü
+reddediyor (`fiyat.MAKUL_UST_SINIR`). Kullanıcı girdisi (hedef, acil, kilitli
+fiyat, set bütçesi) `models.PARA_UST_SINIR` (9.999.999.999,99, DAHİL) ile
+sınırlı: şemada `le=` (422), serviste `izleme._degerleri_dogrula` (bot yolu).
+`lt=10_000_000_000` değil, çünkü değer yazılırken kuruşa yuvarlanır ve
+…,996 sınırın altında görünüp 10 milyara yuvarlanarak yine taşar.

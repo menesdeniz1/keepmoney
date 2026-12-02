@@ -29,8 +29,7 @@ def parse_tl(s) -> float | None:
     if s is None:
         return None
     if isinstance(s, (int, float)):
-        v = float(s)
-        return v if 0 < v < MAKUL_UST_SINIR else None
+        return _kurusa(float(s))
 
     temiz = _fiyat_adayi(str(s))
     if temiz is None:
@@ -118,6 +117,20 @@ def _sayi_coz(temiz: str) -> float | None:
         v = float(temiz)
     except ValueError:
         return None
+    return _kurusa(v)
+
+
+def _kurusa(v: float) -> float | None:
+    """Okunan fiyatı KURUŞA yuvarlar ve makul aralıkta mı diye bakar.
+
+    Bazı siteler kuruş altı hane veriyor (JSON-LD'de `149.985`: KDV hesabı,
+    JS kayan nokta artığı). Para sütunları PostgreSQL'de NUMERIC(12,2):
+    veritabanı bunu 149.99 saklar, ama aynı turda Python'daki değer 149.985
+    kalır ve dünkü (yuvarlanmış) okumayla karşılaştırılır — fiyat hiç
+    değişmediği halde "dip kırıldı" / "fiyat düştü" çıkardı. Sınırda bir kez
+    yuvarlanır; iki veritabanında da aynı değer dolaşır.
+    """
+    v = round(v, 2)
     return v if 0 < v < MAKUL_UST_SINIR else None
 
 

@@ -34,6 +34,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SistemYapilandirmasi,
   UyariTuru,
 } from './tipler'
 
@@ -58,6 +59,20 @@ export function useBen(): UseQueryResult<Kullanici> {
     // kullanıcıyı giriş ekranına atıyordu.
     retry: benYenidenDenensinMi,
     staleTime: 5 * 60_000,
+  })
+}
+
+/**
+ * Kurulum bilgisi (ör. e-posta gönderimi açık mı). Süreç ömrü boyunca
+ * değişmeyen bir yapılandırma: bir kez çekilir, yeniden çekilmez. Hata ya
+ * da yükleme sırasında `data` yok → çağıranlar bugünkü metni gösterir;
+ * not yalnızca sunucu "kapalı" dediğinde çıkar.
+ */
+export function useYapilandirma(): UseQueryResult<SistemYapilandirmasi> {
+  return useQuery({
+    queryKey: anahtar.yapilandirma,
+    queryFn: api.yapilandirma,
+    staleTime: Infinity,
   })
 }
 

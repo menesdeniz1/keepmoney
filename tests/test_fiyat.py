@@ -101,3 +101,11 @@ def test_kisa_tl_ondaliksiz():
 def test_yuzde_yon_isareti():
     assert yuzde(-4.23) == "↓%4,2"
     assert yuzde(2.1) == "↑%2,1"
+
+
+def test_kurus_alti_hane_yuvarlanir():
+    """Site `149.985` verirse veritabanı 149.99 saklar; karşılaştırmalar da
+    aynı değeri görmeli (yoksa değişmeyen fiyat "düştü" sayılır)."""
+    assert parse_tl(149.985000001) == 149.99
+    assert parse_tl("149,985001 TL") == 149.99
+    assert parse_tl(0.004) is None                   # yuvarlanınca 0: fiyat değil

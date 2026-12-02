@@ -382,6 +382,22 @@ ile yap. Ayrıca **kontrollü onay kutularında `check()` değil `click()`**
 kullan: işaret ancak sunucu cevabı gelip sorgu tazelenince döndüğü için
 `check()` "durumu değişmedi" diye patlar.
 
+
+**5.22 — Birden çok worker güvenli, ama kira süresi bir varsayımdır (K67).**
+Ürün taraması (`Tarayici.kirala_ve_tara`: `tur_calistir` ve
+`cli tara --izleme`) `Product.kira_bitis` ile, Telegram iletimi
+(`bot/gonderici.bekleyenleri_gonder`) `Alert.gonderim_kira_bitis` ile
+sahipleniliyor; iki süreç aynı ürünü taramaz, aynı uyarıyı iki kez
+göndermez. Sınırlar: tek ürün taraması `KIRA_SURESI_DK`'yı (10 dk), tek
+gönderim `GONDERIM_KIRASI_DK`'yı (5 dk) aşarsa kira dolar ve ikinci süreç
+aynı işi alabilir (kira yenileme yok). Gönderim sırasında çöken sürecin
+uyarısı kira dolana kadar bekler. Çoklu süreç gerçek PostgreSQL'de henüz
+denenmedi.
+
+**5.23 — Para sütunları lehçeye göre farklı tipte (K68).** PostgreSQL'de
+`NUMERIC(12,2)`, SQLite'ta `FLOAT` (`models.Para`). Yeni bir TL sütunu
+eklerken `Float` değil `Para` kullan; `8f3a6c2d1e95` göçünün listesi geçmiştir,
+yeni sütunun göçü kendi tipini yazar.
 ---
 
 ## 6. Çalışma ritmi ve kurallar

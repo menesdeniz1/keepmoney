@@ -47,6 +47,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from . import siteler
 from .aglar import guvenli_mi
 from .ayarlar import ayarlar
 from .cekici import sinirli_oku, yonlendirmeleri_izle
@@ -159,6 +160,8 @@ class RobotsKapisi:
         Kararsız kalınan her durumda True döner — robots.txt bir yasak
         beyanıdır; beyan yoksa yasak da yoktur.
         """
+        # Çekimle AYNI adres: robots.txt de yalnızca www'lu adreste olabilir.
+        url = siteler.cekim_adresi(url)
         p = urlparse(url)
         if not p.scheme or not p.hostname:
             return True
