@@ -1,8 +1,8 @@
 # Devir Dokümanı — KeepMoney
 
-Bu belge, projeyi **bulut oturumundan lokale** taşırken yazıldı. Sohbet
-geçmişi sıfırlanacağı için burada duran şey "ne var" değil, **"neden öyle" ve
-"sırada ne var"**. Kod zaten okunabilir; kaybolan şey karardır.
+Bu belge projenin devir notudur: projeyi devralan birinin (ya da aylar sonra
+geri dönen yazarın) ihtiyaç duyduğu bağlam. Burada duran şey "ne var" değil,
+**"neden öyle" ve "sırada ne var"**. Kod zaten okunabilir; kaybolan şey karardır.
 
 Üç belge birlikte okunur:
 
@@ -11,58 +11,6 @@ geçmişi sıfırlanacağı için burada duran şey "ne var" değil, **"neden ö
 | **DEVIR.md** (bu) | Durum, sıradaki iş, tuzaklar, çalışma ritmi |
 | [`MIMARI.md`](MIMARI.md) | 66 tasarım kararı ve gerekçesi (K1–K66) |
 | [`CALISTIRMA.md`](CALISTIRMA.md) | Kurulum, çalıştırma, seçici doğrulama, canlıya alma |
-
----
-
-## 0. Yeni oturuma verilecek prompt
-
-Aşağıdakini olduğu gibi yapıştır:
-
-### Genel devir — projeyi bütün olarak devralmak için
-
-```
-KeepMoney projesinde çalışıyoruz. Önce şunları oku:
-  docs/DEVIR.md   — durum, sıradaki iş, tuzaklar (BURADAN BAŞLA)
-  docs/MIMARI.md  — K1–K66 tasarım kararları
-  docs/CALISTIRMA.md — kurulum ve çalıştırma
-
-Ben Windows'tayım, PowerShell kullanıyorum, proje
-<depo-yolu>\keepmoney altında. Ana dal: main.
-
-DEVIR.md §4'teki "Sıradaki iş" listesinin ilk maddesinden başla.
-```
-
-### Arayüz işi — BACKLOG.md'deki task'ları yaptırmak için
-
-```
-KeepMoney projesinde arayüz işini yapacaksın. Tek kaynağın bu:
-
-  docs/BACKLOG.md — 34 task, kurulum, kurallar, tuzaklar. TEK BAŞINA YETERLİ.
-
-İstersen bakarsın ama şart değil:
-  docs/DEVIR.md   — projenin ölçülmüş durumu
-  docs/MIMARI.md  — K1-K66 tasarım kararları
-
-Ben Windows'tayım, PowerShell, <depo-yolu>\keepmoney.
-Ana dal: main. Kod, yorum, commit mesajı, belge hepsi Türkçe.
-
-BACKLOG.md §3'teki sıradan git. A1 ile başla.
-
-Her task için:
-  1. §1'deki "bilinen tuzaklar"ı oku — bunlar bu projede gerçekten yaşandı,
-     aynısına takılacaksın (özellikle göç yazıyorsan)
-  2. Task'ın kabul ölçütlerini TEK TEK karşıla
-  3. Testini yaz — yeni davranışın testi yoksa task kapanmaz
-  4. §1'deki beş kontrolü koştur: pytest, ruff, tsc, eslint, alembic check.
-     Hepsi yeşil olmadan "bitti" deme
-  5. Commit + push. Bana ne yaptığını ve NEYİ ÖLÇTÜĞÜNÜ söyle
-
-Bir seferde bir task. Bitince dur, ben kontrol edeceğim.
-
-Tahmin etme, ölç. "Çalışıyor" diyorsan çalıştırıp görmüş ol.
-Yapamadığın ya da yanlış bulduğun bir şey varsa söyle — sessizce kapsam
-daraltma.
-```
 
 ---
 
@@ -438,13 +386,13 @@ kullan: işaret ancak sunucu cevabı gelip sorgu tazelenince döndüğü için
 
 ## 6. Çalışma ritmi ve kurallar
 
-### Kullanıcı hakkında
+### Çalışma düzeni
 
-- Windows / PowerShell, `<depo-yolu>\keepmoney`
-- Ana dal **`main`**. Sen commit'ler ve push'larsın, o `git pull` yapar
-- Türkçe konuşuyor; **kod, yorum, commit mesajı, belge hepsi Türkçe**
-- Uzun teorik anlatım istemiyor. **Somut adım ve gerekçe** istiyor
-- Haklı olarak "optimumu bozma" diyor: **düzeltilemeyecek şeyi zorlama**
+- Geliştirme ortamı Windows / PowerShell; CI ayrıca Linux ve PostgreSQL'de koşar
+- Ana dal **`main`**
+- **Kod, yorum, commit mesajı, belge hepsi Türkçe**
+- Belgelerde uzun teorik anlatım yerine **somut adım ve gerekçe**
+- Çalışan bir şeyi "iyileştirmek" için bozma: **düzeltilemeyecek şeyi zorlama**
 
 ### Kod kuralları
 

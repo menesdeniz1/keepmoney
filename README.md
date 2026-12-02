@@ -267,6 +267,14 @@ print(f"trend: {b.trend_yonu}")              # sabit (son 3 günde tek okuma var
 - [x] **Faz 5** — zamanlayıcı, structlog, Prometheus ölçümleri, Docker Compose
 - [x] **Faz 6** — ortaklık linki altyapısı (etiketler boş), PWA
 
+## Güvenlik
+
+Açık bildirimi için herkese açık issue açma; özel bildirim kanalı ve kapsam
+[`SECURITY.md`](SECURITY.md) içinde.
+
 ## Lisans
 
-Henüz belirlenmedi.
+[MIT](LICENSE) © 2026 Mücahid Enes Deniz. Kodu kullanabilir, değiştirebilir ve
+dağıtabilirsin; telif ve lisans notunu koruman yeterli. Yazılım "olduğu gibi"
+sunulur, garanti verilmez. İzlediğin mağaza sitelerinin kullanım koşullarına
+ve `robots.txt` kurallarına uymak senin sorumluluğundadır.

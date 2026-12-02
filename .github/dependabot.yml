@@ -1,0 +1,42 @@
+# Bağımlılık güncellemeleri. Güvenlik uyarıları ayrıca depo ayarından açık;
+# bu dosya düzenli sürüm güncellemelerini yönetir.
+#
+# Haftalık ve GRUPLANMIŞ: her paket için ayrı PR açılırsa kimse bakmaz.
+# Küçük/yama güncellemeleri tek PR'da toplanır; büyük sürüm atlamaları ayrı
+# gelir çünkü onlar okunmadan birleştirilmemeli.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      python-kucuk:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: "/arayuz"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      arayuz-kucuk:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
