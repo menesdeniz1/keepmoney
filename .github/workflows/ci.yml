@@ -277,11 +277,14 @@ jobs:
       - name: Arayüz vekilden sunuluyor
         run: curl -kfsS https://localhost/ | grep -qi '<div id="root"'
 
-      # Uçtan uca yazma yolu: vekil → API → Postgres. Kayıt + oturum çerezi.
+      # Uçtan uca yazma yolu: vekil → API → Postgres. Kayıt, giriş (oturum
+      # çerezi girişte kurulur; üretimde `secure`, yani TLS şart), kimlik.
       - name: Kayıt ve oturum
         run: |
-          curl -kfsS -c cerez.txt -H 'Content-Type: application/json'             -d '{"eposta":"ci@example.com","parola":"ci-deneme-parolasi"}'             https://localhost/api/auth/kayit | grep -q '"email":"ci@example.com"'
-          curl -kfsS -b cerez.txt https://localhost/api/auth/ben             | grep -q '"email":"ci@example.com"'
+          govde='{"eposta":"ci@example.com","parola":"ci-deneme-parolasi"}'
+          curl -kfsS -H 'Content-Type: application/json' -d "$govde"             https://localhost/api/auth/kayit | grep -q '"eposta":"ci@example.com"'
+          curl -kfsS -c cerez.txt -H 'Content-Type: application/json' -d "$govde"             https://localhost/api/auth/giris >/dev/null
+          curl -kfsS -b cerez.txt https://localhost/api/auth/ben             | grep -q '"eposta":"ci@example.com"'
 
       # Ölçüm ucu dışarıya KAPALI olmalı (Caddyfile), worker'ınki yalnızca
       # host'un loopback'inden okunabilmeli (compose `ports`).
