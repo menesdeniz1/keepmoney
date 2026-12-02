@@ -1,5 +1,5 @@
 # ── Arayüz derlemesi ─────────────────────────────────────────────
-FROM node:22-alpine AS arayuz
+FROM node:24-alpine AS arayuz
 WORKDIR /arayuz
 # Önce bağımlılıklar: kaynak değişince npm ci katmanı önbellekten gelsin.
 COPY arayuz/package*.json ./

@@ -406,8 +406,12 @@ def test_hedef_fiyat_ayarlanir_ve_kaldirilir(sayfa, sunucu):
     # Hedefi TEMİZLEME: kutuyu kaldırıp yeniden kaydetmek `hedef_fiyat: null`
     # gönderir (API'de açık `null` destekleniyor, arayüzde de olmalı).
     sayfa.locator("#hedef-fiyat-onay").uncheck()
+    # İlk kaydın yanıtı gelmeden kutu kaldırılıyor olabilir (`text=41.000`
+    # form özetinde ANINDA görünür). Arayüz bu düzenlemeyi korumalı; sabit
+    # süre beklemek yerine ikinci kaydın bittiği beklenir.
     sayfa.get_by_role("button", name="Kaydet").click()
-    sayfa.wait_for_timeout(1000)
+    sayfa.wait_for_selector("text=✓ Kaydedildi", timeout=15000)
+    sayfa.wait_for_timeout(500)   # kayıt sonrası tazeleme formu eşitlesin
     assert sayfa.locator("#hedef-fiyat").count() == 0
     assert "hedefin:" not in sayfa.content()
 

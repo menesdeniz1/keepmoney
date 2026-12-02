@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { useIzlemeGuncelle } from '../api/kancalar'
 import type { Izleme, UrunOzet } from '../api/tipler'
@@ -50,7 +50,14 @@ export default function UyariKurulumu({
     if (!kirli) setForm(formBaslangici(izleme))
   }
 
+  // Kayıt UÇUŞTAYKEN yapılan düzenlemeyi ayırt eder. Eskiden `onSuccess`
+  // koşulsuz `kirli=false` yapıyordu: kullanıcı Kaydet'e basıp yanıt gelmeden
+  // kutuyu kaldırırsa form "temiz" sayılıyor, ardından gelen tazeleme
+  // kullanıcının son düzenlemesini eski değerle eziyordu.
+  const duzenlemeSayaci = useRef(0)
+
   function degistir(parca: Partial<UyariFormu>) {
+    duzenlemeSayaci.current += 1
     setForm((f) => ({ ...f, ...parca }))
     setKirli(true)
     setDogrulamaHatasi(null)
@@ -68,8 +75,11 @@ export default function UyariKurulumu({
       setDogrulamaHatasi(hata)
       return
     }
+    const gonderilen = duzenlemeSayaci.current
     guncelle.mutate(taslaktanPatchGovdesi(taslak), {
-      onSuccess: () => setKirli(false),
+      onSuccess: () => {
+        if (duzenlemeSayaci.current === gonderilen) setKirli(false)
+      },
     })
   }
 

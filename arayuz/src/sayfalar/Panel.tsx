@@ -66,12 +66,14 @@ export default function Panel() {
   const [rehberBitti, setRehberBitti] = useState(rehberBaslangici)
   const urlKutusu = useRef<HTMLInputElement>(null)
 
+  // Durum render sırasında türetilir (efekt içinde setState değil); efekt
+  // yalnızca dış sistemi — localStorage bayrağını — yazar.
+  const urunVar = izlemeler != null && izlemeler.length > 0
+  if (urunVar && !rehberBitti) setRehberBitti(true)
+
   useEffect(() => {
-    if (izlemeler && izlemeler.length > 0 && !rehberBitti) {
-      rehberiBitir()
-      setRehberBitti(true)
-    }
-  }, [izlemeler, rehberBitti])
+    if (urunVar) rehberiBitir()
+  }, [urunVar])
 
   const rehberGorunur = rehberGorunurMu(rehberBitti, izlemeler?.length)
 

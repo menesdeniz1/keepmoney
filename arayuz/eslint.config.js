@@ -1,4 +1,4 @@
-// ESLint düz yapılandırma (flat config, ESLint 9).
+// ESLint düz yapılandırma (flat config, ESLint 10).
 //
 // Arayüzde HİÇ lint yoktu: `package.json`da bir `lint` betiği duruyordu ama
 // ne yapılandırma dosyası ne de eslint bağımlılığı vardı — çalıştırıldığında

@@ -35,7 +35,7 @@ export default class HataSiniri extends Component<{ children: ReactNode }, Durum
     console.error('Yakalanmamış arayüz hatası', hata, bilgi.componentStack)
     if (!parcaYuklemeHatasiMi(hata)) return
 
-    let kayitli: string | null = null
+    let kayitli: string | null
     try {
       kayitli = sessionStorage.getItem(PARCA_YENILEME_ANAHTARI)
     } catch {

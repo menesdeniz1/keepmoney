@@ -18,8 +18,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -54,8 +54,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -93,8 +93,8 @@ jobs:
     env:
       PG_URL: postgresql+psycopg://keepmoney:keepmoney@127.0.0.1:5432/keepmoney
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -122,8 +122,8 @@ jobs:
   tarayici-motoru:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -141,16 +141,16 @@ jobs:
   uctan-uca:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: arayuz/package-lock.json
       - name: Arayüzü derle
         working-directory: arayuz
         run: npm ci && npm run build
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -167,10 +167,10 @@ jobs:
       run:
         working-directory: arayuz
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: arayuz/package-lock.json
       - run: npm ci
@@ -204,7 +204,7 @@ jobs:
   imaj:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: İmajı derle
         run: docker build -t keepmoney:ci .
@@ -245,3 +245,65 @@ jobs:
       - name: Kapanış
         if: always()
         run: docker rm -f km || true
+
+  # TAM YIĞIN: compose.yaml'ın tarif ettiği üretim kurulumu — Postgres, göçler,
+  # API, tarama worker'ı ve TLS sonlandıran vekil — birlikte ayağa kalkıyor mu?
+  #
+  # `imaj` işi tek konteyneri SQLite ile dener; servisler arası bağımlılıkları
+  # (göç bitmeden API açılmasın, API sağlıklı olmadan vekil açılmasın),
+  # Postgres sürücüsünü, Caddyfile'ı ve port eşlemelerini HİÇBİR iş denemiyordu.
+  # Bunların hepsi yalnızca gerçek dağıtım anında sınanıyordu.
+  yigin:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PAROLA: yalnizca-ci-denemesi
+      KEEPMONEY_ALAN_ADI: localhost     # Caddy kendi imzaladığı sertifikayı kullanır
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Yığını kaldır
+        run: docker compose up -d --build
+
+      - name: Vekil üzerinden sağlık (TLS, Postgres'e dokunur)
+        run: |
+          for i in $(seq 40); do
+            curl -kfsS https://localhost/saglik && break || sleep 3
+          done
+          curl -kfsS https://localhost/saglik | grep -q ayakta
+
+      - name: Göçler son sürümde
+        run: docker compose exec -T api alembic current | grep -q "(head)"
+
+      - name: Arayüz vekilden sunuluyor
+        run: curl -kfsS https://localhost/ | grep -qi '<div id="root"'
+
+      # Uçtan uca yazma yolu: vekil → API → Postgres. Kayıt + oturum çerezi.
+      - name: Kayıt ve oturum
+        run: |
+          curl -kfsS -c cerez.txt -H 'Content-Type: application/json'             -d '{"eposta":"ci@example.com","parola":"ci-deneme-parolasi"}'             https://localhost/api/auth/kayit | grep -q '"email":"ci@example.com"'
+          curl -kfsS -b cerez.txt https://localhost/api/auth/ben             | grep -q '"email":"ci@example.com"'
+
+      # Ölçüm ucu dışarıya KAPALI olmalı (Caddyfile), worker'ınki yalnızca
+      # host'un loopback'inden okunabilmeli (compose `ports`).
+      - name: Ölçüm uçları
+        run: |
+          test "$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/metrics)" = 404
+          for i in $(seq 20); do
+            curl -fsS http://127.0.0.1:9100/metrics >/dev/null && break || sleep 3
+          done
+          curl -fsS http://127.0.0.1:9100/metrics | grep -q '^python_info'
+
+      - name: Servisler çalışıyor
+        run: |
+          docker compose ps -a
+          for s in veritabani api tarayici vekil; do
+            docker compose ps --status running --services | grep -qx "$s"               || { echo "$s çalışmıyor"; exit 1; }
+          done
+
+      - name: Günlükler (hata olursa)
+        if: failure()
+        run: docker compose logs --tail 120
+
+      - name: Kapanış
+        if: always()
+        run: docker compose down -v || true
