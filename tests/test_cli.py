@@ -538,7 +538,7 @@ def test_yazan_komut_yedek_alir(dosya_fabrika, tmp_path, capsys):
     kod, veri = jcalistir(dosya_fabrika, capsys, "ekle", URL)
     assert kod == 0 and veri["id"]
     from keepmoney.zaman import tr_bugun
-    assert _yedekler(tmp_path) == [f"keepmoney-{tr_bugun().isoformat()}.sqlite"]
+    assert _yedekler(tmp_path) == [f"km-{tr_bugun().isoformat()}.sqlite"]   # ad veritabanından
 
 
 def test_yedek_hatasi_komutu_ve_jsonu_bozmaz(fabrika, db, capsys, monkeypatch):

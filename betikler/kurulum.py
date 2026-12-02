@@ -796,7 +796,8 @@ def komut_kur(kok: pathlib.Path = KOK) -> int:
     # doğrulanmış yedek. İlk kurulumda veritabanı yoktur → modül "atlandi"
     # der ve 0 döner. Yedek ALINAMAZSA göç ÇALIŞTIRILMAZ (_komut durdurur).
     _komut([py, "-m", "keepmoney.yedek", "--zorunlu"], ad="yedek",
-           cozum="Veritabanının yedeği alınamadı; göç bu yüzden ÇALIŞTIRILMADI. "
+           cozum="Asıl sebep yukarıdaki 'yedek: hata — …' satırında yazıyor. "
+                 "Veritabanının yedeği alınamadı; göç bu yüzden ÇALIŞTIRILMADI. "
                  "Diskte yer ve data/yedekler/ klasörüne yazma izni olduğunu "
                  "kontrol et, sonra kur.bat'ı tekrar çalıştır.")
     _komut([py, "-m", "alembic", "upgrade", "head"], ad="alembic")

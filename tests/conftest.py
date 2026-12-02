@@ -56,6 +56,11 @@ from keepmoney.ayarlar import Ayarlar
 
 Ayarlar.model_config["env_file"] = None
 
+# Günlük yedeğin ek dizini kabukta tanımlıysa, `ek_dizin` vermeyen testler
+# (CLI üzerinden) test veritabanını GERÇEK ek dizine kopyalardı. Testlerde
+# kapalı; ihtiyacı olan test kendi `monkeypatch.setenv`'iyle açar.
+os.environ["KEEPMONEY_YEDEK_EK_DIZINI"] = ""
+
 
 import pytest
 

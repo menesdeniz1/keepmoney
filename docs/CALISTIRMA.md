@@ -549,9 +549,12 @@ fiyat hafızası kaybolursa geri getirmenin yolu yoktur.
 yedek alır: veri yazan her CLI komutundan (`ekle`, `hedef`, `sil`, `set-*`,
 `tara`) önce, `basla` süreçleri açmadan önce ve `kur` göçü çalıştırmadan önce
 (orada yedek alınamazsa göç çalıştırılmaz). Kopya veritabanının yanındaki
-`data/yedekler/` klasörüne `keepmoney-YYYY-AA-GG.sqlite` adıyla yazılır,
-`PRAGMA integrity_check` ile doğrulanır ve son 7 gün saklanır; bu ad
-kalıbına uymayan dosyalara (elle alınmış yedekler) dokunulmaz. Elle almak
+`data/yedekler/` klasörüne `keepmoney-YYYY-AA-GG.sqlite` adıyla (ad,
+veritabanı dosyasının adından gelir) yazılır, `PRAGMA integrity_check` ile
+doğrulanır ve son 7 gün saklanır; bu ad kalıbına uymayan dosyalara (elle
+alınmış yedekler, başka veritabanlarının yedekleri) dokunulmaz. Veritabanı
+başka bir süreçte 15 sn'den uzun kilitliyse yedek beklemeden hatayla döner
+(komutlar yine çalışır; `kur` göçü çalıştırmaz). Elle almak
 için: `.venv\Scripts\python.exe -m keepmoney.yedek`. Aynı diskteki kopya disk
 arızasına karşı korumaz: `KEEPMONEY_YEDEK_EK_DIZINI` ile başka bir disk ya da
 eşitlenen bir klasör verirsen her yeni yedek oraya da kopyalanır (oradaki

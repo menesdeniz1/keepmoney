@@ -19,7 +19,8 @@ GUN = date(2026, 12, 3)
 @pytest.fixture
 def vt(tmp_path):
     """İçinde bir satır olan geçici SQLite dosyası."""
-    yol = tmp_path / "km.sqlite"
+    # Gerçek kurulumdaki adla aynı: yedek adları `keepmoney-<gün>.sqlite`.
+    yol = tmp_path / "keepmoney.sqlite"
     with closing(sqlite3.connect(yol)) as bag:
         bag.execute("CREATE TABLE fiyat (id INTEGER PRIMARY KEY, deger REAL)")
         bag.execute("INSERT INTO fiyat (deger) VALUES (45000.5)")
@@ -190,3 +191,101 @@ def test_modul_cikis_kodu(monkeypatch, capsys, durum, zorunlu, kod):
     assert yedek.main(["--zorunlu"] if zorunlu else []) == kod
     cikti = capsys.readouterr().out.strip().splitlines()
     assert len(cikti) == 1 and cikti[0].startswith(f"yedek: {durum}")
+
+
+# ── Sıcak geri alma günlüğü ───────────────────────────────────────
+
+_YARIM_ISLEM = r"""
+import os, sqlite3, sys
+bag = sqlite3.connect(sys.argv[1], isolation_level=None)
+bag.execute("PRAGMA cache_size=5")
+bag.execute("BEGIN")
+for i in range(5000):
+    bag.execute("INSERT INTO fiyat (deger) VALUES (?)", (-1.0 - i,))
+os._exit(1)                       # commit yok: konsol penceresi kapatıldı
+"""
+
+
+def test_sicak_gunlukte_yedek_alinir_yarim_islem_yok(vt):
+    """Yazma ortasında öldürülen süreç `-journal` bırakır; `mode=ro` onu geri
+    saramaz. Yedek yine alınmalı ve yarım işlemin satırlarını içermemeli."""
+    import subprocess
+    import sys
+
+    with closing(sqlite3.connect(vt)) as bag:
+        assert bag.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    subprocess.run([sys.executable, "-c", _YARIM_ISLEM, str(vt)], check=False)
+    assert vt.with_name(vt.name + "-journal").is_file(), "sıcak günlük oluşmadı"
+
+    s = yedek_al(vt)
+    assert s.durum == "alindi", s.sebep
+    with closing(sqlite3.connect(s.yol)) as bag:
+        assert bag.execute("SELECT deger FROM fiyat").fetchall() == [(45000.5,)]
+
+
+# ── Kilitli kaynak ────────────────────────────────────────────────
+
+def test_kilitli_kaynakta_suresiz_beklemez(vt, monkeypatch):
+    import time
+
+    monkeypatch.setattr(yedek, "KOPYA_ZAMAN_ASIMI_SN", 1)
+    kilit = sqlite3.connect(vt, isolation_level=None)
+    try:
+        kilit.execute("BEGIN EXCLUSIVE")
+        kilit.execute("INSERT INTO fiyat (deger) VALUES (1.0)")
+        bas = time.monotonic()
+        s = yedek_al(vt)
+        sure = time.monotonic() - bas
+    finally:
+        kilit.execute("ROLLBACK")
+        kilit.close()
+    assert s.durum == "hata" and "kilitli" in s.sebep, s.sebep
+    assert sure < 5, sure
+    assert klasor_icerigi(vt) == []                  # .tmp kalmadı
+
+
+# ── Ad, veritabanının adını taşır ─────────────────────────────────
+
+def _baska_vt(tmp_path, ad="test.sqlite"):
+    yol = tmp_path / ad
+    with closing(sqlite3.connect(yol)) as bag:
+        bag.execute("CREATE TABLE t (x)")
+        bag.commit()
+    return yol
+
+
+def test_ayni_klasorde_iki_veritabani_ayri_yedeklenir(vt, tmp_path):
+    diger = _baska_vt(tmp_path)
+    assert yedek_al(diger).durum == "alindi"
+    assert yedek_al(vt).durum == "alindi"            # "vardi" diye atlanmadı
+    assert klasor_icerigi(vt) == ["keepmoney-2026-12-03.sqlite",
+                                  "test-2026-12-03.sqlite"]
+
+
+def test_dondurme_baska_veritabaninin_yedeklerine_dokunmaz(vt, tmp_path):
+    diger = _baska_vt(tmp_path)
+    yedek_al(diger, GUN - timedelta(days=30))
+    for i in range(8):
+        yedek_al(vt, GUN + timedelta(days=i))
+    icerik = klasor_icerigi(vt)
+    assert "test-2026-11-03.sqlite" in icerik
+    assert len([a for a in icerik if a.startswith("keepmoney-")]) == 7
+
+
+def test_son_yedek_tarihi_yalnizca_kendi_adini_gorur(vt, tmp_path):
+    diger = _baska_vt(tmp_path)
+    yedek_al(diger, GUN + timedelta(days=5))
+    assert son_yedek_tarihi(url(vt)) is None
+    yedek_al(vt, GUN)
+    assert son_yedek_tarihi(url(vt)) == GUN
+    assert son_yedek_tarihi(url(diger)) == GUN + timedelta(days=5)
+
+
+def test_ozel_karakterli_ad_kaliba_kacislanir(tmp_path):
+    """`re.escape`: `k.m` adlı veritabanı `kXm-…` yedeklerini sayamaz."""
+    vt = _baska_vt(tmp_path, "k.m.sqlite")
+    (tmp_path / "yedekler").mkdir()
+    (tmp_path / "yedekler" / "kXm-2099-01-01.sqlite").write_bytes(b"x")
+    assert son_yedek_tarihi(url(vt)) is None
+    yedek_al(vt)
+    assert son_yedek_tarihi(url(vt)) == GUN
