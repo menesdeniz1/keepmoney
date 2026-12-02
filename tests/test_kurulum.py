@@ -756,3 +756,106 @@ def test_durum_komutu_calisir(tmp_path, capsys):
     # bir çözüm basmalı — testte veritabanı boş.
     assert "TARAMA:" in cikti or "alembic upgrade head" in cikti
     assert kod in (0, 1)
+
+
+# ── Otomatik yedek: kur ve basla ──────────────────────────────────
+# Alt süreçler taklit edilir; gerçek pip/alembic/uvicorn çalışmaz. `_komut`un
+# KENDİSİ gerçek: çıkış kodu sıfır değilse durdurması sınanan davranışın parçası.
+
+
+class _SahteSonuc:
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+
+def _alt_surec_taklidi(monkeypatch, tmp_path, *, yedek_kodu: int):
+    """subprocess.run'ı kaydeden taklit; yedek çağrısı `yedek_kodu` döner."""
+    cagrilar: list[list[str]] = []
+
+    def sahte_run(argv, **_):
+        cagrilar.append([str(a) for a in argv])
+        return _SahteSonuc(yedek_kodu if "keepmoney.yedek" in argv else 0)
+
+    py = tmp_path / "python.exe"
+    py.write_text("")
+    monkeypatch.setattr(ku.subprocess, "run", sahte_run)
+    monkeypatch.setattr(ku, "venv_python", lambda kok=None: py)
+    return cagrilar
+
+
+def _sira(cagrilar, parca: str) -> int:
+    return next(i for i, c in enumerate(cagrilar) if parca in c)
+
+
+def _kur_taklitleri(monkeypatch):
+    monkeypatch.setattr(ku, "env_hazirla", lambda kok: ".env hazır")
+    monkeypatch.setattr(ku, "_arayuzu_derle", lambda kok: None)
+
+
+def test_kur_gocten_once_zorunlu_yedek_alir(tmp_path, monkeypatch, capsys):
+    _kur_taklitleri(monkeypatch)
+    cagrilar = _alt_surec_taklidi(monkeypatch, tmp_path, yedek_kodu=0)
+    assert ku.komut_kur(tmp_path) == 0
+    yedek = _sira(cagrilar, "keepmoney.yedek")
+    assert cagrilar[yedek][-3:] == ["-m", "keepmoney.yedek", "--zorunlu"]
+    assert yedek + 1 == _sira(cagrilar, "alembic")      # hemen ardından göç
+
+
+def test_kur_yedek_alinamazsa_goc_calismaz(tmp_path, monkeypatch, capsys):
+    _kur_taklitleri(monkeypatch)
+    cagrilar = _alt_surec_taklidi(monkeypatch, tmp_path, yedek_kodu=1)
+    with pytest.raises(ku.KurulumHatasi) as hata:
+        ku.komut_kur(tmp_path)
+    assert "yedek" in str(hata.value)
+    assert "ÇALIŞTIRILMADI" in hata.value.cozum
+    assert not any("alembic" in c for c in cagrilar)
+
+
+class _SahteSurec:
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def poll(self):
+        return None
+
+
+def _basla_taklitleri(monkeypatch):
+    pidler = iter(range(100, 110))
+    acilan: list[list[str]] = []
+
+    def sahte_popen(argv, **_):
+        acilan.append(argv)
+        return _SahteSurec(next(pidler))
+
+    monkeypatch.setattr(ku, "port_bos_mu", lambda *a, **k: True)
+    monkeypatch.setattr(ku, "kontrolleri_calistir",
+                        lambda kok: [ku.Kontrol("taklit", True)])
+    monkeypatch.setattr(ku, "saglik_yanit_verdi_mi", lambda *a, **k: True)
+    monkeypatch.setattr(ku.webbrowser, "open", lambda *a, **k: True)
+    monkeypatch.setattr(ku.subprocess, "Popen", sahte_popen)
+    return acilan
+
+
+@pytest.mark.parametrize("yedek_kodu", [0, 1])
+def test_basla_surecleri_acmadan_once_yedek_alir_hatada_yine_baslar(
+        tmp_path, monkeypatch, capsys, yedek_kodu):
+    acilan = _basla_taklitleri(monkeypatch)
+    cagrilar = _alt_surec_taklidi(monkeypatch, tmp_path, yedek_kodu=yedek_kodu)
+    assert ku.komut_basla(tmp_path) == 0
+    assert [c[-2:] for c in cagrilar] == [["-m", "keepmoney.yedek"]]
+    assert len(acilan) >= 2                             # api + tarayıcı açıldı
+    if yedek_kodu:
+        assert "UYARI: yedek alınamadı" in capsys.readouterr().out
+
+
+def test_basla_yedek_alt_sureci_hic_acilamazsa_yine_baslar(tmp_path, monkeypatch, capsys):
+    acilan = _basla_taklitleri(monkeypatch)
+    _alt_surec_taklidi(monkeypatch, tmp_path, yedek_kodu=0)
+
+    def acilamaz(argv, **_):
+        raise OSError("çalıştırılamadı")
+
+    monkeypatch.setattr(ku.subprocess, "run", acilamaz)
+    assert ku.komut_basla(tmp_path) == 0
+    assert len(acilan) >= 2
+    assert "UYARI" in capsys.readouterr().out

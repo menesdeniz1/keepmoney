@@ -505,3 +505,75 @@ def test_set_komutlari_hatalari_anlasilir(fabrika, db, capsys, monkeypatch):
     kod, veri = jcalistir(fabrika, capsys, "set-sil", str(s["id"]))
     assert kod == 1 and "--evet" in veri["hata"]
     assert len(jcalistir(fabrika, capsys, "setler")[1]) == 1
+
+
+# ── Otomatik günlük yedek ────────────────────────────────────────
+# Geçici DOSYA veritabanı: yedek onun yanındaki `yedekler/` klasörüne düşer.
+# Bellek içi veritabanıyla koşan yukarıdaki testlerde yedek `atlandi` olur;
+# hiçbir test depo kökündeki `data/` klasörüne yazmaz.
+
+@pytest.fixture
+def dosya_fabrika(tmp_path):
+    from sqlalchemy import create_engine
+
+    from keepmoney.db import Base
+
+    m = create_engine(f"sqlite:///{tmp_path / 'km.sqlite'}", future=True)
+    Base.metadata.create_all(m)
+    yield sessionmaker(bind=m)
+    m.dispose()
+
+
+def _yedekler(tmp_path) -> list[str]:
+    klasor = tmp_path / "yedekler"
+    return sorted(p.name for p in klasor.iterdir()) if klasor.is_dir() else []
+
+
+def test_yazan_komut_yedek_alir(dosya_fabrika, tmp_path, capsys):
+    with dosya_fabrika() as s:
+        kullanici(s)
+    assert jcalistir(dosya_fabrika, capsys, "liste") == (0, [])
+    assert _yedekler(tmp_path) == []                    # salt-okur: yedek yok
+
+    kod, veri = jcalistir(dosya_fabrika, capsys, "ekle", URL)
+    assert kod == 0 and veri["id"]
+    from keepmoney.zaman import tr_bugun
+    assert _yedekler(tmp_path) == [f"keepmoney-{tr_bugun().isoformat()}.sqlite"]
+
+
+def test_yedek_hatasi_komutu_ve_jsonu_bozmaz(fabrika, db, capsys, monkeypatch):
+    from keepmoney.yedek import YedekSonucu
+
+    monkeypatch.setattr(cli, "gunluk_yedek",
+                        lambda url: YedekSonucu("hata", sebep="disk dolu"))
+    kullanici(db)
+    kod, out, err = calistir(fabrika, capsys, "ekle", URL, "--json")
+    assert kod == 0
+    assert json.loads(out)["urun"]["ad"]                # stdout tek geçerli belge
+    assert "disk dolu" in err and len(err.strip().splitlines()) == 1
+
+
+def test_salt_okur_komut_yedek_cagirmaz(fabrika, db, capsys, monkeypatch):
+    def patlat(url):
+        raise AssertionError("salt-okur komut yedek almamalı")
+
+    monkeypatch.setattr(cli, "gunluk_yedek", patlat)
+    kullanici(db)
+    for komut in (["liste"], ["firsatlar"], ["setler"], ["uyarilar"], ["durum"],
+                  ["detay", "1"]):
+        calistir(fabrika, capsys, *komut, "--json")
+
+
+def test_durum_son_yedek(dosya_fabrika, fabrika, capsys):
+    kod, veri = jcalistir(fabrika, capsys, "durum")      # bellek içi → yedek yok
+    assert kod == 0 and veri["son_yedek"] is None
+
+    with dosya_fabrika() as s:
+        kullanici(s)
+    jcalistir(dosya_fabrika, capsys, "ekle", URL)
+    kod, veri = jcalistir(dosya_fabrika, capsys, "durum")
+    from keepmoney.zaman import tr_bugun
+    assert kod == 0 and veri["son_yedek"] == tr_bugun().isoformat()
+
+    kod, out, _ = calistir(dosya_fabrika, capsys, "durum")
+    assert kod == 0 and f"Son yedek: {tr_bugun():%d.%m.%Y}" in out

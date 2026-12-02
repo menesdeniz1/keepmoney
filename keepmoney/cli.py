@@ -45,10 +45,16 @@ from .servisler import kullanici as kullanici_svc
 from .servisler import setler as set_svc
 from .servisler import urun as urun_svc
 from .servisler import uyari as uyari_svc
+from .yedek import gunluk_yedek, son_yedek_tarihi
 from .zaman import tr_saat
 
 KOK = Path(__file__).resolve().parent.parent
 EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
+
+# Veri yazan komutlar: çalışmadan ÖNCE günün yedeği alınır (keepmoney/yedek.py).
+# Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
+YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
+                            "set-cikar", "set-sil", "tara"})
 
 
 class CliHatasi(Exception):
@@ -390,6 +396,7 @@ def k_durum(db: Session, a) -> tuple[object, str]:
     son = (db.query(func.max(PriceReading.ts))
            .filter(PriceReading.fiyat.isnot(None)).scalar())
     goc = _goc_durumu(db)
+    son_yedek = son_yedek_tarihi(db.get_bind().url)
     veri = {
         "veritabani": maskeli_url(db.get_bind().url),
         "goc": goc,
@@ -403,6 +410,8 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         # API'deki `/api/sistem/yapilandirma` ile aynı kaynak: SMTP yoksa
         # sıfırlama/doğrulama bağlantıları e-postayla GİTMEZ.
         "eposta_gonderimi": gonderim_yapilandirildi(),
+        # Otomatik günlük yedek (yalnızca dosya tabanlı SQLite); yoksa null.
+        "son_yedek": son_yedek.isoformat() if son_yedek else None,
     }
     g = {True: "güncel", False: "GÜNCEL DEĞİL", None: "bilinmiyor"}[goc["guncel"]]
     s = veri["sayilar"]
@@ -415,6 +424,7 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         "Kaynak durumları: " + (", ".join(f"{k}={v}" for k, v in
                                           sorted(veri["kaynak_durumlari"].items())) or "—"),
         f"Son başarılı okuma: {_zaman(son)}",
+        f"Son yedek: {son_yedek.strftime('%d.%m.%Y') if son_yedek else 'yok'}",
         f"Playwright: {'kurulu' if veri['playwright'] else 'YOK'}",
         ("E-posta gönderimi: " + ("açık (SMTP)" if veri["eposta_gonderimi"] else
                                   "KAPALI — sıfırlama/doğrulama bağlantıları "
@@ -512,6 +522,15 @@ def _utf8() -> None:
             pass
 
 
+def _yedekle(db: Session) -> None:
+    """Günün yedeği; alınamazsa stderr'e TEK satır, komut yine çalışır.
+
+    stdout'a hiçbir şey yazılmaz: `--json` çıktısı tek geçerli belge kalmalı."""
+    sonuc = gunluk_yedek(db.get_bind().url)
+    if sonuc.durum == "hata":
+        print(f"Uyarı: günlük yedek alınamadı — {sonuc.sebep}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None, *,
          oturum_fabrikasi: Callable[[], Session] | None = None,
          cekici_fabrikasi: Callable[[], object] | None = None) -> int:
@@ -530,6 +549,8 @@ def main(argv: list[str] | None = None, *,
         oturum_fabrikasi = SessionLocal
 
     with oturum_fabrikasi() as db:
+        if a.komut in YAZAN_KOMUTLAR:
+            _yedekle(db)
         try:
             veri, metin = a.islev(db, a)
         except IS_HATALARI as e:
