@@ -16,8 +16,12 @@ type Durum = 'calisiyor' | 'tamam' | 'hata'
 export default function EpostaDogrula() {
   const [parametreler] = useSearchParams()
   const token = parametreler.get('token') ?? ''
-  const [durum, setDurum] = useState<Durum>('calisiyor')
-  const [hata, setHata] = useState<string | null>(null)
+  // Token yoksa istek hiç atılmaz; hata durumu efektte değil BAŞLANGIÇTA
+  // kurulur (efekt içinde eşzamanlı setState fazladan bir render demek).
+  const [durum, setDurum] = useState<Durum>(token ? 'calisiyor' : 'hata')
+  const [hata, setHata] = useState<string | null>(
+    token ? null : 'Bağlantı eksik görünüyor.',
+  )
   const qc = useQueryClient()
   // React 19 StrictMode geliştirmede efektleri iki kez çalıştırır; token tek
   // kullanımlık olduğu için ikinci çağrı "geçersiz" hatası verirdi.
@@ -27,11 +31,7 @@ export default function EpostaDogrula() {
     if (calisti.current) return
     calisti.current = true
 
-    if (!token) {
-      setDurum('hata')
-      setHata('Bağlantı eksik görünüyor.')
-      return
-    }
+    if (!token) return
     api
       .epostaDogrula(token)
       .then(() => {

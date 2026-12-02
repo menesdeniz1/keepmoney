@@ -12,6 +12,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # requirements.txt alt sınır (`>=`) tutuyor, kilit dosyası yok: CI zaten
+    # her koşuda en yeni sürümü kuruyor. Varsayılan strateji her sürümde alt
+    # sınırı yükselten PR açıyordu — saf gürültü. Böylece yalnızca aralığın
+    # DIŞINA çıkan sürümler (ve güvenlik düzeltmeleri) PR olur.
+    versioning-strategy: increase-if-necessary
     groups:
       python-kucuk:
         update-types: [minor, patch]
@@ -25,6 +30,11 @@ updates:
     groups:
       arayuz-kucuk:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint henüz TypeScript 7'yi desteklemiyor (peer: <6.1);
+      # desteklediğinde bu satır kalkar.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -40,3 +50,12 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
+    ignore:
+      # Python sürümü Dockerfile + CI + yerel ortamda BİRLİKTE yükseltilir;
+      # yalnızca imajı yükselten PR, testlerin koşmadığı bir sürümü üretime
+      # taşır. Yama sürümleri etiketle (3.12-slim) zaten kendiliğinden gelir.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Node'da yalnızca LTS (çift) ana sürümler.
+      - dependency-name: node
+        versions: ["23.x", "25.x", "27.x"]
