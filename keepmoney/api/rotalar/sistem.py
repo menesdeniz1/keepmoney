@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exists
 
 from ...ayarlar import ayarlar
+from ...eposta import gonderim_yapilandirildi
 from ...models import DomainHealth, PriceReading, Product
 from ...zaman import utc_simdi
 from ..deps import DB, Kullanici
@@ -93,6 +94,33 @@ def metrics(istek: Request) -> Response:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bulunamadı")
 
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+class SistemYapilandirmasi(BaseModel):
+    """Kimliksiz okunabilen kurulum bilgisi — YALNIZCA boolean'lar.
+
+    Alan eklerken ölçüt: kullanıcıya özgü olmamalı ve bir saldırgana
+    keşif bilgisi vermemeli. SMTP sunucu adı/kullanıcısı burada YOK;
+    "gönderim var mı" dışında bir şey söylemek gerekmiyor.
+    """
+
+    eposta_gonderimi: bool
+
+
+@router.get("/api/sistem/yapilandirma", response_model=SistemYapilandirmasi)
+def yapilandirma():
+    """Bu kurulumda e-posta gönderimi yapılandırılmış mı?
+
+    KİMLİK İSTEMEZ: en çok ihtiyaç duyulan yer "parolamı unuttum" ekranı ve
+    orada oturum yok. SMTP'siz kurulumda sıfırlama/doğrulama bağlantıları
+    e-postayla gitmez (bkz. `eposta.GunlukPostaci`); arayüz bunu bilmeden
+    "gönderildi" diyor, kendi sunucusunu kuran kişi e-postayı boşuna
+    bekliyordu.
+
+    Hesap sayımı sızmaz: yanıt kuruluma ait, hangi adresin kayıtlı olduğuyla
+    ilgisi yok; sıfırlama ucunun tekdüze yanıtı da değişmedi.
+    """
+    return SistemYapilandirmasi(eposta_gonderimi=gonderim_yapilandirildi())
 
 
 @router.get("/api/sistem/domainler", response_model=list[DomainSagligi])

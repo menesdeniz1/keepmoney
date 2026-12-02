@@ -1,6 +1,9 @@
 domain: "vatanbilgisayar.com"
 satici: "Vatan Bilgisayar"
 render: false
+# Çıplak alan adı yalnızca ana sayfayı yönlendiriyor; ürün sayfaları ve
+# robots.txt orada zaman aşımına düşüyor. İstekler www'lu adrese atılır.
+www: true
 # Sıra önemli (seçiciler sırayla denenir): önce ürün DETAY fiyatı, yoksa
 # liste fiyatı. Tersi, detay sayfasındaki "benzer ürünler" listesinin
 # fiyatını ana ürünün önüne geçirirdi.

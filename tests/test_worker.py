@@ -1993,3 +1993,210 @@ def test_set_bildirimi_kilitli_uyede_toplama_giren_fiyati_gosterir(db):
     satir = next(x for x in uyari.mesaj.splitlines() if "Klavye" in x)
     assert kisa_tl(800.0) in satir, uyari.mesaj
     assert kisa_tl(900.0) not in satir
+
+
+# ---------- çoklu worker: ürün kirası ----------
+#
+# Üretim oturumu (`autoflush=False`) ile: kira ayrı bir commit'te alınıp
+# bırakılıyor ve bu commit'ler oturumdaki nesneleri expire ediyor — tam da
+# üretimde olan.
+
+def _kiralik_urun(db, kira_bitis=None, url="https://m.com/k", fiyat="100"):
+    p = Product(ad="Kiralık", izleyen_sayisi=1, kira_bitis=kira_bitis)
+    db.add(p)
+    db.commit()
+    db.add(Source(product_id=p.id, url=url, host="m.com"))
+    db.commit()
+    return p.id, SahteCekici({url: urun_sayfasi(fiyat)})
+
+
+def _kira(motor, urun_id):
+    """Kirayı AYRI bir oturumdan okur: başka bir worker'ın gördüğü değer."""
+    s = sessionmaker(bind=motor)()
+    try:
+        return s.get(Product, urun_id).kira_bitis
+    finally:
+        s.close()
+
+
+def test_kirasi_suren_urun_secilmez_ve_taranmaz(db_uretim, motor):
+    from keepmoney.worker import KIRA_SURESI_DK
+
+    db = db_uretim
+    baskasinin = utc_simdi() + timedelta(minutes=KIRA_SURESI_DK - 1)
+    urun_id, cekici = _kiralik_urun(db, kira_bitis=baskasinin)
+    t = Tarayici(db, cekici, HostThrottle(min_gap=0))
+
+    assert urun_id not in [u.id for u in t.taranacak_urunler()]
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 0
+    assert cekici.cagrilar == []
+    assert _kira(motor, urun_id) == baskasinin, "başkasının kirasına dokunuldu"
+
+
+def test_kirasi_dolmus_urun_yeniden_alinir(db_uretim, motor):
+    """Kirayı tutan worker çöktü: süre dolunca ürün başka worker'a geçer."""
+    db = db_uretim
+    urun_id, cekici = _kiralik_urun(
+        db, kira_bitis=utc_simdi() - timedelta(minutes=1))
+    t = Tarayici(db, cekici, HostThrottle(min_gap=0))
+
+    assert urun_id in [u.id for u in t.taranacak_urunler()]
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 1
+    assert cekici.cagrilar == ["https://m.com/k"]
+    assert db.get(Product, urun_id).guncel_fiyat == 100.0
+    assert _kira(motor, urun_id) is None
+
+
+def test_tarama_suresince_kira_tutulur_bitince_kalkar(db_uretim, motor):
+    from keepmoney.worker import KIRA_SURESI_DK
+
+    db = db_uretim
+    urun_id, _ = _kiralik_urun(db)
+    tarama_sirasinda = {}
+
+    class KirayiGorenCekici(SahteCekici):
+        def cek(self, url, kural=None):
+            # Kira tarama başlamadan COMMIT edilmiş olmalı: diğer worker'lar
+            # onu ancak öyle görür.
+            tarama_sirasinda["kira"] = _kira(motor, urun_id)
+            return super().cek(url, kural)
+
+    once = utc_simdi()
+    t = Tarayici(db, KirayiGorenCekici({"https://m.com/k": urun_sayfasi("100")}),
+                 HostThrottle(min_gap=0))
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 1 and not sonuc.hatalar
+    kira = tarama_sirasinda["kira"]
+    assert kira is not None, "kira tarama sırasında görünmüyor"
+    assert abs((kira - once).total_seconds() - KIRA_SURESI_DK * 60) < 60
+    assert _kira(motor, urun_id) is None, "başarılı taramadan sonra kira kalmış"
+
+
+def test_hatali_taramadan_sonra_da_kira_kalkar(db_uretim, motor):
+    """Hatalı ürün yine ertelenir (eski davranış) ve kirası bırakılır —
+    bırakılmasaydı ürün ertelemeden sonra da KIRA_SURESI_DK boyunca
+    hiçbir worker'a görünmezdi (zararsız ama gereksiz gecikme)."""
+    db = db_uretim
+    urun_id, cekici = _kiralik_urun(db)
+    t = Tarayici(db, cekici, HostThrottle(min_gap=0))
+
+    def patlat(urun, sonuc=None):
+        raise RuntimeError("sahte arıza")
+
+    t.urun_tara = patlat
+    once = utc_simdi()
+    sonuc = t.tur_calistir()
+
+    assert sonuc.hatalar == ["Kiralık: RuntimeError: sahte arıza"]
+    assert _kira(motor, urun_id) is None, "hatalı taramadan sonra kira kalmış"
+    p = db.get(Product, urun_id)
+    assert abs((p.sonraki_kontrol - once).total_seconds() - ARALIK_MIN_DK * 60) < 60
+
+
+def test_iki_tarayici_ayni_urunu_ayni_anda_kiralayamaz(db_uretim, motor):
+    db_b = sessionmaker(bind=motor, autoflush=False)()
+    try:
+        urun_id, cekici = _kiralik_urun(db_uretim)
+        a = Tarayici(db_uretim, cekici, HostThrottle(min_gap=0))
+        b = Tarayici(db_b, cekici, HostThrottle(min_gap=0))
+
+        kira_a = a._kirala(urun_id)
+        assert kira_a is not None
+        assert b._kirala(urun_id) is None, "ikinci UPDATE satır etkiledi"
+        assert _kira(motor, urun_id) == kira_a
+    finally:
+        db_b.close()
+
+
+def test_eski_listeyle_gelen_tarayici_kiralanmis_urunu_taramaz(db_uretim, motor):
+    """Asıl yarış: B ürünü SEÇTİ, sonra A kiraladı. Seçim süzgeci bunu
+    göremez; koşullu UPDATE görür."""
+    db_b = sessionmaker(bind=motor, autoflush=False)()
+    try:
+        urun_id, cekici = _kiralik_urun(db_uretim)
+        a = Tarayici(db_uretim, cekici, HostThrottle(min_gap=0))
+        b = Tarayici(db_b, cekici, HostThrottle(min_gap=0))
+        eski_liste = b.taranacak_urunler()
+        assert [u.id for u in eski_liste] == [urun_id]
+
+        assert a._kirala(urun_id) is not None
+        b.taranacak_urunler = lambda limit=100: eski_liste
+        sonuc = b.tur_calistir()
+
+        assert sonuc.taranan_urun == 0
+        assert cekici.cagrilar == []
+    finally:
+        db_b.close()
+
+
+def test_tarayip_kirayi_birakan_urunu_eski_listeli_tarayici_yeniden_taramaz(
+        db_uretim, motor):
+    """A ve B aynı listeyi seçti; A taradı ve kirayı BIRAKTI. B'nin UPDATE'i
+    kirasız satır görür — `sonraki_kontrol` şartı olmasa ürün aynı turda
+    ikinci kez taranırdı."""
+    db_b = sessionmaker(bind=motor, autoflush=False)()
+    try:
+        _, cekici = _kiralik_urun(db_uretim)
+        a = Tarayici(db_uretim, cekici, HostThrottle(min_gap=0))
+        b = Tarayici(db_b, cekici, HostThrottle(min_gap=0))
+        eski_liste = b.taranacak_urunler()
+
+        assert a.tur_calistir().taranan_urun == 1
+        b.taranacak_urunler = lambda limit=100: eski_liste
+        assert b.tur_calistir().taranan_urun == 0
+        assert cekici.cagrilar == ["https://m.com/k"]       # tek okuma
+    finally:
+        db_b.close()
+
+
+def test_suresi_asilan_kirayi_birakmak_yeni_sahibinin_kirasini_silmez(
+        db_uretim, motor):
+    db_b = sessionmaker(bind=motor, autoflush=False)()
+    try:
+        urun_id, cekici = _kiralik_urun(db_uretim)
+        a = Tarayici(db_uretim, cekici, HostThrottle(min_gap=0))
+        b = Tarayici(db_b, cekici, HostThrottle(min_gap=0))
+        kira_a = a._kirala(urun_id)
+
+        # A'nın taraması kira süresini aştı: süre doldu, B ürünü aldı.
+        db_b.query(Product).filter(Product.id == urun_id).update(
+            {Product.kira_bitis: utc_simdi() - timedelta(seconds=1)})
+        db_b.commit()
+        kira_b = b._kirala(urun_id)
+        assert kira_b is not None
+
+        a._kirayi_birak(urun_id, kira_a)
+        assert _kira(motor, urun_id) == kira_b
+    finally:
+        db_b.close()
+
+
+def test_kirala_ve_tara_kiradaysa_false_doner_hatada_true(db_uretim, motor):
+    """`tur_calistir` ve CLI'nin ortak yolu: False = başka worker'da (hiç
+    taranmadı); True = kira alındı — tarama hatayla bitse de."""
+    from keepmoney.worker import KIRA_SURESI_DK, TaramaSonucu
+
+    db = db_uretim
+    baskasinin = utc_simdi() + timedelta(minutes=KIRA_SURESI_DK - 1)
+    urun_id, cekici = _kiralik_urun(db, kira_bitis=baskasinin)
+    t = Tarayici(db, cekici, HostThrottle(min_gap=0))
+    sonuc = TaramaSonucu()
+
+    assert t.kirala_ve_tara(db.get(Product, urun_id), sonuc) is False
+    assert cekici.cagrilar == [] and sonuc.hatalar == []
+
+    db.query(Product).filter(Product.id == urun_id).update({Product.kira_bitis: None})
+    db.commit()
+
+    def patlat(urun, sonuc=None):
+        raise RuntimeError("sahte arıza")
+
+    t.urun_tara = patlat
+    assert t.kirala_ve_tara(db.get(Product, urun_id), sonuc) is True
+    assert sonuc.hatalar == ["Kiralık: RuntimeError: sahte arıza"]
+    assert _kira(motor, urun_id) is None

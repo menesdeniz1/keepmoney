@@ -1078,7 +1078,7 @@ class _IkincideCokenPostaci:
 
 
 @pytest.mark.asyncio
-async def test_tur_ortasinda_cokme_gonderileni_yeniden_gondermez(db):
+async def test_tur_ortasinda_cokme_gonderileni_yeniden_gondermez(db, monkeypatch):
     """ÖLÇÜLDÜ (düzeltmeden önce): commit yalnızca turun sonundaydı; süreç
     ortada ölünce gönderilmiş uyarılar sonraki turda YENİDEN gidiyordu."""
     u = User(email="a@x.com", password_hash="x", telegram_chat_id="1")
@@ -1094,8 +1094,22 @@ async def test_tur_ortasinda_cokme_gonderileni_yeniden_gondermez(db):
 
     gonderilen = db.query(Alert).filter(Alert.telegram_gonderildi.is_(True)).count()
     assert gonderilen == 1, "gönderilmiş uyarı kalıcılaşmadı — yeniden gidecek"
+
+    # Çökme anında gönderilmekte olan uyarının kirası commit edilmişti: süre
+    # dolana kadar hiçbir süreç onu almaz (gönderilip gönderilmediği
+    # bilinmiyor), dokunulmamış üçüncü uyarı ise hemen gider.
     postaci = SahtePostaci()
-    assert await bekleyenleri_gonder(db, postaci) == 2
+    assert await bekleyenleri_gonder(db, postaci) == 1
+
+    from datetime import timedelta
+
+    from keepmoney.bot import gonderici
+    from keepmoney.zaman import utc_simdi
+
+    sonra = utc_simdi() + timedelta(minutes=gonderici.GONDERIM_KIRASI_DK + 1)
+    monkeypatch.setattr(gonderici, "utc_simdi", lambda: sonra)
+    assert await bekleyenleri_gonder(db, postaci) == 1     # kira doldu, devralındı
+    assert len(postaci.gonderilenler) == 2
 
 
 class _SahteBot:
@@ -1173,3 +1187,139 @@ async def test_token_yokken_bot_cikmaz_bosta_bekler(monkeypatch):
     gorev.cancel()
     with pytest.raises(asyncio.CancelledError):
         await gorev
+
+
+# ── Çoklu worker: uyarı gönderim kirası ─────────────────────────
+#
+# İki zamanlayıcı süreci aynı bekleyen uyarıyı Telegram'a iki kez
+# göndermemeli. Her uyarı göndermeden önce koşullu UPDATE ile
+# sahipleniliyor (`gonderici._sahiplen`); testler üretim oturumuyla
+# (`autoflush=False`) ve İKİ ayrı oturumla koşuyor.
+
+@pytest.fixture
+def iki_oturum(motor):
+    a = sessionmaker(bind=motor, autoflush=False)()
+    b = sessionmaker(bind=motor, autoflush=False)()
+    yield a, b
+    a.close()
+    b.close()
+
+
+def _bekleyen_uyari(db, kira_bitis=None) -> int:
+    u = User(email="kira@o.com", password_hash="x", telegram_chat_id="555")
+    db.add(u)
+    db.commit()
+    a = Alert(user_id=u.id, tur="DIP", baslik="b", mesaj="m",
+              gonderim_kira_bitis=kira_bitis)
+    db.add(a)
+    db.commit()
+    return a.id
+
+
+def _uyari_durumu(motor, uyari_id):
+    s = sessionmaker(bind=motor)()
+    try:
+        a = s.get(Alert, uyari_id)
+        return a.telegram_gonderildi, a.telegram_deneme, a.gonderim_kira_bitis
+    finally:
+        s.close()
+
+
+async def test_iki_oturum_ayni_uyariyi_yalnizca_bir_kez_gonderir(iki_oturum, motor):
+    """Asıl yarış: A gönderirken (Telegram çağrısı sürerken) B'nin turu
+    başlıyor. B uyarıyı ne seçmeli ne göndermeli."""
+    from keepmoney.bot.gonderici import bekleyenleri_gonder
+
+    db_a, db_b = iki_oturum
+    uyari_id = _bekleyen_uyari(db_a)
+    postaci_b = SahtePostaci()
+    b_sonucu = {}
+
+    class AraydaBTuruKosanPostaci(SahtePostaci):
+        async def gonder(self, chat_id, metin):
+            b_sonucu["gonderilen"] = await bekleyenleri_gonder(db_b, postaci_b)
+            return await super().gonder(chat_id, metin)
+
+    postaci_a = AraydaBTuruKosanPostaci()
+    assert await bekleyenleri_gonder(db_a, postaci_a) == 1
+
+    assert b_sonucu["gonderilen"] == 0
+    assert postaci_b.gonderilenler == []
+    assert len(postaci_a.gonderilenler) == 1
+    gonderildi, _, kira = _uyari_durumu(motor, uyari_id)
+    assert gonderildi is True and kira is None
+
+
+async def test_sahiplenme_ikinci_oturumda_sifir_satir(iki_oturum, motor):
+    """Seçimi geçmiş eski bir listeyle gelen süreç de gönderemez: kapı
+    koşullu UPDATE."""
+    from keepmoney.bot.gonderici import _sahiplen
+
+    db_a, db_b = iki_oturum
+    uyari_id = _bekleyen_uyari(db_a)
+
+    assert _sahiplen(db_a, uyari_id) is True
+    assert _sahiplen(db_b, uyari_id) is False
+    assert _uyari_durumu(motor, uyari_id)[2] is not None
+
+
+async def test_basarisiz_gonderimde_kira_hemen_birakilir_ve_yeniden_denenir(
+        iki_oturum, motor):
+    from keepmoney.bot.gonderici import bekleyenleri_gonder
+
+    db_a, db_b = iki_oturum
+    uyari_id = _bekleyen_uyari(db_a)
+
+    assert await bekleyenleri_gonder(db_a, SahtePostaci(basarili=False)) == 0
+    assert _uyari_durumu(motor, uyari_id) == (False, 1, None), \
+        "başarısız gönderimde bayrak çevrildi ya da kira kaldı"
+
+    # Sonraki tur — başka bir süreçte bile olsa — hemen yeniden dener.
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db_b, postaci) == 1
+    assert _uyari_durumu(motor, uyari_id)[0] is True
+
+
+async def test_hiz_sinirinda_kira_birakilir_sayac_artmaz(iki_oturum, motor):
+    from keepmoney.bot.gonderici import SonraDene, bekleyenleri_gonder
+
+    db_a, _ = iki_oturum
+    uyari_id = _bekleyen_uyari(db_a)
+
+    class SinirliPostaci:
+        async def gonder(self, chat_id, metin):
+            raise SonraDene(3)
+
+    assert await bekleyenleri_gonder(db_a, SinirliPostaci()) == 0
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None)
+
+
+async def test_suresi_dolmus_sahiplenme_devralinir(iki_oturum, motor):
+    """Gönderirken çöken sürecin kirası süre dolunca başkasına geçer."""
+    from datetime import timedelta
+
+    from keepmoney.bot.gonderici import bekleyenleri_gonder
+    from keepmoney.zaman import utc_simdi
+
+    db_a, _ = iki_oturum
+    uyari_id = _bekleyen_uyari(db_a, kira_bitis=utc_simdi() - timedelta(seconds=1))
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db_a, postaci) == 1
+    assert _uyari_durumu(motor, uyari_id)[0] is True
+
+
+async def test_suresi_dolmamis_sahiplenmedeki_uyari_gonderilmez(iki_oturum, motor):
+    from datetime import timedelta
+
+    from keepmoney.bot.gonderici import GONDERIM_KIRASI_DK, bekleyenleri_gonder
+    from keepmoney.zaman import utc_simdi
+
+    db_a, _ = iki_oturum
+    baskasinin = utc_simdi() + timedelta(minutes=GONDERIM_KIRASI_DK - 1)
+    uyari_id = _bekleyen_uyari(db_a, kira_bitis=baskasinin)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db_a, postaci) == 0
+    assert postaci.gonderilenler == []
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, baskasinin)

@@ -17,7 +17,16 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import aglar, analiz, siteler
 from ..ayarlar import ayarlar
-from ..models import PriceReading, Product, Source, User, Watch, WatchSet
+from ..fiyat import tl
+from ..models import (
+    PARA_UST_SINIR,
+    PriceReading,
+    Product,
+    Source,
+    User,
+    Watch,
+    WatchSet,
+)
 from ..zaman import utc_simdi
 from .ortak import alanlari_uygula
 
@@ -496,6 +505,12 @@ def _degerleri_dogrula(alanlar: dict) -> None:
         if not gecerli:
             raise GecersizDeger(
                 f"Geçersiz {ad}: pozitif, sonlu bir sayı olmalı")
+        # Üst sınır: sütun PostgreSQL'de NUMERIC(12,2) (models.Para);
+        # sığmayan değer veritabanında taşma hatası (500) verirdi. Şemadaki
+        # `le=PARA_UST_SINIR` ile aynı sınır.
+        if deger > PARA_UST_SINIR:
+            raise GecersizDeger(
+                f"Geçersiz {ad}: en fazla {tl(PARA_UST_SINIR)} olabilir")
     for ad, (alt, ust) in TAMSAYI_SINIRLARI.items():
         deger = alanlar.get(ad)
         if deger is None:

@@ -155,6 +155,7 @@ def test_oncul_projedeki_tum_siteler_tanimli():
 SECICI_ANAHTARLARI = (
     "fiyat_secici", "metin_alani", "baslik_secici",
     "satici_secici", "saticilar_secici", "saticilar_fiyat_secici",
+    "satista_secici",
 )
 
 # Kodun GERÇEKTEN okuduğu anahtarlar. Listede olmayan bir anahtar ya yazım
@@ -162,7 +163,7 @@ SECICI_ANAHTARLARI = (
 # hiçbir şey yapmaz. Yeni bir anahtar eklerken buraya da eklenmeli — bu
 # testin amacı tam olarak o adımı zorunlu kılmak.
 BILINEN_ANAHTARLAR = set(SECICI_ANAHTARLARI) | {
-    "domain", "satici", "render", "bekleme_sn", "toplayici",
+    "domain", "satici", "render", "www", "bekleme_sn", "toplayici",
     "kanonik_yol_kalibi", "kanonik_yol_bicimi", "ortaklik", "notlar",
 }
 
@@ -315,3 +316,41 @@ def test_host_port_ve_kullanici_bilgisi_karismaz():
     assert host_cikar("https://www.amazon.com.tr:443/dp/X") == "amazon.com.tr"
     assert host_cikar("https://kisi:sifre@www.Amazon.com.tr/dp/X") == "amazon.com.tr"
     assert kural("https://www.amazon.com.tr:443/dp/X").get("satici") == "Amazon"
+
+
+# ── Yalnızca www'lu adreste yanıt veren siteler ──────────────────
+
+def test_cekim_adresi_www_isteyen_sitede_onek_ekler():
+    """Kanonik URL www taşımaz; Vatan çıplak alan adında ürün sayfası
+    sunmuyor (zaman aşımı). İstek www'lu adrese gitmeli, yol/sorgu korunmalı."""
+    from keepmoney.siteler import cekim_adresi
+
+    assert cekim_adresi("https://vatanbilgisayar.com/urun.html?a=1") == \
+        "https://www.vatanbilgisayar.com/urun.html?a=1"
+    # Zaten www'lu: dokunulmaz (çift önek olmaz).
+    assert cekim_adresi("https://www.vatanbilgisayar.com/urun.html") == \
+        "https://www.vatanbilgisayar.com/urun.html"
+
+
+def test_cekim_adresi_diger_sitelere_dokunmaz():
+    from keepmoney.siteler import cekim_adresi
+
+    for url in ("https://trendyol.com/x-p-1", "https://bilinmeyen-magaza.com/u/1",
+                "bozuk"):
+        assert cekim_adresi(url) == url
+
+
+def test_cekici_www_isteyen_siteye_wwwlu_adresle_gider(monkeypatch):
+    from keepmoney.cekici import Cekim, HttpCekici
+
+    gidilen = []
+
+    def sahte(self, url):
+        gidilen.append(url)
+        return Cekim(html="<html><body>" + "x" * 3000 + "</body></html>",
+                     http_kodu=200, yontem="requests")
+
+    monkeypatch.setattr(HttpCekici, "_requests", sahte)
+    HttpCekici().cek("https://vatanbilgisayar.com/urun.html",
+                     kural("vatanbilgisayar.com"))
+    assert gidilen == ["https://www.vatanbilgisayar.com/urun.html"]

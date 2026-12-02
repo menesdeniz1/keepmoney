@@ -245,40 +245,50 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     from .worker import TaramaSonucu, Tarayici
 
     urunler: list[Product] = []
+    izleme_idleri: dict[int, list[int]] = {}        # ürün → onu isteyen izlemeler
     if a.izleme:
         k = _kullanici(db, a.eposta)
         for iid in a.izleme:                # sahiplik süzgeci servis katmanında
             urun = izleme_svc.izleme_getir(db, k, iid).product
             if urun not in urunler:
                 urunler.append(urun)
+            izleme_idleri.setdefault(urun.id, []).append(iid)
 
+    # Başka bir worker'ın o an taradığı (kirasını tuttuğu) ürünler. HATA
+    # DEĞİL: ürün zaten taranıyor; çıkış kodu 0 kalır, kısmi başarı (bir ürün
+    # tarandı, diğeri kirada) tek bir hata mesajına sıkışmasın. Ayırt edici
+    # alan JSON'da her zaman var (tur kipinde boş liste).
+    kirada: list[dict] = []
     cekici = a.cekici_fabrikasi()
     try:
         tarayici = Tarayici(db, cekici)
         if not a.izleme:
             sonuc = tarayici.tur_calistir(a.limit)
         else:
-            # `Tarayici.tur_calistir` ile AYNI düzen: ürün başına commit
-            # (`urun_tara` içinde); patlayan ürün geri alınır ve ertelenir.
+            # `tur_calistir` ile AYNI yol: kirala → tara → bırak. Sıra şartı
+            # yok — kullanıcı ürünü ŞİMDİ taratmak istiyor.
             sonuc = TaramaSonucu()
             for urun in urunler[:a.limit]:
                 urun_id, urun_ad = urun.id, urun.ad
-                try:
-                    tarayici.urun_tara(urun, sonuc)
-                except Exception as e:
-                    db.rollback()
-                    sonuc.hatalar.append(f"{urun_ad}: {type(e).__name__}: {e}")
-                    tarayici._hatali_urunu_ertele(urun_id)
+                if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
+                    kirada.append({"urun_id": urun_id, "ad": urun_ad,
+                                   "izleme_idler": izleme_idleri[urun_id]})
     finally:
         kapat = getattr(cekici, "kapat", None)
         if kapat is not None:
             kapat()
 
     veri = dataclasses.asdict(sonuc)
+    veri["kirada"] = kirada
     metin = (f"Taranan ürün: {sonuc.taranan_urun}\n"
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
              f"Fiyatı değişen: {sonuc.fiyat_degisen} · üretilen uyarı: {sonuc.uretilen_uyari}")
+    if kirada:
+        metin += ("\nŞu an başka bir tarayıcıda taranıyor, atlandı "
+                  "(birkaç dakika sonra yeniden dene):\n"
+                  + "\n".join(f"  - {u['ad']} (izleme {', '.join(map(str, u['izleme_idler']))})"
+                              for u in kirada))
     if sonuc.hatalar:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
     return veri, metin
@@ -304,6 +314,7 @@ def maskeli_url(url) -> str:
 
 def k_durum(db: Session, a) -> tuple[object, str]:
     from .cekici import playwright_var_mi
+    from .eposta import gonderim_yapilandirildi
 
     dagilim = dict(db.query(Source.durum, func.count(Source.id))
                    .group_by(Source.durum).all())
@@ -320,6 +331,9 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
         "son_basarili_okuma": son.isoformat() if son else None,
         "playwright": playwright_var_mi(),
+        # API'deki `/api/sistem/yapilandirma` ile aynı kaynak: SMTP yoksa
+        # sıfırlama/doğrulama bağlantıları e-postayla GİTMEZ.
+        "eposta_gonderimi": gonderim_yapilandirildi(),
     }
     g = {True: "güncel", False: "GÜNCEL DEĞİL", None: "bilinmiyor"}[goc["guncel"]]
     s = veri["sayilar"]
@@ -333,6 +347,9 @@ def k_durum(db: Session, a) -> tuple[object, str]:
                                           sorted(veri["kaynak_durumlari"].items())) or "—"),
         f"Son başarılı okuma: {_zaman(son)}",
         f"Playwright: {'kurulu' if veri['playwright'] else 'YOK'}",
+        ("E-posta gönderimi: " + ("açık (SMTP)" if veri["eposta_gonderimi"] else
+                                  "KAPALI — sıfırlama/doğrulama bağlantıları "
+                                  "e-postayla gönderilmez")),
     ])
     return veri, metin
 

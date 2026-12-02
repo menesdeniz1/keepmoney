@@ -73,3 +73,21 @@ def test_smtp_ssl_sertifika_dogrulayan_context_ile_acilir(postaci):
     s = _SahteSmtp.ornekler[0]
     assert _dogrulayan_context_mi(s.context)
     assert s.starttls_context == "cagrilmadi"     # 465'te STARTTLS yok
+
+
+@pytest.mark.parametrize(("sunucu", "beklenen"), [("smtp.ornek.com", True), ("", False)])
+def test_gonderim_yapilandirildi_postaci_secimiyle_ayni(monkeypatch, sunucu, beklenen):
+    """Arayüz/CLI'nin gösterdiği bilgi ile gerçek postacı seçimi AYRIŞMAMALI:
+    "gönderim açık" denirken bağlantılar günlüğe düşerse not yalan söyler."""
+    from keepmoney.ayarlar import ayarlar
+    from keepmoney.eposta import GunlukPostaci, gonderim_yapilandirildi
+    from keepmoney.eposta import postaci as postaci_sec
+
+    monkeypatch.setenv("KEEPMONEY_SMTP_SUNUCU", sunucu)
+    ayarlar.cache_clear()
+    try:
+        assert gonderim_yapilandirildi() is beklenen
+        secilen = postaci_sec()
+        assert isinstance(secilen, SmtpPostaci if beklenen else GunlukPostaci)
+    finally:
+        ayarlar.cache_clear()

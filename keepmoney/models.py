@@ -22,6 +22,8 @@ olduğu, en son ne zaman bildirim aldığı. Watch tablosu tam olarak budur.
 """
 from __future__ import annotations
 
+import math
+
 from sqlalchemy import (
     Boolean,
     Column,
@@ -30,14 +32,47 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Table,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import relationship
 
 from .db import Base
 from .zaman import utc_simdi
+
+# PARA TİPİ — TL tutarı taşıyan her sütun (bkz. MIMARI K68).
+#
+# PostgreSQL'de `NUMERIC(12, 2)`: kuruşa kadar KESİN saklama. `FLOAT`
+# (double precision) 0,1'i bile tam tutamaz; toplam/karşılaştırma zinciri
+# uzadıkça "hedef 45.000, fiyat 44.999,999999" türü kenar durumlar doğar.
+# 12 basamak = en çok 9.999.999.999,99 TL; ayıklayıcının makul üst sınırı
+# (`fiyat.MAKUL_UST_SINIR`, 100 milyon) bunun çok altında.
+#
+# `asdecimal=False`: Python tarafında değer `float` gelmeye DEVAM EDER. Alan
+# katmanı (`analiz`, `karar`, `fiyat`) float aritmetiği yapıyor; Decimal
+# dönmesi `float + Decimal` TypeError'ı demekti. Yalnızca saklama değişti.
+#
+# SQLite'ta `Float` KALIR (`with_variant` yalnızca PostgreSQL'e uygulanır):
+# SQLite dinamik tipli, `NUMERIC` yazsak da değeri REAL olarak saklar —
+# kazanç yok. Bedeli ise ağır: modelde `Numeric` dersek `alembic check`
+# SQLite'ta FLOAT ≠ NUMERIC farkı görür ve bunu kapatmanın tek yolu tabloyu
+# `batch_alter_table` ile YENİDEN KURMAKTIR — yabancı anahtarlar açıkken bağlı
+# satırları etkileyen tuzak (DEVIR §5.19). Böylece model her lehçede
+# veritabanında gerçekten duran tipi söyler ve iki motorda da `alembic check`
+# fark görmez; `env.py`de tip karşılaştırmasını kapatmak (her sütunun tip
+# farkını körleştirirdi) gerekmez.
+Para = Float().with_variant(Numeric(12, 2, asdecimal=False), "postgresql")
+
+# `Para` sütununa yazılabilecek en büyük tutar (DAHİL). Kullanıcı girdisi
+# (hedef, acil, kilitli fiyat, set bütçesi) şemada ve serviste buna göre
+# reddedilir: aşan değer PostgreSQL'de "numeric field overflow" (DataError →
+# 500) verirdi. Neden 10_000_000_000 (hariç) değil: değer yazılırken kuruşa
+# YUVARLANIR, 9.999.999.999,996 sınırın altında görünüp 10 milyara yuvarlanır
+# ve yine taşar. Sınır, yuvarlamadan sonra da sığan en büyük değer.
+PARA_UST_SINIR = 9_999_999_999.99
 
 
 class User(Base):
@@ -118,7 +153,7 @@ class Product(Base):
     ad_gecici = Column(Boolean, default=True)
 
     # Denormalize (hız için) — her taramada en ucuz kaynaktan güncellenir
-    guncel_fiyat = Column(Float, nullable=True)
+    guncel_fiyat = Column(Para, nullable=True)
     guncel_satici = Column(String, nullable=True)
     guncel_kaynak_id = Column(Integer, nullable=True)
     son_kontrol = Column(DateTime, nullable=True)
@@ -143,6 +178,17 @@ class Product(Base):
     # taranmadı). İş kuyruklarının `next_run_at`/`visible_at` deseni.
     sonraki_kontrol = Column(DateTime, nullable=True, index=True)
 
+    # Tarama KİRASI — birden çok worker süreci aynı ürünü aynı anda
+    # taramasın diye (bkz. MIMARI K67). Worker ürünü taramadan önce koşullu
+    # bir UPDATE ile bu alanı "şimdi + kira süresi"ne çeker; UPDATE 0 satır
+    # etkilerse ürünü başka bir worker almıştır. Tarama bitince NULL olur.
+    # `SELECT ... FOR UPDATE SKIP LOCKED` yerine SÜRELİ kira: SQLite'ta da
+    # aynı çalışır, ve kirayı tutan worker çökerse süre dolunca ürün
+    # kendiliğinden başkasına geçer (kilit sonsuza kadar asılı kalmaz).
+    # İndeks YOK: seçim `sonraki_kontrol` indeksiyle daralıyor, bu sütun
+    # yalnızca o küçük kümede ek süzgeç.
+    kira_bitis = Column(DateTime, nullable=True)
+
     izleyen_sayisi = Column(Integer, default=0)   # kaç Watch işaret ediyor
 
     # "Bu iyi bir fiyat mı" bağlamı — HER TARAMADA analiz.fiyat_baglami() ile
@@ -152,8 +198,8 @@ class Product(Base):
     # BİLEREK YOK: kart bunları göstermiyor, gösteren detay sayfası zaten
     # canlı hesaplıyor — gereksiz sütun yazma maliyeti olurdu.
     sinyal = Column(String, nullable=True)          # dip | ucuz | pahali
-    dip90 = Column(Float, nullable=True)
-    medyan90 = Column(Float, nullable=True)
+    dip90 = Column(Para, nullable=True)
+    medyan90 = Column(Para, nullable=True)
     yuzdelik = Column(Integer, nullable=True)       # 0-100
     gecmis_gun = Column(Integer, nullable=True)     # kaç günlük veriye dayanıyor
     baglam_ts = Column(DateTime, nullable=True)     # ne zaman hesaplandı
@@ -182,7 +228,7 @@ class Source(Base):
     # en ucuzu bulunur — N mağaza taramaktan çok daha ucuz.
     toplayici = Column(Boolean, default=False)
 
-    son_fiyat = Column(Float, nullable=True)
+    son_fiyat = Column(Para, nullable=True)
     son_guven = Column(String, nullable=True)     # json-ld | secici | meta | regex
     # OK | ENGELLI | OLU | HATA | BEKLEMEDE | STOKTA_YOK
     durum = Column(String, default="BEKLEMEDE")
@@ -194,12 +240,12 @@ class Source(Base):
     # 2. en ucuz 41.500" bilgisi kararın BAĞLAMIDIR: tek satıcının aykırı
     # fiyatı, geçmişi olmayan üründe elimizdeki tek uyarı işaretidir.
     satici_sayisi = Column(Integer, nullable=True)
-    ikinci_fiyat = Column(Float, nullable=True)
+    ikinci_fiyat = Column(Para, nullable=True)
 
     # Koruma katmanı durumu (karar.IzlemeDurumu) — KAYNAĞA ait, kullanıcıya
     # değil: "bu okuma güvenilir mi" sorusu nesneldir, herkes için aynı cevabı
     # verir. Kişisel olan yalnızca bildirim durumudur (Watch'ta).
-    bekleyen_fiyat = Column(Float, nullable=True)     # 2-okuma doğrulaması bekliyor
+    bekleyen_fiyat = Column(Para, nullable=True)      # 2-okuma doğrulaması bekliyor
     asiri_supheli_seri = Column(Integer, default=0)   # üst üste bozuk okuma
     bozuk_uyarildi = Column(Boolean, default=False)
 
@@ -222,7 +268,7 @@ class PriceReading(Base):
     # stokta_var=False` ile buraya yazılır. Nullable oldu ki "hiç
     # taranmadı" ile "tarandı, stokta yoktu" ayrılabilsin — ikisi de eskiden
     # aynı şeydi: hiç satır yok.
-    fiyat = Column(Float, nullable=True)
+    fiyat = Column(Para, nullable=True)
     ts = Column(DateTime, default=utc_simdi, index=True)
     stokta_var = Column(Boolean, default=True, nullable=False)
 
@@ -296,7 +342,7 @@ class WatchSet(Base):
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     ad = Column(String, nullable=False)
-    hedef_butce = Column(Float, nullable=True)
+    hedef_butce = Column(Para, nullable=True)
     sablon = Column(String, nullable=True)
     son_bildirim_ts = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_simdi)
@@ -317,9 +363,9 @@ class Watch(Base):
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False,
                         index=True)
 
-    hedef_fiyat = Column(Float, nullable=True)
+    hedef_fiyat = Column(Para, nullable=True)
     # İkinci eşik: altına inince cooldown beklemez, sessiz saati deler.
-    acil_fiyat = Column(Float, nullable=True)
+    acil_fiyat = Column(Para, nullable=True)
 
     # BACKLOG E1: mutlak hedef fiyatı BİLMEYEN kullanıcının doğal ifadesi
     # ("%15 düşerse haber ver"). Referans 90 GÜNLÜK MEDYAN olacak (E2'nin
@@ -337,11 +383,11 @@ class Watch(Base):
     # Kilitli izleme: kullanıcı "bunu aldım/fiyatı sabitledim" der, bütçe
     # hesabında bu değer kullanılır, tarama sonucu üzerine yazmaz.
     kilitli = Column(Boolean, default=False)
-    kilitli_fiyat = Column(Float, nullable=True)
+    kilitli_fiyat = Column(Para, nullable=True)
 
     sustur_bitis = Column(DateTime, nullable=True)
     son_bildirim_ts = Column(DateTime, nullable=True)
-    son_bildirim_fiyat = Column(Float, nullable=True)
+    son_bildirim_fiyat = Column(Para, nullable=True)
 
     created_at = Column(DateTime, default=utc_simdi)
 
@@ -408,6 +454,12 @@ class Alert(Base):
     # yapardı. Uyarı web arayüzünde durmaya devam eder.
     telegram_deneme = Column(Integer, nullable=False, default=0,
                              server_default="0")
+    # İLETİM KİRASI — iki worker süreci aynı uyarıyı Telegram'a iki kez
+    # göndermesin diye (bkz. `bot/gonderici._sahiplen`, MIMARI K67'deki ürün
+    # kirasıyla aynı desen). Gönderimden önce koşullu UPDATE ile "şimdi +
+    # süre"ye çekilir; başarıda da başarısızlıkta da hemen NULL olur. Süreç
+    # gönderim sırasında çökerse süre dolunca uyarıyı başka bir süreç alır.
+    gonderim_kira_bitis = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_simdi, index=True)
 
     user = relationship("User", back_populates="alerts")
@@ -419,3 +471,31 @@ class Alert(Base):
         # indeksiyle plan yine TEMP B-TREE ile sıralıyordu.
         Index("ix_alerts_user_created", "user_id", "created_at"),
     )
+
+
+# ── Para sütunlarına yazılan her değer KURUŞA yuvarlanır ─────────
+#
+# PostgreSQL NUMERIC(12,2) yazarken zaten yuvarlar; ama aynı oturumda Python
+# nesnesi yuvarlanmamış değeri taşımaya devam eder ve "değişti mi" türü
+# karşılaştırmalar (ör. hedef 99.999 gönderildi, saklanan 100.00) iki motorda
+# FARKLI sonuç verir. Atama anında yuvarlamak, nesnedeki değerle veritabanına
+# gidecek değeri eşitler — hangi yüzden (API, bot, CLI, worker) yazılırsa
+# yazılsın. Toplu `query.update()` bu dinleyiciden GEÇMEZ.
+def _kurusa_yuvarla(_hedef, deger, _eski, _olay):
+    if isinstance(deger, bool) or not isinstance(deger, (int, float)):
+        return deger
+    if not math.isfinite(deger):
+        return deger               # doğrulama katmanı reddeder; burada bozma
+    return round(float(deger), 2)
+
+
+def para_sutunlari() -> list[tuple[type, str]]:
+    """(model sınıfı, öznitelik adı) — `Para` tipli her sütun."""
+    return [(esleyici.class_, oznitelik.key)
+            for esleyici in Base.registry.mappers
+            for oznitelik in esleyici.column_attrs
+            if oznitelik.columns[0].type is Para]
+
+
+for _sinif, _ad in para_sutunlari():
+    event.listen(getattr(_sinif, _ad), "set", _kurusa_yuvarla, retval=True)

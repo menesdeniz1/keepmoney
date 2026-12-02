@@ -991,6 +991,48 @@ def test_sistem_uclari_kimlik_ister(istemci):
     assert istemci.get("/api/sistem/domainler").status_code == 401
 
 
+@pytest.mark.parametrize(("sunucu", "beklenen"), [("smtp.gizli-saglayici.com", True), ("", False)])
+def test_yapilandirma_eposta_gonderimini_kimliksiz_soyler(istemci, monkeypatch,
+                                                          sunucu, beklenen):
+    """Parolamı unuttum ekranında oturum yok; bilgi kimliksiz okunabilmeli.
+
+    Yanıt YALNIZCA boolean taşır: SMTP sunucu adı/kullanıcısı sızmamalı.
+    `setenv("")` da bilerek: yereldeki `.env` SMTP tanımlıysa test ona
+    bağlı kalmasın.
+    """
+    from keepmoney.ayarlar import ayarlar
+
+    monkeypatch.setenv("KEEPMONEY_SMTP_SUNUCU", sunucu)
+    monkeypatch.setenv("KEEPMONEY_SMTP_KULLANICI", "gizli-kullanici")
+    ayarlar.cache_clear()
+    try:
+        istemci.cookies.clear()
+        y = istemci.get("/api/sistem/yapilandirma")
+        assert y.status_code == 200
+        assert y.json() == {"eposta_gonderimi": beklenen}
+        assert "gizli" not in y.text
+    finally:
+        ayarlar.cache_clear()
+
+
+def test_sifirlama_yaniti_smtp_yokken_de_tekduze(istemci, monkeypatch):
+    """Gönderim kapalıyken de sıfırlama ucu hesabın varlığını SIZDIRMAZ."""
+    from keepmoney.ayarlar import ayarlar
+
+    monkeypatch.setenv("KEEPMONEY_SMTP_SUNUCU", "")
+    ayarlar.cache_clear()
+    try:
+        kayit_ol(istemci, "var@ornek.com")
+        istemci.cookies.clear()
+        yanitlar = [istemci.post("/api/auth/parola/sifirlama-iste",
+                                 json={"eposta": e})
+                    for e in ("var@ornek.com", "yok@ornek.com")]
+        assert [y.status_code for y in yanitlar] == [202, 202]
+        assert yanitlar[0].json() == yanitlar[1].json()
+    finally:
+        ayarlar.cache_clear()
+
+
 def test_kaynak_cikis_linki_dondurur(istemci, db):
     """Ortaklık kuralı olmayan mağazada çıkış linki = kanonik URL."""
     b = kayit_ol(istemci)
@@ -2730,3 +2772,62 @@ def test_kilitli_fiyat_sifir_olabilir(istemci):
                       json={"kilitli": True, "kilitli_fiyat": 0})
     assert y.status_code == 200
     assert y.json()["kilitli_fiyat"] == 0
+
+
+# ─────────── para üst sınırı: NUMERIC(12,2)'ye sığmayan değer 422 ───────────
+#
+# Para sütunları PostgreSQL'de NUMERIC(12,2) (models.Para). Sınırsız
+# `hedef_fiyat` orada "numeric field overflow" → 500 veriyordu; SQLite
+# dinamik tipli olduğu için testler göremezdi. Sınır şemada (422) ve
+# serviste (bot yolu şemadan geçmiyor) aynı.
+
+TASAN = 10_000_000_000
+
+
+def test_izleme_eklerken_tasan_hedef_422(istemci):
+    b = kayit_ol(istemci)
+    for alan in ("hedef_fiyat", "acil_fiyat"):
+        y = istemci.post("/api/izlemeler", headers=b,
+                         json={"url": "https://magaza.com/urun-a", alan: TASAN})
+        assert y.status_code == 422, (alan, y.text)
+
+
+@pytest.mark.parametrize("alan", ["hedef_fiyat", "acil_fiyat", "kilitli_fiyat"])
+def test_izleme_guncellerken_tasan_fiyat_422(istemci, alan):
+    b, i = _izleme_kur(istemci)
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b, json={alan: TASAN})
+    assert y.status_code == 422, y.text
+
+
+def test_tasan_set_butcesi_422(istemci):
+    b = kayit_ol(istemci)
+    assert istemci.post("/api/setler", headers=b,
+                        json={"ad": "Set", "hedef_butce": TASAN}).status_code == 422
+    i = istemci.post("/api/setler", headers=b, json={"ad": "Set"}).json()["id"]
+    assert istemci.patch(f"/api/setler/{i}", headers=b,
+                         json={"hedef_butce": TASAN}).status_code == 422
+
+
+def test_ust_sinirdaki_fiyat_kabul_edilir(istemci):
+    from keepmoney.models import PARA_UST_SINIR
+
+    b, i = _izleme_kur(istemci)
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b,
+                      json={"hedef_fiyat": PARA_UST_SINIR})
+    assert y.status_code == 200 and y.json()["hedef_fiyat"] == PARA_UST_SINIR
+
+
+def test_servis_tasan_fiyati_reddeder_bot_yolu(istemci, db):
+    """Bot servisi doğrudan çağırıyor, şemadan geçmiyor: sınır serviste de
+    olmalı. Yuvarlamada taşan değer (…,996 → 10 milyar) da reddedilir."""
+    from keepmoney.models import User
+    from keepmoney.servisler import izleme as svc
+
+    _, i = _izleme_kur(istemci)
+    k = db.query(User).one()
+    for alan in ("hedef_fiyat", "acil_fiyat", "kilitli_fiyat"):
+        for deger in (TASAN, 9_999_999_999.996):
+            with pytest.raises(svc.GecersizDeger, match="en fazla"):
+                svc.guncelle(db, k, i, **{alan: deger})
+    with pytest.raises(svc.GecersizDeger, match="en fazla"):
+        svc.ekle(db, k, "https://magaza.com/urun-b", hedef_fiyat=TASAN)

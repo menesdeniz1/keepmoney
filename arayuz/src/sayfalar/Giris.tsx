@@ -3,7 +3,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { ApiHatasi, api } from '../api/istemci'
-import { anahtar } from '../api/kancalar'
+import { anahtar, useYapilandirma } from '../api/kancalar'
+import EpostaKapaliNotu from '../bilesenler/EpostaKapaliNotu'
 import { girisSonrasiAdres } from '../yardimcilar/hataDurumu'
 
 type Kip = 'giris' | 'kayit' | 'unuttum'
@@ -16,6 +17,14 @@ export default function Giris() {
   const [bilgi, setBilgi] = useState<string | null>(null)
   const [bekliyor, setBekliyor] = useState(false)
   const [onay, setOnay] = useState(false)
+  // Sıfırlama isteği başarıyla döndü mü? Notun gösterilip gösterilmeyeceği
+  // RENDER anında yapılandırmaya bakılarak karar verilir: istek, yapılandırma
+  // sorgusu bitmeden dönebilir.
+  const [sifirlamaIstendi, setSifirlamaIstendi] = useState(false)
+  const { data: yapilandirma } = useYapilandirma()
+  // Yalnızca sunucu açıkça "kapalı" derse: sorgu düşmüşse bugünkü metin kalır.
+  const epostaKapali = yapilandirma?.eposta_gonderimi === false
+  const sifirlamaNotu = sifirlamaIstendi && epostaKapali
   const navigate = useNavigate()
   const location = useLocation()
   const qc = useQueryClient()
@@ -27,6 +36,7 @@ export default function Giris() {
     setKip(yeni)
     setHata(null)
     setBilgi(null)
+    setSifirlamaIstendi(false)
     // Onay her kip değişiminde SIFIRLANIR: "giriş"ten "kayıt"a geçen
     // kullanıcı kutuyu bir daha görmeden hesap açmış olmasın.
     setOnay(false)
@@ -36,6 +46,7 @@ export default function Giris() {
     e.preventDefault()
     setHata(null)
     setBilgi(null)
+    setSifirlamaIstendi(false)
     setBekliyor(true)
     try {
       if (unuttumMu) {
@@ -43,6 +54,7 @@ export default function Giris() {
         // Sunucu hesabın varlığını SIZDIRMAZ; mesaj da bu yüzden koşullu
         // değil — "kayıtlıysa gönderildi" der.
         setBilgi(y.durum)
+        setSifirlamaIstendi(true)
         return
       }
       if (kayitMi) {
@@ -137,7 +149,9 @@ export default function Giris() {
             <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                           dark:bg-red-950/50 dark:text-red-300">{hata}</p>
           )}
-          {bilgi && (
+          {/* Gönderim kapalıysa "gönderildi" mesajı YANLIŞ olur — yerine not. */}
+          {sifirlamaNotu && <EpostaKapaliNotu tur="sifirlama" />}
+          {bilgi && !sifirlamaNotu && (
             <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800
                           dark:bg-emerald-950/50 dark:text-emerald-300">{bilgi}</p>
           )}

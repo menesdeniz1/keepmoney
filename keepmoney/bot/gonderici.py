@@ -9,15 +9,22 @@ kaybolmamalı. Worker'ın içinden HTTP çağırmak ikisini de riske atardı —
 yavaşlar, hata anında uyarı buharlaşır. Outbox kalıbı bunun standart cevabıdır.
 
 Gönderim başarısızsa bayrak çevrilmez → sonraki turda yeniden denenir.
+
+ÇOKLU WORKER: her uyarı göndermeden önce süreli bir kirayla SAHİPLENİLİR
+(`Alert.gonderim_kira_bitis`, `_sahiplen`) — iki süreç aynı uyarıyı iki kez
+göndermez. Ürün taramasındaki kirayla aynı desen (MIMARI K67).
 """
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import Protocol
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..models import Alert, User
+from ..zaman import utc_simdi
 from .kartlar import uyari_mesaji
 
 log = logging.getLogger("keepmoney.bot.gonderici")
@@ -38,6 +45,13 @@ TUR_BASINA_LIMIT = 30
 # 5 seçildi: geçici bir Telegram kesintisi (dakikada bir tur → ~5 dakika)
 # atlatılabilsin ama kalıcı hata sonsuza kadar denenmesin.
 TELEGRAM_AZAMI_DENEME = 5
+
+# Gönderim kirasının süresi. Normalde kira gönderimden hemen sonra kalkar;
+# bu süre yalnızca süreç gönderim SIRASINDA çökerse devreye girer — uyarı en
+# geç bu kadar sonra başka bir sürece geçer. Tek bir Telegram çağrısı
+# saniyeler sürer; süre bunun çok üstünde ki yavaş bir gönderim sürerken kira
+# dolup ikinci süreç aynı uyarıyı göndermesin.
+GONDERIM_KIRASI_DK = 5
 
 
 class SonraDene(Exception):
@@ -67,13 +81,47 @@ class Postaci(Protocol):
     async def gonder(self, chat_id: str, metin: str) -> bool: ...
 
 
+def _kirasiz(simdi: datetime):
+    return ((Alert.gonderim_kira_bitis.is_(None))
+            | (Alert.gonderim_kira_bitis < simdi))
+
+
+def _sahiplen(db: Session, uyari_id: int) -> bool:
+    """Uyarıyı bu süreç adına kiralar; başka süreçteyse ya da artık
+    bekleyen değilse False.
+
+    Tek koşullu UPDATE + hemen commit — "oku, boşsa yaz" iki adım olsaydı
+    iki süreç aynı anda "boş" okuyup ikisi de gönderirdi. Koşulda "hâlâ
+    bekliyor" (gönderilmemiş, eşik aşılmamış) da var: başka süreç uyarıyı
+    az önce gönderip kirayı bıraktıysa bu sürecin elindeki liste eskidir.
+    Commit oturumdaki nesneleri expire eder; uyarı taze okunur.
+    """
+    simdi = utc_simdi()
+    sonuc = db.execute(
+        update(Alert)
+        .where(Alert.id == uyari_id,
+               Alert.telegram_gonderildi.is_(False),
+               Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
+               _kirasiz(simdi))
+        .values(gonderim_kira_bitis=simdi + timedelta(minutes=GONDERIM_KIRASI_DK))
+        .execution_options(synchronize_session=False))
+    db.commit()
+    return sonuc.rowcount == 1
+
+
 async def bekleyenleri_gonder(db: Session, postaci: Postaci,
                               limit: int = TUR_BASINA_LIMIT) -> int:
-    """İletilmemiş uyarıları gönderir, gönderilen sayısını döner."""
+    """İletilmemiş uyarıları gönderir, gönderilen sayısını döner.
+
+    Kirası süren uyarı (başka süreç şu an gönderiyor) seçilmez; asıl kapı
+    yine de `_sahiplen` — seçim ile sahiplenme arasında başka süreç
+    uyarıyı alabilir.
+    """
     bekleyen = (
         db.query(Alert)
         .filter(Alert.telegram_gonderildi.is_(False),
-                Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME)
+                Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
+                _kirasiz(utc_simdi()))
         .order_by(Alert.created_at)
         .limit(limit)
         .all()
@@ -94,7 +142,13 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
         if not chat_id:
             # Kullanıcı Telegram'ı bağlamamış — uyarı web'de duruyor, iletim
             # gerekmiyor. Bayrağı çevir ki her turda yeniden denenmesin.
+            # Kira gerekmez: iki süreç aynı bayrağı çevirse de sonuç aynı.
             uyari.telegram_gonderildi = True
+            continue
+
+        # Kimlik sahiplenmeden ÖNCE alınır (sahiplenme commit'i nesneyi
+        # expire eder). Sahiplenilemeyen uyarı başka süreçte — atlanır.
+        if not _sahiplen(db, uyari.id):
             continue
 
         try:
@@ -102,6 +156,9 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
         except SonraDene as e:
             # Hız sınırı: bu uyarı da kalanlar da sonraki tura. Sayaç
             # ARTMAZ — uyarıda kusur yok; devam etmek yalnızca sınırı uzatır.
+            # Kira HEMEN bırakılır: hız sınırı bu sürece değil bota ait,
+            # sınır kalkınca hangi süreç önce gelirse o göndersin.
+            uyari.gonderim_kira_bitis = None
             log.info("Telegram hız sınırı (%s sn) — tur durduruldu, "
                      "kalanlar sonraki tura", e.bekle_sn)
             break
@@ -109,6 +166,10 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
             log.warning("Uyarı %s iletilemedi: %s", uyari.id, e)
             basarili = False
 
+        # Kira, sonuç ne olursa olsun bırakılır ve sonuçla AYNI commit'te
+        # yazılır. (Gönderim kira süresini aşarsa uyarı o arada başka sürece
+        # geçmiş olabilir; süre tek Telegram çağrısının çok üstünde seçildi.)
+        uyari.gonderim_kira_bitis = None
         if basarili:
             uyari.telegram_gonderildi = True
             gonderilen += 1
@@ -126,6 +187,10 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
                 "Uyarı %s %s denemeden sonra bırakıldı (chat=%s) — "
                 "kullanıcı botu engellemiş olabilir; uyarı web'de duruyor",
                 uyari.id, uyari.telegram_deneme, chat_id)
+        # Başarısızlıkta kira HEMEN (sayaçla birlikte) kalıcılaşır: tur
+        # sonuna bırakılsaydı uyarı, bu tur bitene kadar diğer süreçlere
+        # kilitli kalırdı.
+        db.commit()
 
     db.commit()
     if gonderilen:

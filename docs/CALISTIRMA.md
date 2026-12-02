@@ -609,7 +609,10 @@ Bunlar bilinçli kararlar, eksik değil — ama bilmeden canlıya çıkma:
 - **SMTP'siz üretimde parola sıfırlama ÇALIŞMAZ ve bunu kimse fark etmez.**
   Açılışta uyarılıyor ama başlatma engellenmiyor. Bu durumda uç
   "gönderildi" der, e-posta hiç gitmez. (Token'ın loga yazılması AYRI bir
-  açıktı ve kapatıldı — üretimde gövde artık loglanmıyor.)
+  açıktı ve kapatıldı — üretimde gövde artık loglanmıyor.) Arayüz bunu
+  kimliksiz `GET /api/sistem/yapilandirma` (`eposta_gonderimi`) ucundan
+  okuyup sıfırlama/doğrulama ekranlarında "gönderim kapalı" notu gösterir;
+  `python -m keepmoney.cli durum` da aynı bilgiyi yazar.
 - **E-posta doğrulama zorunlu değil.** `eposta_dogrulandi` bayrağı var,
   Ayarlar sayfasında gösteriliyor ve yeniden gönderilebiliyor — ama hiçbir
   ucu kapatmıyor. Bilinçli: bildirimler Telegram'dan gidiyor, e-posta yalnızca

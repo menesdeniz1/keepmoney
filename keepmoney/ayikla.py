@@ -653,6 +653,26 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
     return any(iz in metin for iz in STOK_YOK_IZLERI)
 
 
+def _satista_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
+    """Site kuralındaki `satista_secici` sayfada var mı (ör. ana ürünün
+    "Sepete Ekle" düğmesi)?
+
+    JSON-LD stok beyanı her sitede güvenilir DEĞİL. ÖLÇÜLDÜ (ikea.com.tr):
+    satışta olan, sepete eklenebilen ürünlerin JSON-LD'si `OutOfStock`
+    diyor — üç üründen ikisi bu yüzden "stokta yok" okunuyor, fiyatı hiç
+    yazılmıyordu. Böyle sitelerde kural dosyası satışta olmanın DOM'daki
+    kanıtını tanımlar; kanıt varsa JSON-LD beyanı yok sayılır. Anahtar
+    tanımlı değilse davranış aynen eskisi gibidir (beyan kazanır).
+    """
+    secici = (site_cfg or {}).get("satista_secici")
+    if not secici:
+        return False
+    try:
+        return corba.select_one(secici) is not None
+    except Exception:
+        return False
+
+
 def cikar(html: str, site_cfg: dict | None = None,
           http_kodu: int | None = None) -> Cikarim:
     """Tek geçişte her şeyi çıkarır. Tarama worker'ının çağırdığı fonksiyon."""
@@ -671,7 +691,9 @@ def cikar(html: str, site_cfg: dict | None = None,
     if fiyat is None:
         stok_yok = stok_yok_mu(html, site_cfg)
     else:
-        stok_yok = _ld_ana_urun_tukendi(_ld_bloklari(_corba(html)))
+        corba = _corba(html)
+        stok_yok = (_ld_ana_urun_tukendi(_ld_bloklari(corba))
+                    and not _satista_gorunuyor(corba, site_cfg))
     return Cikarim(fiyat=fiyat, guven=guven,
                    baslik=baslik_ayikla(html, site_cfg),
                    puan=puan, yorum_sayisi=yorum,

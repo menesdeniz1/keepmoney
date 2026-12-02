@@ -190,3 +190,77 @@ def test_yabanci_anahtar_sutunu_indeksle_basliyor(tablo, sutun):
     t = Base.metadata.tables[tablo]
     basliyor = [i.name for i in t.indexes if next(iter(i.columns)).name == sutun]
     assert basliyor, f"{tablo}.{sutun} ile başlayan indeks yok"
+
+# ── Para sütunları: PostgreSQL'de NUMERIC(12,2), uygulamada float ──
+
+PARA_SUTUNLARI = [
+    ("products", "guncel_fiyat"), ("products", "dip90"), ("products", "medyan90"),
+    ("sources", "son_fiyat"), ("sources", "ikinci_fiyat"),
+    ("sources", "bekleyen_fiyat"), ("price_readings", "fiyat"),
+    ("watch_sets", "hedef_butce"), ("watches", "hedef_fiyat"),
+    ("watches", "acil_fiyat"), ("watches", "kilitli_fiyat"),
+    ("watches", "son_bildirim_fiyat"),
+]
+
+
+def _ddl_tipi(tablo, sutun, lehce):
+    tip = Base.metadata.tables[tablo].c[sutun].type
+    return tip.compile(dialect=lehce)
+
+
+@pytest.mark.parametrize("tablo,sutun", PARA_SUTUNLARI)
+def test_para_sutunu_postgresqlde_ondalik_sqlitede_float(tablo, sutun):
+    """PostgreSQL'de kuruşa kadar kesin saklama; SQLite'ta FLOAT kalır ki
+    `alembic check` fark görmesin ve göç tabloyu yeniden kurmak zorunda
+    kalmasın (bkz. models.py `Para`)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    assert _ddl_tipi(tablo, sutun, postgresql.dialect()) == "NUMERIC(12, 2)"
+    assert _ddl_tipi(tablo, sutun, sqlite.dialect()) == "FLOAT"
+
+
+def test_puan_para_degil_float_kalir():
+    from sqlalchemy.dialects import postgresql
+
+    assert _ddl_tipi("products", "puan", postgresql.dialect()) == "FLOAT"
+
+
+def test_para_sutunu_postgresql_surucusunden_float_doner():
+    """Alan katmanı float aritmetiği yapıyor: sürücünün döndürdüğü Decimal
+    float'a çevrilmeli (`asdecimal=False`), yoksa `float + Decimal`
+    TypeError verir. Gerçek PostgreSQL bağlantısı gerekmeden sürücünün sonuç
+    işlemcisi sınanıyor."""
+    from decimal import Decimal
+
+    from sqlalchemy.dialects.postgresql import psycopg
+
+    lehce = psycopg.dialect()
+    tip = Base.metadata.tables["products"].c["guncel_fiyat"].type
+    islemci = tip.dialect_impl(lehce).result_processor(lehce, 1700)  # 1700: numeric OID
+    deger = islemci(Decimal("45499.90"))
+    assert type(deger) is float and deger == 45499.9
+
+
+def test_para_sutunu_sqlitede_float_olarak_gidip_gelir(db):
+    p = Product(ad="Ürün", guncel_fiyat=45499.9)
+    db.add(p)
+    db.commit()
+    db.expire_all()
+    assert type(p.guncel_fiyat) is float and p.guncel_fiyat == 45499.9
+
+
+# ── Kuruşa yuvarlama (iki veritabanında aynı değer dolaşsın) ─────
+
+def test_para_sutununa_atanan_deger_kurusa_yuvarlanir():
+    """PostgreSQL NUMERIC(12,2) yazarken yuvarlar; nesnedeki değer de aynı
+    olmalı, yoksa "hedef değişti mi" karşılaştırması motora göre değişir."""
+    from keepmoney.models import Product, Watch, para_sutunlari
+
+    assert len(para_sutunlari()) == 12
+    w = Watch(hedef_fiyat=99.999)
+    assert w.hedef_fiyat == 100.0
+    w.acil_fiyat = 149.985000001
+    assert w.acil_fiyat == 149.99
+    w.hedef_fiyat = None
+    assert w.hedef_fiyat is None
+    assert Product(puan=4.123).puan == 4.123        # para değil, dokunulmaz

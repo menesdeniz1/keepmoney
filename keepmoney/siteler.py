@@ -89,6 +89,27 @@ def kural(url_veya_host: str) -> dict:
     return dict(VARSAYILAN)
 
 
+def cekim_adresi(url: str, site_kurali: dict | None = None) -> str:
+    """Saklanan (kanonik) URL'den, isteğin GERÇEKTEN atılacağı adres.
+
+    Kanonik URL `www.` taşımaz (bkz. `servisler/izleme.url_normalize`): iki
+    kullanıcı aynı ürünü www'lu ve www'suz eklese de tek kaynağa düşsün diye.
+    Çoğu site çıplak alan adını www'ya yönlendirir ve bu fark görünmez. Ama
+    bazıları yönlendirmez: vatanbilgisayar.com çıplak adreste yalnızca ana
+    sayfayı yönlendiriyor, ürün sayfaları ve robots.txt zaman aşımına düşüyor
+    (ÖLÇÜLDÜ: Cloudflare 522). Site kuralında `www: true` varsa istek www'lu
+    adrese atılır; saklanan URL DEĞİŞMEZ.
+    """
+    if site_kurali is None:
+        site_kurali = kural(url)
+    if not site_kurali.get("www"):
+        return url
+    p = urlparse(url)
+    if not p.hostname or p.hostname.lower().startswith("www."):
+        return url
+    return p._replace(netloc="www." + p.netloc).geturl()
+
+
 def toplayici_mi(url: str) -> bool:
     """Karşılaştırma sitesi mi? Bunlar tek sayfada N satıcının en ucuzunu
     verdiği için tarama bütçesinde önceliklidir."""

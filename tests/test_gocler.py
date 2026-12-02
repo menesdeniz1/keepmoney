@@ -57,6 +57,16 @@ BEKLENEN_INDEKSLER = {
     "alerts": ("ix_alerts_watch_id", ["watch_id"]),
 }
 
+# `products.kira_bitis` — çoklu worker için süreli ürün kirası.
+URUN_KIRASI = "5d2e8b1c9a47"
+
+# Para sütunları PostgreSQL'de NUMERIC(12,2); SQLite'ta bilinçli no-op.
+PARA_ONDALIK = "8f3a6c2d1e95"
+
+# `alerts.gonderim_kira_bitis` — çoklu worker'da çift Telegram gönderimini
+# önleyen süreli sahiplenme.
+UYARI_KIRASI = "b6d1f4a8c3e2"
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -609,4 +619,162 @@ def test_head_indeksleri_modelle_birebir(gecici_veritabani):
         model = {i.name: [c.name for c in i.columns]
                  for i in Base.metadata.tables[tablo].indexes}
         assert _indeksler(motor, tablo) == model, f"{tablo}: model ≠ göç"
+    motor.dispose()
+
+def _urun_verisi_kur(motor) -> None:
+    """`products`a bağlı her tablodan bir satır: tablo yeniden kurulursa
+    (batch) yabancı anahtar kuralları bunları etkiler — §5.19."""
+    _indeks_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE products SET guncel_fiyat = 45499.9 WHERE id = 1"))
+        b.execute(sa.text(
+            "UPDATE watches SET hedef_fiyat = 40000 WHERE id = 1"))
+        b.execute(sa.text(
+            "INSERT INTO price_readings (id, source_id, product_id, fiyat, ts) "
+            "VALUES (1, 1, 1, 45499.9, '2026-12-01 10:00:00')"))
+
+
+def _urun_satirlari(motor) -> dict[str, list]:
+    with motor.begin() as b:
+        return {
+            "products": list(b.execute(sa.text(
+                "SELECT id, ad, guncel_fiyat FROM products"))),
+            "watches": list(b.execute(sa.text(
+                "SELECT id, product_id, hedef_fiyat FROM watches"))),
+            "price_readings": list(b.execute(sa.text(
+                "SELECT id, product_id, fiyat FROM price_readings"))),
+            "sources": list(b.execute(sa.text("SELECT id, product_id FROM sources"))),
+            "set_uyeleri": list(b.execute(sa.text(
+                "SELECT watch_id, set_id FROM set_uyeleri"))),
+            "alerts": list(b.execute(sa.text("SELECT id, watch_id FROM alerts"))),
+        }
+
+
+def _sutunlar(motor, tablo: str) -> list[str]:
+    return [c["name"] for c in sa.inspect(motor).get_columns(tablo)]
+
+
+def test_urun_kirasi_gocu_sutunu_ekler_veriye_dokunmaz(gecici_veritabani):
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, YABANCI_ANAHTAR_INDEKSLERI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    once = _urun_satirlari(motor)
+
+    command.upgrade(cfg, URUN_KIRASI)
+
+    assert "kira_bitis" in _sutunlar(motor, "products")
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+    with motor.begin() as b:
+        assert b.execute(sa.text(
+            "SELECT kira_bitis FROM products")).scalar() is None
+
+    command.downgrade(cfg, YABANCI_ANAHTAR_INDEKSLERI)
+
+    assert "kira_bitis" not in _sutunlar(motor, "products")
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    motor.dispose()
+
+
+def _sema(motor) -> list[tuple]:
+    """SQLite'ın sakladığı şema metni — tablo yeniden kurulursa ya da bir
+    sütunun tipi değişirse bu değişir."""
+    with motor.begin() as b:
+        return list(b.execute(sa.text(
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE name != 'alembic_version' ORDER BY type, name")))
+
+
+def test_para_ondalik_gocu_sqlitede_sema_ve_veriye_dokunmaz(gecici_veritabani):
+    """NUMERIC(12,2) yalnızca PostgreSQL'de uygulanır. SQLite'ta tip
+    değiştirmenin tek yolu tabloyu yeniden kurmak (§5.19 tuzağı) — göç
+    burada iki yönde de HİÇBİR ŞEY yapmamalı."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, URUN_KIRASI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    sema, veri = _sema(motor), _urun_satirlari(motor)
+
+    command.upgrade(cfg, PARA_ONDALIK)
+    assert _sema(motor) == sema, "göç SQLite şemasını değiştirdi"
+    assert _urun_satirlari(motor) == veri, "göç veriye dokundu"
+
+    command.downgrade(cfg, URUN_KIRASI)
+    assert _sema(motor) == sema, "geri alma SQLite şemasını değiştirdi"
+    assert _urun_satirlari(motor) == veri, "geri alma veriye dokundu"
+    motor.dispose()
+
+
+def test_para_ondalik_gocu_sutun_listesi_modelle_birebir():
+    """Göçün listesi ile modelde `Para` tipli sütunlar aynı olmalı: modele
+    yeni bir para sütunu eklenip göçe yazılmazsa PostgreSQL'de o sütun
+    `alembic check`te fark verir; tersi de (göçte olup modelde Float kalan)
+    aynı farkı verir."""
+    import importlib.util
+
+    from keepmoney import models
+    from keepmoney.db import Base
+
+    dosya = next((KOK / "migrations" / "versions").glob(f"{PARA_ONDALIK}_*.py"))
+    spec = importlib.util.spec_from_file_location("para_gocu", dosya)
+    goc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(goc)
+
+    modeldeki = {(t.name, c.name)
+                 for t in Base.metadata.tables.values() for c in t.columns
+                 if c.type is models.Para}
+    assert set(goc.PARA_SUTUNLARI) == modeldeki
+    assert len(goc.PARA_SUTUNLARI) == len(set(goc.PARA_SUTUNLARI))
+
+
+def test_head_sqlitede_modelle_sema_farki_yok(gecici_veritabani):
+    """CI'daki `alembic upgrade head && alembic check`in SQLite yarısı,
+    test paketinin içinde: modeldeki `Para` tipi SQLite'ta FLOAT'a
+    çözülmeli ki göçün SQLite'ta hiçbir şey yapmaması fark üretmesin."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from keepmoney import models  # noqa: F401 — metadata dolsun
+    from keepmoney.db import Base
+
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, "head")
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    with motor.connect() as b:
+        farklar = compare_metadata(MigrationContext.configure(b), Base.metadata)
+    motor.dispose()
+    assert farklar == []
+
+
+def test_uyari_kirasi_gocu_sutunu_ekler_bekleyen_uyarilara_dokunmaz(gecici_veritabani):
+    """Göç sonrası bekleyen uyarılar kirasız (NULL) olmalı — hemen
+    gönderilebilsinler; ne bayrak ne sayaç değişmeli. Geri alma da tabloyu
+    yeniden kurmadan sütunu düşürmeli (bağlı `watches` satırı durur)."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, PARA_ONDALIK)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE alerts SET telegram_deneme = 2, telegram_gonderildi = 0"))
+    once = _urun_satirlari(motor)
+
+    command.upgrade(cfg, UYARI_KIRASI)
+
+    assert "gonderim_kira_bitis" in _sutunlar(motor, "alerts")
+    with motor.begin() as b:
+        assert b.execute(sa.text(
+            "SELECT telegram_gonderildi, telegram_deneme, gonderim_kira_bitis "
+            "FROM alerts")).one() == (0, 2, None)
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+
+    command.downgrade(cfg, PARA_ONDALIK)
+
+    assert "gonderim_kira_bitis" not in _sutunlar(motor, "alerts")
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
     motor.dispose()

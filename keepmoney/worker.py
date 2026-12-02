@@ -18,7 +18,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 
-from sqlalchemy import case, func, literal_column
+from sqlalchemy import case, func, literal_column, update
 from sqlalchemy.orm import Session
 
 from . import analiz, ayikla, karar, olcumler, siteler
@@ -90,6 +90,15 @@ KAYNAK_TAZELIK_SAAT = 24
 # analiz zaten yalnızca günlük minimumlara bakıyor, sonuç birebir aynı.
 GECMIS_PENCERE_GUN = 91
 
+# ── Çoklu worker: ürün kirası ────────────────────────────────────
+# Bir ürünü taramadan önce alınan kiranın süresi (bkz. `Product.kira_bitis`,
+# MIMARI K67). Normalde tarama bitince kira hemen kalkar; bu süre yalnızca
+# kirayı tutan worker ÇÖKERSE devreye girer — ürün en geç bu kadar sonra
+# başka bir worker'a geçer. Bir ürünün taranması (birkaç kaynak, host
+# throttle beklemeleri, tarayıcı motoru) dakikalar sürebilir; süre bundan
+# kısa olursa tarama sürerken kira dolar ve ikinci worker aynı ürünü alır.
+KIRA_SURESI_DK = 10
+
 
 @dataclass
 class TaramaSonucu:
@@ -141,18 +150,95 @@ class Tarayici:
         duraklatılmış izlemeleri de sayıyor, eski satırlarda NULL olabiliyor
         ve atomik güncellemeden önceki dönemden sapmış olabilir — yanlış bir 0,
         izlenen ürünün sessizce hiç taranmaması demek.
+
+        Kirası süren ürün (başka bir worker şu an tarıyor) seçilmez. Bu süzgeç
+        yalnızca boşa kiralama denemesini azaltır; ÇİFT TARAMAYI ÖNLEYEN asıl
+        kapı `_kirala`daki koşullu UPDATE'tir — seçim ile kiralama arasında
+        başka bir worker ürünü alabilir.
         """
         simdi = simdi or utc_simdi()
         hic_taranmamis = case((Product.sonraki_kontrol.is_(None), 0), else_=1)
         return (self.db.query(Product)
-                .filter((Product.sonraki_kontrol.is_(None))
-                        | (Product.sonraki_kontrol <= simdi))
+                .filter(self._sirasi_gelmis(simdi), self._kirasiz(simdi))
                 .order_by(hic_taranmamis,
                           Product.sonraki_kontrol,
                           func.coalesce(Product.izleyen_sayisi, 0).desc(),
                           Product.id)
                 .limit(limit)
                 .all())
+
+    @staticmethod
+    def _sirasi_gelmis(simdi: datetime):
+        return (Product.sonraki_kontrol.is_(None)) | (Product.sonraki_kontrol <= simdi)
+
+    @staticmethod
+    def _kirasiz(simdi: datetime):
+        return (Product.kira_bitis.is_(None)) | (Product.kira_bitis < simdi)
+
+    # ── kira (çoklu worker) ──────────────────────────────────────
+
+    def _kirala(self, urun_id: int, sira_sarti: bool = True) -> datetime | None:
+        """Ürünü bu worker adına kiralar; alınamadıysa None döner.
+
+        Tek bir koşullu UPDATE — "oku, boşsa yaz" iki adım olsaydı iki worker
+        aynı anda "boş" okuyup ikisi de yazardı. Veritabanı UPDATE'i satır
+        düzeyinde sıraya koyar (SQLite'ta yazma kilidi, PostgreSQL'de satır
+        kilidi + koşulun yeniden değerlendirilmesi), yani koşulu yalnızca
+        biri sağlar: `rowcount == 1` kazanan, 0 kaybeden. `SKIP LOCKED`
+        gerektirmez, iki motorda aynı çalışır.
+
+        Koşulda "sırası gelmiş" da var, yalnızca "kirasız" değil: worker A ve
+        B aynı listeyi seçtiyse ve A ürünü tarayıp kirayı bıraktıysa, B'nin
+        UPDATE'i kirasız bir satır görür — sıra şartı olmasa ürün aynı turda
+        İKİNCİ kez taranırdı. A taramayı bitirince `sonraki_kontrol` ileri
+        alındığı için B'nin koşulu artık tutmaz. `sira_sarti=False` yalnızca
+        isteğe bağlı tek ürün taraması için (CLI `tara --izleme`): kullanıcı
+        sırası gelmemiş ürünü de ŞİMDİ taratmak istiyor; kira şartı yine var.
+
+        Kira HEMEN commit edilir: tarama dakikalar sürebilir ve kira o süre
+        boyunca diğer worker'lara GÖRÜNÜR olmalı. Commit oturumdaki nesneleri
+        expire eder; `urun_tara` ürünü veritabanından taze okur — başka bir
+        worker'ın az önce yazdığı değerlerle çalışmak istenen şey zaten.
+
+        Dönen bitiş zamanı kiranın KİMLİĞİDİR (`_kirayi_birak`'a verilir).
+        """
+        simdi = utc_simdi()
+        bitis = simdi + timedelta(minutes=KIRA_SURESI_DK)
+        kosullar = [Product.id == urun_id, self._kirasiz(simdi)]
+        if sira_sarti:
+            kosullar.append(self._sirasi_gelmis(simdi))
+        try:
+            sonuc = self.db.execute(
+                update(Product)
+                .where(*kosullar)
+                .values(kira_bitis=bitis)
+                .execution_options(synchronize_session=False))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            log.exception("Ürün kiralanamadı: id=%s", urun_id)
+            return None
+        return bitis if sonuc.rowcount == 1 else None
+
+    def _kirayi_birak(self, urun_id: int, bitis: datetime) -> None:
+        """Taramadan sonra (başarılı ya da hatalı) kirayı kaldırır.
+
+        Yalnızca KENDİ kirasını kaldırır (`kira_bitis == bitis`): tarama kira
+        süresini aştıysa ürün o arada başka bir worker'a geçmiş olabilir —
+        koşulsuz NULL onun kirasını silip üçüncü bir worker'a yol açardı.
+        Bırakma başarısız olursa (DB kesintisi) zarar sınırlı: kira süresi
+        dolunca ürün yine alınabilir.
+        """
+        try:
+            self.db.execute(
+                update(Product)
+                .where(Product.id == urun_id, Product.kira_bitis == bitis)
+                .values(kira_bitis=None)
+                .execution_options(synchronize_session=False))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            log.exception("Ürün kirası bırakılamadı: id=%s", urun_id)
 
     # ── gözlemlenebilirlik ───────────────────────────────────────
 
@@ -641,6 +727,10 @@ class Tarayici:
         ürünü (her biri ağ beklemeli) bitirene kadar sürüyor ve konteyner
         çoğu zaman SIGKILL ile kesiliyordu. Taranmayan ürünlerin sırası
         (`sonraki_kontrol`) değişmez, sonraki açılışta ilk onlar taranır.
+
+        Her ürün taranmadan önce KİRALANIR (`_kirala`); kirası alınamayan
+        ürünü başka bir worker tarıyordur ya da az önce taramıştır — atlanır.
+        Kira tarama bitince, hatada da, kaldırılır.
         """
         sonuc = TaramaSonucu()
         for urun in self.taranacak_urunler(limit):
@@ -648,19 +738,45 @@ class Tarayici:
                 log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
                          sonuc.taranan_urun)
                 break
-            # Kimlik ve ad ÖNCEDEN alınır: flush hatasından sonra oturum
-            # geri alınana kadar ORM nesnesine dokunmak `PendingRollbackError`
-            # fırlatıyordu — hata turdan dışarı sızıyor, kalan ürünler hiç
-            # taranmıyordu.
-            urun_id, urun_ad = urun.id, urun.ad
-            try:
-                self.urun_tara(urun, sonuc)
-            except Exception as e:
-                self.db.rollback()
-                log.exception("Ürün taranamadı: %s", urun_ad)
-                sonuc.hatalar.append(f"{urun_ad}: {type(e).__name__}: {e}")
-                self._hatali_urunu_ertele(urun_id)
+            urun_id = urun.id     # çağrıdan sonra nesne expire olmuş olur
+            if not self.kirala_ve_tara(urun, sonuc):
+                log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
         return sonuc
+
+    def kirala_ve_tara(self, urun: Product, sonuc: TaramaSonucu,
+                       sira_sarti: bool = True) -> bool:
+        """Kirala → tara → kirayı bırak. Kira alınamadıysa False (ürün başka
+        bir worker'da; taranmadı), alındıysa True — tarama hatalı bitse bile.
+
+        Tek ürün taramasının TEK yolu: `tur_calistir` ve CLI `tara --izleme`
+        ikisi de bunu çağırır, kira kuralı iki yerde ayrı ayrı yazılmasın.
+        Hatalı ürün geri alınır, `sonuc.hatalar`a yazılır ve ertelenir; hata
+        dışarı sızmaz. `sira_sarti` için bkz. `_kirala`.
+        """
+        # Kimlik ve ad ÖNCEDEN alınır: flush hatasından sonra oturum geri
+        # alınana kadar ORM nesnesine dokunmak `PendingRollbackError`
+        # fırlatıyordu — hata turdan dışarı sızıyor, kalan ürünler hiç
+        # taranmıyordu.
+        urun_id, urun_ad = urun.id, urun.ad
+        kira = self._kirala(urun_id, sira_sarti=sira_sarti)
+        if kira is None:
+            return False
+        try:
+            self.urun_tara(urun, sonuc)
+        except Exception as e:
+            self.db.rollback()
+            log.exception("Ürün taranamadı: %s", urun_ad)
+            sonuc.hatalar.append(f"{urun_ad}: {type(e).__name__}: {e}")
+            self._hatali_urunu_ertele(urun_id)
+        except BaseException:
+            # Ctrl+C / SystemExit: kirayı bırakan commit, yarım kalmış
+            # taramanın bekleyen değişikliklerini de (ilk kaynağın okuması
+            # yazılmış, ürünün fiyatı yazılmamış) kalıcılaştırırdı.
+            self.db.rollback()
+            raise
+        finally:
+            self._kirayi_birak(urun_id, kira)
+        return True
 
     def _hatali_urunu_ertele(self, urun_id: int) -> None:
         """Taranırken patlayan ürünün sırasını ileri atar.

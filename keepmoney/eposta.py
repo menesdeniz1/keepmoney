@@ -121,6 +121,17 @@ class SmtpPostaci:
             return False
 
 
+def gonderim_yapilandirildi() -> bool:
+    """Bu kurulum e-postayı GERÇEKTEN gönderiyor mu (SMTP tanımlı mı)?
+
+    `postaci()` ile AYNI ölçüt; ikisi ayrı yazılırsa arayüz "gönderim açık"
+    derken bağlantılar günlüğe düşebilir. Arayüz ve CLI bunu, kendi
+    sunucusunu kuran kişiye "bağlantı neden gelmedi" sorusunun cevabını
+    göstermek için okur.
+    """
+    return bool(ayarlar().smtp_sunucu)
+
+
 def postaci() -> EpostaPostacisi:
     """Yapılandırmaya göre postacı seçer.
 
@@ -128,4 +139,4 @@ def postaci() -> EpostaPostacisi:
     tanımsız bırakmak, parola sıfırlamanın sessizce çalışmaması demektir —
     bu yüzden `ayarlar` üretimde açılışta uyarıyor.
     """
-    return SmtpPostaci() if ayarlar().smtp_sunucu else GunlukPostaci()
+    return SmtpPostaci() if gonderim_yapilandirildi() else GunlukPostaci()

@@ -12,6 +12,7 @@ import type { UyariTuru } from './tipler'
 
 export const anahtar = {
   ben: ['ben'] as const,
+  yapilandirma: ['yapilandirma'] as const,
   izlemeler: ['izlemeler'] as const,
   izleme: (id: number) => ['izleme', id] as const,
   kivilcimlar: ['kivilcimlar'] as const,

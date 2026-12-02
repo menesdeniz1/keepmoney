@@ -19,6 +19,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SistemYapilandirmasi,
   Uyari,
   UyariTuru,
   UyelikSonucu,
@@ -132,6 +133,9 @@ export const api = {
 
   hesabiSil: (parola: string) =>
     istek<void>('/auth/hesap', { method: 'DELETE', gövde: { parola } }),
+
+  // Kimliksiz: giriş ekranındaki "parolamı unuttum" akışı da okuyor.
+  yapilandirma: () => istek<SistemYapilandirmasi>('/sistem/yapilandirma'),
 
   // ── İzleme ────────────────────────────────────────────────────
   izlemeler: () => istek<Izleme[]>('/izlemeler'),
