@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useIzlemeler, useSetUyeEkle } from '../api/kancalar'
 import type { UyelikSonucu } from '../api/tipler'
 import { tl } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 
 /**
  * Setin İÇİNDEN çoklu ürün ekleme.
@@ -152,7 +153,7 @@ export default function SetUyeSecici({
 
       {ekle.isError && (
         <p role="alert" className="mt-2 text-sm text-red-600">
-          {ekle.error.message}
+          {hataMesaji(ekle.error)}
         </p>
       )}
     </div>

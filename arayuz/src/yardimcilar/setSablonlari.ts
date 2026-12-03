@@ -73,7 +73,3 @@ export function eksikParcalar(
       return kategoriler.some((k) => k.includes(arananKelime))
     }))
 }
-
-export function sablonEtiketi(sablon: string | null): string | null {
-  return bilinenSablonMu(sablon) ? SABLONLAR[sablon].etiket : null
-}

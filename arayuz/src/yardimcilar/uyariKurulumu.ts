@@ -169,7 +169,13 @@ export const EK_MALIYET_GECERSIZ_MESAJI =
  * gidiyor ve kayıtlı hedef SESSİZCE siliniyordu. Hedefi kaldırmanın doğru
  * yolu kutunun işaretini kaldırmak.
  *
- * YÜZDE: davranış değişmedi (boş → null).
+ * YÜZDE: kutu kapalı ya da boş → null (kullanıcı açıkça temizledi). Geçmiş
+ * 7 günden kısaysa (`yuzdeMumkunMu` false) kural worker'da ÇALIŞMAZ ve alan
+ * arayüzde kilitli (kullanıcı değiştiremez): `taslak.yuzde` bu yüzden null
+ * (özet/önizleme kuralı etkin göstermez) ama `kaydedilecek.yuzde` formdaki
+ * KAYITLI değeri taşır. Kaydet'e `kaydedilecek` gider; aksi hâlde yeni
+ * eklenmiş ürünün kayıtlı `dusus_yuzdesi` değeri başka bir alan değişince
+ * sessizce silinirdi.
  *
  * EK MALİYET (F5): boş → null (kayıtlı ek maliyeti kaldırır); 0, negatif ya
  * da sayı olmayan değer `ekHata` döner ve bileşen GÖNDERMEZ (sunucu 0'ı
@@ -178,7 +184,14 @@ export const EK_MALIYET_GECERSIZ_MESAJI =
 export function formdanTaslak(
   form: UyariFormu,
   yuzdeMumkunMu: boolean,
-): { taslak: UyariTaslagi; hata: string | null; ekHata: string | null } {
+): {
+  taslak: UyariTaslagi
+  /** Sunucuya gidecek taslak: `taslak` ile aynı, yalnızca yüzde alanı geçmiş
+   *  kısa olsa da formdaki (kayıtlı) değeri korur. */
+  kaydedilecek: UyariTaslagi
+  hata: string | null
+  ekHata: string | null
+} {
   let hedefFiyat: number | null = null
   let hata: string | null = null
   if (form.hedefAcik) {
@@ -190,7 +203,8 @@ export function formdanTaslak(
       hedefFiyat = sayi
     }
   }
-  const yuzde = form.yuzdeAcik && yuzdeMumkunMu ? Number(form.yuzdeMetin) || null : null
+  const formYuzdesi = form.yuzdeAcik ? Number(form.yuzdeMetin) || null : null
+  const yuzde = yuzdeMumkunMu ? formYuzdesi : null
   let ekMaliyet: number | null = null
   let ekHata: string | null = null
   const ekMetin = form.ekMaliyetMetin.trim()
@@ -202,8 +216,10 @@ export function formdanTaslak(
       ekMaliyet = sayi
     }
   }
+  const taslak = { hedefFiyat, yuzde, yenidenKurGun: form.yenidenKurGun, ekMaliyet }
   return {
-    taslak: { hedefFiyat, yuzde, yenidenKurGun: form.yenidenKurGun, ekMaliyet },
+    taslak,
+    kaydedilecek: { ...taslak, yuzde: formYuzdesi },
     hata,
     ekHata,
   }

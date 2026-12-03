@@ -4,7 +4,8 @@
  * aynı katman ayrımı — bu modül KURULUMU değil, GEÇERLİ DURUMU anlatır.
  */
 import type { Izleme } from '../api/tipler'
-import { tarih } from './bicim'
+import { isoZamani, tarih } from './bicim'
+import { yonelmeEkiEkle } from './turkceEk'
 import { YENIDEN_KUR_VARSAYILAN } from './uyariKurulumu'
 
 export type YenidenKurmaDurumu =
@@ -14,7 +15,7 @@ export type YenidenKurmaDurumu =
   | null
 
 function isoTarihe(iso: string): Date {
-  return new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  return isoZamani(iso)
 }
 
 /**
@@ -50,7 +51,9 @@ export function yenidenKurmaMetni(durum: YenidenKurmaDurumu): string | null {
   if (durum === null) return null
   switch (durum.tur) {
     case 'susturuldu':
-      return `susturuldu — ${tarih(durum.tarih)}'e kadar`
+      // Tarih "12 Ara 2026" gibi yılla biter; ek yılın OKUNUŞUNA göre
+      // ("2026'ya", "2025'e", "2030'a").
+      return `susturuldu — ${yonelmeEkiEkle(tarih(durum.tarih))} kadar`
     case 'bekliyor':
       return `${durum.kalanGun} gün sonra yeniden uyarır`
     case 'hic_uyarmaz':

@@ -3,6 +3,7 @@ import { ExternalLink, Search } from 'lucide-react'
 import { useKaynakOnerileri, useKaynakSaglikOnayla } from '../api/kancalar'
 import type { Kaynak } from '../api/tipler'
 import { goreliZaman, tl } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 import { enUcuzKaynak, kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
 
 // Bilinmeyen durum kodu (sunucu yeni bir değer gönderirse) için nötr stil.
@@ -164,7 +165,7 @@ export default function KaynakTablosu({
         </div>
       ))}
       {onay.error && (
-        <p role="alert" className="mt-1 text-xs text-red-600">{onay.error.message}</p>
+        <p role="alert" className="mt-1 text-xs text-red-600">{hataMesaji(onay.error)}</p>
       )}
     </div>
   )

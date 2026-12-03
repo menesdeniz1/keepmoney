@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { eksikParcalar, sablonEtiketi } from '../yardimcilar/setSablonlari'
+import { eksikParcalar } from '../yardimcilar/setSablonlari'
 
 describe('eksikParcalar', () => {
   it('şablonsuz (null) sette hiçbir parça listelenmez', () => {
@@ -43,16 +43,5 @@ describe('eksikParcalar', () => {
     const eksik = eksikParcalar('ev_kurulumu', [{ kategori: 'Router' }])
     expect(eksik).toHaveLength(3)
     expect(eksik.some((p) => p.ad.includes('Router'))).toBe(false)
-  })
-})
-
-describe('sablonEtiketi', () => {
-  it('bilinen şablon için görünen adı döner', () => {
-    expect(sablonEtiketi('pc_toplama')).toBe('PC Toplama')
-  })
-
-  it('null ya da bilinmeyen için null döner', () => {
-    expect(sablonEtiketi(null)).toBeNull()
-    expect(sablonEtiketi('tatil-listesi')).toBeNull()
   })
 })

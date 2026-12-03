@@ -6,6 +6,7 @@
  * edilmiyor), o yüzden burada test edilebilir kısmı ayırıyoruz.
  */
 import type { KaynakSerisi } from '../api/tipler'
+import { enUcuzAdayiSec } from './kaynakDurumu'
 
 // Tailwind "600" tonları — FiyatGrafigi.tsx'teki SINYAL_RENGI ile aynı
 // doygunluk düzeyi: hem açık hem karanlık temada çizgi olarak okunur.
@@ -25,26 +26,31 @@ const RENK_PALETI = [
 // renk tek başına yeterince ayırt edici, gereksiz karmaşıklık katmıyoruz.
 const DESEN_PALETI = ['4 3', '2 2', '8 3 2 3', '1 3', '6 2 2 2']
 
-/** Host adının basit, kararlı bir hash'i — kaynak eklenip çıkınca (dizideki
- *  SIRA değişince) renkler KAYMASIN diye index yerine bu kullanılır. */
-function hostHash(host: string): number {
-  let h = 0
-  for (let i = 0; i < host.length; i++) {
-    h = (h * 31 + host.charCodeAt(i)) >>> 0
-  }
-  return h
-}
-
 export interface KaynakStili {
   renk: string
   desen?: string
 }
 
-export function kaynakStili(host: string, toplamKaynakSayisi: number): KaynakStili {
-  const renk = RENK_PALETI[hostHash(host) % RENK_PALETI.length]!
-  if (toplamKaynakSayisi <= 2) return { renk }
-  const desen = DESEN_PALETI[hostHash(host) % DESEN_PALETI.length]!
-  return { renk, desen }
+/**
+ * Her kaynağa renk (ve 2'den fazla kaynakta çizgi deseni) atar. Atama
+ * kaynakların KARARLI sırasına (id sırası) göre yapılır: i'inci kaynak
+ * paletin i'inci rengini alır — eskiden `hash(host) % 8` iki kaynağı aynı
+ * renge düşürebiliyordu.
+ *
+ * `kaynakIdleri` HER ZAMAN ürünün TÜM kaynaklarını içermelidir (gizlenmiş
+ * olanlar dahil): gizleme bir çizgiyi ve rozetini kaldırır ama listeyi
+ * daraltmaz, böylece kalan kaynakların rengi ve deseni DEĞİŞMEZ. Desen
+ * varlığı da toplam kaynak sayısına bağlıdır, görünür sayıya değil.
+ */
+export function kaynakStilleri(kaynakIdleri: number[]): Map<number, KaynakStili> {
+  const sirali = [...new Set(kaynakIdleri)].sort((a, b) => a - b)
+  const desenli = sirali.length > 2
+  const stiller = new Map<number, KaynakStili>()
+  sirali.forEach((id, i) => {
+    const renk = RENK_PALETI[i % RENK_PALETI.length]!
+    stiller.set(id, desenli ? { renk, desen: DESEN_PALETI[i % DESEN_PALETI.length]! } : { renk })
+  })
+  return stiller
 }
 
 /** Her kaynağın kendi günlerini tek bir geniş tabloya birleştirir —
@@ -92,24 +98,19 @@ export function gorunurFiyatAraligi(
   return { enDusuk: Math.min(...fiyatlar), enYuksek: Math.max(...fiyatlar) }
 }
 
-/** Bir serinin EN SON bilinen (null olmayan) fiyatı — BACKLOG B4: dizinin
- *  son noktası stok-yok boşluğu olabilir, o zaman `fiyat: null` gelir ve
- *  "en ucuz" karşılaştırması `null < sayı` gibi anlamsız bir işleme düşer. */
-function sonFiyat(s: KaynakSerisi): number | null {
-  for (let i = s.noktalar.length - 1; i >= 0; i--) {
-    const f = s.noktalar[i]!.fiyat
-    if (f != null) return f
-  }
-  return null
+/**
+ * Grafikteki "en ucuz" (kalın çizgi) kaynağı: her serinin SON noktasına
+ * bakılır — son nokta stokta değilse ya da fiyatı yoksa o kaynak aday
+ * DEĞİLDİR (eski fiyatı geçerli sayılmaz). Tanım `kaynakDurumu.ts`teki tek
+ * tanımdır (tablo rozetiyle aynı): yalnızca stokta olan ve fiyatı olan
+ * kaynaklar arasında en ucuz; tek kaynakta yok.
+ */
+export function enUcuzKaynakId(seriler: KaynakSerisi[]): number | null {
+  return enUcuzAdayiSec(
+    seriler.map((s) => {
+      const son = s.noktalar[s.noktalar.length - 1]
+      return { id: s.kaynak_id, fiyat: son?.fiyat ?? null, stokta: son?.stokta ?? false }
+    }),
+  )
 }
 
-/** En son günün en düşük fiyatını taşıyan kaynak — "şu an en ucuz mağaza
- *  hangisi" sorusunun cevabı, F1/F3'teki "en ucuz" tanımıyla aynı ilke
- *  (canlı/güncel duruma bakar, tarihsel en düşüğe değil). */
-export function enUcuzKaynakId(seriler: KaynakSerisi[]): number | null {
-  const doluSeriler = seriler
-    .map((s) => ({ s, fiyat: sonFiyat(s) }))
-    .filter((x): x is { s: KaynakSerisi; fiyat: number } => x.fiyat != null)
-  if (doluSeriler.length === 0) return null
-  return doluSeriler.reduce((en, x) => (x.fiyat < en.fiyat ? x : en)).s.kaynak_id
-}

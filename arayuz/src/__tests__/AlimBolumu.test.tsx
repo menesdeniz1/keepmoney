@@ -140,7 +140,7 @@ describe('AlimBolumu', () => {
     ciz(izleme({ kilitli: true, kilitli_fiyat: 950, kilit_ts: '2026-12-02T10:00:00' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Vazgeç' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('Sunucu hatası')
+    expect((await screen.findByRole('alert')).textContent).toBe('Sunucu şu an yanıt veremiyor.')
 
     fireEvent.click(screen.getByRole('button', { name: 'Ödenen fiyatı düzelt' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())

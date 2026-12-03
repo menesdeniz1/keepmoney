@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { useIzlemeGuncelle } from '../api/kancalar'
 import type { Izleme, UrunOzet } from '../api/tipler'
 import { tl } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 import {
   formBaslangici,
   formdanTaslak,
@@ -68,7 +69,7 @@ export default function UyariKurulumu({
 
   const { hedefAcik, hedefMetin, yuzdeAcik, yuzdeMetin, yenidenKurGun, ekMaliyetMetin } = form
   const yuzdeMumkunMu = yuzdeKullanilabilirMi(urun.gecmis_gun)
-  const { taslak, hata, ekHata } = formdanTaslak(form, yuzdeMumkunMu)
+  const { taslak, kaydedilecek, hata, ekHata } = formdanTaslak(form, yuzdeMumkunMu)
   const onizleme = yuzdeOnizlemesi(urun.medyan90, taslak.yuzde)
   const ozet = ozetCumlesi(taslak, urun.medyan90)
 
@@ -80,7 +81,9 @@ export default function UyariKurulumu({
       return
     }
     const gonderilen = duzenlemeSayaci.current
-    guncelle.mutate(taslaktanPatchGovdesi(taslak), {
+    // `kaydedilecek`: geçmiş kısayken kilitli yüzde alanı kayıtlı değerini
+    // korur (`taslak` yalnızca özet/önizleme için etkin kuralı anlatır).
+    guncelle.mutate(taslaktanPatchGovdesi(kaydedilecek), {
       onSuccess: () => {
         if (duzenlemeSayaci.current === gonderilen) setKirli(false)
       },
@@ -277,7 +280,7 @@ export default function UyariKurulumu({
             eskiden hiç görünmüyordu. */}
         {guncelle.isError && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            Kaydedilemedi: {guncelle.error.message}
+            Kaydedilemedi: {hataMesaji(guncelle.error)}
           </p>
         )}
         {guncelle.isSuccess && !kirli && (
