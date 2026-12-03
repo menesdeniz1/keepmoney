@@ -166,6 +166,9 @@ python -m keepmoney.cli set-olustur "Masa" --butce 60000 --izleme 12 13   # set 
 python -m keepmoney.cli set-ekle 1 14              # sete izleme ekle (set-cikar, set-sil de var)
 python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar
 python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara (Telegram'a göndermez)
+python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
+python -m keepmoney.cli duraklat 12 13             # izlemeleri duraklat
+python -m keepmoney.cli surdur 12                  # duraklatılmış izlemeyi sürdür
 python -m keepmoney.cli sil 12 --evet              # takipten çıkar
 ```
 
@@ -175,6 +178,8 @@ Birden fazla hesap varsa hangisi adına çalışılacağı `--eposta` ya da
 veritabanına erişebilen zaten her şeyi yapabilir; ağa açık bir uç değildir.
 Sürekli tarama için yine `python -m keepmoney.zamanlayici` gerekir — `tara`
 tek seferlik bir turdur.
+Duraklatma artık yalnızca uyarıyı değil taramayı da durdurur: aktif izlemesi
+kalmayan ürün tarama turunda seçilmez (açık `tara --izleme/--set` yine tarar).
 
 ---
 

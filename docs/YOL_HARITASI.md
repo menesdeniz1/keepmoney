@@ -194,16 +194,21 @@ kalmamış 4 ürün taranmaya devam ediyor; sıra odağı bilmiyor. CLI'da yaln�
 **Kapsam dışı:** "odak set" diye ayrı bir işaret ya da şema; öncelik kuralı
 mevcut alanlardan türetilir.
 
-**Bitti ölçütü**
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
 
-- [ ] Tüm izlemeleri duraklatılmış ürün turda seçilmiyor; biri sürdürülünce
+- [x] Tüm izlemeleri duraklatılmış ürün turda seçilmiyor; biri sürdürülünce
       yeniden seçiliyor
-- [ ] İzleyeni olmayan ürün seçilmiyor
-- [ ] İki kullanıcılı testte birinin duraklatması diğerinin aktif izlemesini
+- [x] İzleyeni olmayan ürün seçilmiyor
+- [x] İki kullanıcılı testte birinin duraklatması diğerinin aktif izlemesini
       etkilemiyor
-- [ ] Hedefli ya da set üyesi ürün, aynı gecikmedeki diğer ürünlerden önce geliyor
-- [ ] `tara --set 2` yalnızca set üyelerini okuyor; başkasının seti 404 / hata
-- [ ] `duraklat` ve `surdur` çıktısı `--json` ile aynı alanları veriyor
+- [x] Hedefli ya da set üyesi ürün, aynı gecikmedeki diğer ürünlerden önce geliyor
+- [x] `tara --set 2` yalnızca set üyelerini okuyor; başkasının seti 404 / hata
+- [x] `duraklat` ve `surdur` çıktısı `--json` ile aynı alanları veriyor
+
+**Bilinen sınır:** `bayat_urun` sayaçları (`zamanlayici.py`, `/api/sistem/ozet`)
+son 24 saatte okunmayan her ürünü sayıyor; artık taranmayan duraklatılmış ve
+izleyensiz ürünler de bu sayıya giriyor. B1 ile birlikte aynı `EXISTS`
+koşuluna bağlanacak.
 
 #### A3 — Sessiz saatte uyarı kaybolmasın *(K–O)* · soru 2
 
