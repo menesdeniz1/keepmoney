@@ -29,6 +29,13 @@ updates:
       interval: monthly
     open-pull-requests-limit: 5
     groups:
+      # vite ile @vitejs/plugin-react birbirinin büyük sürümünü eş-bağımlılık
+      # olarak istiyor: ayrı PR'larda ikisi de ERESOLVE ile düşüyordu. Büyük
+      # sürümler dahil tek PR'da gelir. Dependabot paketi eşleşen İLK gruba
+      # koyduğu için bu grup `arayuz-kucuk`'ten önce durmalı.
+      vite:
+        patterns: ["vite", "@vitejs/*"]
+        update-types: [major, minor, patch]
       arayuz-kucuk:
         update-types: [minor, patch]
     ignore:

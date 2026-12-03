@@ -44,16 +44,24 @@ export default defineConfig({
     proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: true } },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // Satıcı kodu ayrı parçada: uygulama kodu her deploy'da değişir ama
         // React ve TanStack Query değişmez — kullanıcı onları yeniden
         // indirmesin. Recharts burada YOK: yalnızca grafik sayfaları
         // açılınca `lazy` ile ayrı parça olarak yüklenir (bkz.
         // IzlemeDetay.tsx, Setler.tsx).
-        manualChunks: {
-          react: ['react', 'react-dom', 'react-router-dom'],
-          sorgu: ['@tanstack/react-query'],
+        // Vite 8 (Rolldown) `manualChunks`'ın nesne biçimini tanımıyor;
+        // Rollup'ın paketi bağımlılıklarıyla birlikte alması burada desende
+        // açıkça yazılı (scheduler, react-router ve onun cookie bağımlılıkları).
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react',
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|cookie|set-cookie-parser)[\\/]/,
+            },
+            { name: 'sorgu', test: /[\\/]node_modules[\\/]@tanstack[\\/]/ },
+          ],
         },
       },
     },
