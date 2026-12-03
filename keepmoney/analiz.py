@@ -24,6 +24,7 @@ from __future__ import annotations
 import statistics
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 
 from .zaman import tr_bugun, tr_gun
 
@@ -50,6 +51,13 @@ SABIT_ARALIK_ESIGI = 1.02
 # Bir pencere ancak günlerinin yarısından fazlası doluysa ortalaması anlamlıdır.
 TREND_KISA_GUN = 3
 TREND_UZUN_GUN = 7
+
+# Okuma zinciri boşluğu: iki okuma günü arasında bu kadar günden FAZLA aralık
+# varsa aradaki fiyatlar görülmemiştir (kampanya olmuş olabilir). "N gündür
+# bu kadar ucuz değildi" süresi böyle bir boşluğun ötesine uzanmaz; yorum
+# cümlesi de "son N gün" yerine "okuma yapılan N gün" der. Tam 14 gün
+# (haftada bir taranan ürünün iki haftalık aksaması) boşluk SAYILMAZ.
+ZINCIR_BOSLUK_GUN = 14
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,9 @@ class Baglam:
     # "Son N gündür bu kadar ucuz değildi" — ürünün en anlaşılır cümlesi.
     # 0 = bugün daha ucuz bir gün var, yani rekor değil.
     en_dusuk_gun: int = 0
+    # 90 günlük pencerede ZINCIR_BOSLUK_GUN'den uzun okumasız aralık var mı?
+    # Varsa gun_sayisi takvim günü değil yalnızca okuma yapılan gündür.
+    seyrek: bool = False
 
     @property
     def emoji(self) -> str:
@@ -111,6 +122,15 @@ def _pencere(gunluk: dict[date, float], gun: int, bugun: date) -> list[float]:
     İleri tarihli kayıtlar (saat kayması, bozuk veri) pencereye girmez."""
     sinir = bugun - timedelta(days=gun)
     return [v for g, v in gunluk.items() if sinir < g <= bugun]
+
+
+def _uzun_bosluk_var_mi(gunler: list[date], bugun: date) -> bool:
+    """Okuma günleri arasında ya da en yeni okuma günü ile bugün arasında
+    ZINCIR_BOSLUK_GUN'den uzun aralık var mı? İlk okuma gününden önceki
+    süre boşluk sayılmaz (veri o gün başlamış olabilir)."""
+    sirali = sorted({g for g in gunler if g <= bugun} | {bugun})
+    return any((sonraki - onceki).days > ZINCIR_BOSLUK_GUN
+               for onceki, sonraki in pairwise(sirali))
 
 
 def _yeterli_mi(degerler: list[float], gun: int) -> bool:
@@ -196,6 +216,10 @@ def en_dusuk_sure(okumalar: list[Okuma], guncel: float,
     de 900) aynı düşüşün platosudur — sayılmaz ama zinciri kesmez. Pahalı
     bir günden SONRA gelen eşit gün ise "o gün de bu kadar ucuzdu" demektir,
     rekoru keser. Hiç pahalı gün yoksa (sabit fiyat) rekor da yoktur: 0.
+
+    BOŞLUK: zincir okuma günleri üzerinden yürür. Ardışık iki okuma günü
+    (bugün dahil) arasında ZINCIR_BOSLUK_GUN'den uzun aralık varsa orada
+    kesilir — görülmemiş günler için "bu kadar ucuz değildi" denemez.
     """
     bugun = bugun or tr_bugun()
     gunluk = gunluk_minimumlar(okumalar)
@@ -205,7 +229,11 @@ def en_dusuk_sure(okumalar: list[Okuma], guncel: float,
 
     sure = 0
     pahali_gun_goruldu = False
+    onceki = bugun                              # zincirin son halkası
     for g in sorted(gunluk, reverse=True):      # en yeniden en eskiye
+        if (onceki - g).days > ZINCIR_BOSLUK_GUN:   # okumasız uzun aralık
+            break
+        onceki = min(onceki, g)                 # ileri tarihli gün zinciri kaydırmaz
         if gunluk[g] < guncel:                  # daha ucuz bir gün — dur
             break
         if gunluk[g] == guncel:
@@ -249,7 +277,9 @@ def yorum(baglam: Baglam | None, guncel: float | None = None) -> str:
     else:
         parcalar.append(f"{baglam.emoji} Pahalı dönem")
 
-    parcalar.append(f"son {baglam.gun_sayisi} günün "
+    # Seyrek veride "son N gün" takvim günü sanılır; dürüst olan saymaktır.
+    gunler = "okuma yapılan" if baglam.seyrek else "son"
+    parcalar.append(f"{gunler} {baglam.gun_sayisi} günün "
                     f"%{baglam.yuzdelik}'inden ucuz")
 
     if baglam.sinyal == "pahali":
@@ -330,6 +360,8 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
         trend_yonu=yon,
         trend_gucu=guc,
         en_dusuk_gun=en_dusuk_sure(okumalar, guncel, bugun),
+        seyrek=_uzun_bosluk_var_mi(
+            [g for g in gunluk if bugun - timedelta(days=90) < g], bugun),
     )
 
 
