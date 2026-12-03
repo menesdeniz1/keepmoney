@@ -322,11 +322,11 @@ class KapanirSahteCekici(SahteCekici):
         self.kapandi = True
 
 
-def _taranabilir(db, u, url=URL, hedef=60000.0):
+def _taranabilir(db, u, url=URL, hedef=60000.0, host="magaza.com"):
     p = Product(ad="Test", izleyen_sayisi=1)
     db.add(p)
     db.commit()
-    db.add(Source(product_id=p.id, url=url, host="magaza.com"))
+    db.add(Source(product_id=p.id, url=url, host=host))
     w = Watch(user_id=u.id, product_id=p.id, hedef_fiyat=hedef)
     db.add(w)
     db.commit()
@@ -972,16 +972,19 @@ def test_tara_set_ve_izleme_birlesimi_urunu_bir_kez_tarar(fabrika, db, capsys,
                                                           telegram_yasak):
     u = kullanici(db)
     uye = _taranabilir(db, u)
-    tek = _taranabilir(db, u, url=BASKA)
+    # İkinci ürün BAŞKA mağazada: aynı hosta iki istek gerçek hız sınırlayıcının
+    # 25 saniyelik aralığını bekletiyordu (test ~39 sn sürüyordu).
+    diger = "https://diger-magaza.com/urun"
+    tek = _taranabilir(db, u, url=diger, host="diger-magaza.com")
     _taranabilir(db, u, url=UCUNCU)
     s = _set_kur(db, u, uye)
-    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000"), BASKA: urun_sayfasi("100")})
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000"), diger: urun_sayfasi("100")})
 
     kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme", str(uye.id), str(tek.id),
                           "--set", str(s.id), cekici=cekici)
 
     assert kod == 0 and veri["taranan_urun"] == 2
-    assert sorted(cekici.cagrilar) == sorted([URL, BASKA])     # her ürün bir kez
+    assert sorted(cekici.cagrilar) == sorted([URL, diger])     # her ürün bir kez
 
 
 def test_tara_set_baskasinin_seti_ya_da_olmayan_set_cikis_1(fabrika, db, capsys):

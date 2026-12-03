@@ -3,7 +3,8 @@
 Kişisel fiyat ve bütçe takibi: FastAPI + SQLAlchemy arka uç, React arayüz
 (`arayuz/`), Telegram botu, tarama worker'ı. Kod, yorumlar, test adları ve
 commit mesajları **Türkçe**. Derin bağlam: `docs/DEVIR.md` (durum, tuzaklar),
-`docs/MIMARI.md` (karar kayıtları), `docs/CALISTIRMA.md` (kurulum).
+`docs/YOL_HARITASI.md` (onaylı plan, bekleyen kararlar), `docs/MIMARI.md`
+(karar kayıtları), `docs/CALISTIRMA.md` (kurulum).
 
 ## Uygulamayı kullanıcı adına kullanmak
 
@@ -21,6 +22,7 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli uyarilar --okunmamis --json
 .venv\Scripts\python.exe -m keepmoney.cli ekle <url> --hedef <fiyat>
 .venv\Scripts\python.exe -m keepmoney.cli hedef <id> <fiyat|yok>
+.venv\Scripts\python.exe -m keepmoney.cli sil <id>
 .venv\Scripts\python.exe -m keepmoney.cli tara --izleme <id>
 .venv\Scripts\python.exe -m keepmoney.cli tara --set <set_id>
 .venv\Scripts\python.exe -m keepmoney.cli duraklat <id> <id>
@@ -43,11 +45,19 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 ## Geliştirme
 
 ```powershell
-.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider     # ~6 dk, Playwright dahil
+# Hızlı koşu (~2,5 dk): gerçek tarayıcı testleri hariç. Çalışırken bunu kullan.
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --ignore=tests/test_e2e_arayuz.py --ignore=tests/test_playwright.py
+# Tam paket (~6 dk, Playwright dahil): PR açmadan önce bir kez.
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 .venv\Scripts\python.exe -m ruff check .
 ```
 
 Arayüz (`arayuz/` içinde): `npx tsc --noEmit`, `npx vitest run`, `npx eslint src`.
+
+CI PR'da beş iş koşar (`test`, `windows`, `tarayici-motoru`, `uctan-uca`,
+`arayuz`); `postgres`, `imaj` ve `yigin` yalnızca `main`'e push'ta ve elle
+tetiklemede. Göç ya da Docker dosyası değiştiren PR'da birleştirmeden önce:
+`gh workflow run CI --ref <dal>`.
 
 - İş kuralı **servis katmanında** (`keepmoney/servisler/`) yaşar; API rotaları,
   bot ve CLI yalnızca onu çağırır. Kuralı üç yüzden birine yazma.

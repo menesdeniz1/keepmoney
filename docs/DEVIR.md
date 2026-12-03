@@ -4,12 +4,13 @@ Bu belge projenin devir notudur: projeyi devralan birinin (ya da aylar sonra
 geri dönen yazarın) ihtiyaç duyduğu bağlam. Burada duran şey "ne var" değil,
 **"neden öyle" ve "sırada ne var"**. Kod zaten okunabilir; kaybolan şey karardır.
 
-Üç belge birlikte okunur:
+Dört belge birlikte okunur:
 
 | Belge | Ne anlatır |
 |---|---|
 | **DEVIR.md** (bu) | Durum, sıradaki iş, tuzaklar, çalışma ritmi |
-| [`MIMARI.md`](MIMARI.md) | 66 tasarım kararı ve gerekçesi (K1–K66) |
+| [`YOL_HARITASI.md`](YOL_HARITASI.md) | Onaylı plan: aşamalar, görevler, bitti ölçütleri, bekleyen kararlar |
+| [`MIMARI.md`](MIMARI.md) | 69 tasarım kararı ve gerekçesi (K1–K69) |
 | [`CALISTIRMA.md`](CALISTIRMA.md) | Kurulum, çalıştırma, seçici doğrulama, canlıya alma |
 
 ---
@@ -38,14 +39,24 @@ tek tek geri getirildi (bkz. §5).
 
 - **Tam test paketi yeşil** — uçtan uca arayüz dosyası DAHİL (gerçek
   tarayıcı + gerçek sunucu). Güncel sayı ve süre için CI'a bak.
-- **CI 7 iş**: `test`, `windows`, `postgres`, `tarayici-motoru`,
+- **CI 8 iş**: `test`, `windows`, `postgres`, `tarayici-motoru`,
   `uctan-uca`, `arayuz`, `imaj` (Docker imajı derlenip container ayağa
-  kaldırılıyor, chromium ve arayüz doğrulanıyor)
-- **66 mimari karar** belgeli (`MIMARI.md`)
+  kaldırılıyor, chromium ve arayüz doğrulanıyor), `yigin` (API, worker ve
+  vekil birlikte ayağa kalkıyor). **PR'da beşi koşar**; `postgres`, `imaj`
+  ve `yigin` yalnızca `main`'e push'ta ve elle tetiklemede. Göç ya da Docker
+  dosyası değiştiren PR'da birleştirmeden önce elle tetikle:
+  `gh workflow run CI --ref <dal>`
+- **69 mimari karar** belgeli (`MIMARI.md`)
 - Göçler artık GERÇEK VERİYLE test ediliyor (`tests/test_gocler.py`) —
   `alembic check` şemayı doğrular, veriyi değil (§5.19)
 
 ### Gerçek linklerle okuma oranı
+
+> **Bu tablo 20–23 Ağustos 2026 ölçümüdür** ve o günden beri yeniden
+> koşulmadı. Kurulumun 3 Aralık 2026 durumu (`cli durum`): 44 kaynak —
+> 26 OK · 7 ENGELLI · 4 STOKTA_YOK · 1 HATA · 6 BEKLEMEDE; son başarılı okuma
+> 2 Aralık; izlenen ürünlerden 12'sinin fiyatı 7 günden eski. Fiyatın yaşı
+> artık her yüzde yazıyor (yol haritası B1), güncel sayı için `cli durum`.
 
 37 gerçek link (kullanıcının PC toplama tablosundan), `betikler/kaynak_dene.py
 --dosya linkler.txt`:
@@ -89,6 +100,10 @@ Gerçek uvicorn + SQLite + gerçek HTTP ile denendi:
 oluşuyor mu, uyarılar doğru anda mı geliyor, veritabanı nasıl büyüyor —
 bunlar ancak çalıştırılarak öğrenilir. **Kalan en büyük bilinmeyen budur.**
 
+Worker yalnızca sahibi istediğinde açılır; kalıcı görev, servis ya da sunucu
+kurulmaz (yol haritası §3). Okuma gününün artıp artmadığı yol haritasındaki
+kontrol noktalarıyla izlenir.
+
 ---
 
 ## 3. Mimari — bir sayfada
@@ -130,6 +145,21 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 ---
 
 ## 4. Sıradaki iş — öncelik sırasıyla
+
+> **Güncel plan [`YOL_HARITASI.md`](YOL_HARITASI.md)'dedir** (sahibi 3 Aralık
+> 2026'da onayladı). Bu bölümün geri kalanı o belgeden önce yazıldı; çeliştiği
+> yerde yol haritası geçerlidir.
+>
+> **Yol haritasından tamamlananlar (3 Aralık 2026):** A1 günlük otomatik
+> yedek · A2 tarama yalnızca aktif izlemeli ürünü seçer, odak ürünler önce;
+> `duraklat` / `surdur` / `tara --set` · A3 sessiz saatte uyarı yazılır,
+> iletimi sabaha ertelenir (K69) · B1 fiyatın gerçek yaşı web, CLI ve botta ·
+> B2 `karsilastir <set_id>` · C1 çözülemeyen e-posta uyarısı gizlendi · C2
+> PR'da beş iş · C3 bu güncelleme.
+>
+> **Sırada:** sahibinin kararları (yol haritası H1–H5 ve B3) ve Aşama 4;
+> Aşama 4'ün tetikleyicisi bir ürünün 90 günlük pencerede 4 okuma gününe
+> ulaşması.
 
 > **Eski 4.1 (tek tık kurulum) YAPILDI:** `kur.bat` / `basla.bat` / `dur.bat`
 > + `betikler/kurulum.py` + 66 test (K58). Ölçüldü: kurulum baştan sona
