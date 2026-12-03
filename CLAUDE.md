@@ -45,9 +45,9 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 ## Geliştirme
 
 ```powershell
-# Hızlı koşu (~2,5 dk): gerçek tarayıcı testleri hariç. Çalışırken bunu kullan.
+# Hızlı koşu (~1 dk): gerçek tarayıcı testleri hariç. Çalışırken bunu kullan.
 .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --ignore=tests/test_e2e_arayuz.py --ignore=tests/test_playwright.py
-# Tam paket (~6 dk, Playwright dahil): PR açmadan önce bir kez.
+# Tam paket (~5 dk, Playwright dahil): PR açmadan önce bir kez.
 .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 .venv\Scripts\python.exe -m ruff check .
 ```
