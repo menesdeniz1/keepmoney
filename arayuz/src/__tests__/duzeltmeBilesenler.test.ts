@@ -14,20 +14,16 @@ import {
   formBaslangici, formdanTaslak, taslaktanPatchGovdesi,
 } from '../yardimcilar/uyariKurulumu'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
+import { fiyatNoktasi, izleme as izlemeFabrika, kaynakSerisi, urunOzet } from './fabrika'
 
 // ── Madde 1: "bugün değişen" fiyatın GERÇEK zamanına bakar ─────────────
 
 function urun(ek: Partial<UrunOzet> & { id: number }): UrunOzet {
-  return {
-    ad: 'A', kategori: null, guncel_fiyat: null, guncel_satici: null, puan: null,
-    yorum_sayisi: null, son_kontrol: null, sinyal: null, dip90: null, medyan90: null,
-    yuzdelik: null, gecmis_gun: null, fiyat_ts: null, fiyat_bayat_gun: null,
-    ...ek,
-  } as UrunOzet
+  return urunOzet({ ad: 'A', ...ek })
 }
 
 function izleme(u: UrunOzet): Izleme {
-  return { id: u.id, urun: u } as Izleme
+  return izlemeFabrika({ urun: u })
 }
 
 describe('bugunDegisenSayisi — fiyat_ts', () => {
@@ -145,10 +141,11 @@ describe('yonelmeEki — Türkçe ses uyumu', () => {
 // ── Madde 6: tek "en ucuz" tanımı ──────────────────────────────────────
 
 function seri(id: number, noktalar: [number | null, boolean][]): KaynakSerisi {
-  return {
+  return kaynakSerisi({
     kaynak_id: id, host: `m${id}.com`,
-    noktalar: noktalar.map(([fiyat, stokta], i) => ({ gun: `2026-01-0${i + 1}`, fiyat, stokta })),
-  }
+    noktalar: noktalar.map(([fiyat, stokta], i) =>
+      fiyatNoktasi({ gun: `2026-01-0${i + 1}`, fiyat, stokta })),
+  })
 }
 
 describe('en ucuz — tek tanım', () => {

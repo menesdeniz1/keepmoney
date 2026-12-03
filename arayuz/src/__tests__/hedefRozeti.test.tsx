@@ -14,6 +14,7 @@ import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
 import { EK_MALIYET_ACIKLAMASI, hedefRozeti, tl } from '../yardimcilar/bicim'
 import { izlemeleriSirala } from '../yardimcilar/siralama'
+import { izleme as izlemeFabrika, urunOzet } from './fabrika'
 
 function izleme(
   id: number,
@@ -21,42 +22,19 @@ function izleme(
   hedef: number | null,
   durum: Partial<Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti'>> = {},
 ): Izleme {
-  return {
+  return izlemeFabrika({
     id,
     hedef_fiyat: hedef,
-    acil_fiyat: null,
-    aktif: true,
-    kilitli: false,
-    kilitli_fiyat: null,
-    sustur_bitis: null,
-    set_idler: [],
-    dusus_yuzdesi: null,
-    yeniden_kur_gun: null,
-    son_bildirim_ts: null,
-    kilit_ts: null,
-    hedefte: false,
-    eski_fiyatla_hedef_alti: false,
-    ek_maliyet: null,
     etkin_fiyat: guncel,
     ...durum,
-    urun: {
+    urun: urunOzet({
       id,
       ad: `Ürün ${id}`,
-      kategori: null,
       guncel_fiyat: guncel,
       guncel_satici: 'magaza.com',
-      puan: null,
-      yorum_sayisi: null,
       son_kontrol: '2026-12-02T10:00:00',
-      sinyal: null,
-      dip90: null,
-      medyan90: null,
-      yuzdelik: null,
-      gecmis_gun: null,
-      fiyat_ts: null,
-      fiyat_bayat_gun: null,
-    },
-  }
+    }),
+  })
 }
 
 const HEDEFTE = izleme(1, 900, 1000, { hedefte: true })

@@ -13,6 +13,7 @@ import { ApiHatasi, api } from '../api/istemci'
 import type { Kaynak } from '../api/tipler'
 import KaynakOnerileri, { type KaynakAramasi } from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
+import { kaynak } from './fabrika'
 
 const MESAJ_409 = 'Ürün adı henüz okunmadı ve linkten arama metni çıkarılamadı — ne arayacağını yaz.'
 
@@ -136,31 +137,13 @@ function DetayKaynaklari() {
   )
 }
 
-const ENGELLI_KAYNAK: Kaynak = {
+const ENGELLI_KAYNAK: Kaynak = kaynak({
   id: 1,
   url: 'https://www.hepsiburada.com/x-p-HBCV00000ABC',
   host: 'hepsiburada.com',
-  satici: null,
-  son_fiyat: null,
   durum: 'ENGELLI',
-  son_kontrol: null,
   cikis_url: 'https://www.hepsiburada.com/x-p-HBCV00000ABC',
-  ortaklik: false,
-  satici_sayisi: null,
-  ikinci_fiyat: null,
-  ikinci_fark_yuzde: null,
-  tek_satici_notu: false,
-  guven: null,
-  guven_metni: null,
-  guven_zayif: false,
-  guven_dustu: false,
-  guven_referans: null,
-  urun_degismis_olabilir: false,
-  baslik_referans: null,
-  son_baslik: null,
-  onaylanabilir: false,
-  saglik_notu: null,
-}
+})
 
 describe('KaynakTablosu + KaynakOnerileri birlikte (F1)', () => {
   function cizBirlikte() {

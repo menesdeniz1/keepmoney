@@ -10,11 +10,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import App from '../App'
+import { kullanici, sistemOzeti } from './fabrika'
 
-const KULLANICI = {
-  id: 1, eposta: 'a@b.com', telegram_bagli: false,
-  eposta_dogrulandi: true, created_at: '2026-01-01T00:00:00',
-}
+const KULLANICI = kullanici({
+  eposta: 'a@b.com', eposta_dogrulandi: true, created_at: '2026-01-01T00:00:00',
+})
 
 function yanit(durum: number, govde: unknown) {
   return Promise.resolve(new Response(JSON.stringify(govde), {
@@ -54,9 +54,7 @@ describe('oturum süresi dolunca', () => {
       if (url === '/api/setler') return yanit(200, [])
       if (url === '/api/uyarilar/sayi') return yanit(200, { okunmamis: 0 })
       if (url === '/api/sistem/ozet') {
-        return yanit(200, {
-          toplam_urun: 0, bayat_urun: 0, son_basarili_okuma: null, fiyati_eski_urun: 0,
-        })
+        return yanit(200, sistemOzeti())
       }
       return yanit(200, [])
     }))

@@ -4,49 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import type { Izleme, UrunOzet } from '../api/tipler'
 import { bugunDegisenSayisi, dipteKacUrun, enBuyukDusus } from '../yardimcilar/ustKutucuklar'
-
-function urun(parcaGirdi: Partial<UrunOzet> & { id: number; ad: string }): UrunOzet {
-  return {
-    kategori: null,
-    guncel_fiyat: null,
-    guncel_satici: null,
-    puan: null,
-    yorum_sayisi: null,
-    son_kontrol: null,
-    sinyal: null,
-    dip90: null,
-    medyan90: null,
-    yuzdelik: null,
-    gecmis_gun: null,
-    fiyat_ts: null,
-    fiyat_bayat_gun: null,
-    ...parcaGirdi,
-  }
-}
-
-function izleme(parcaGirdi: Partial<Izleme> & { urun: UrunOzet }): Izleme {
-  return {
-    id: parcaGirdi.urun.id,
-    hedef_fiyat: null,
-    acil_fiyat: null,
-    aktif: true,
-    kilitli: false,
-    kilitli_fiyat: null,
-    sustur_bitis: null,
-    set_idler: [],
-    dusus_yuzdesi: null,
-    yeniden_kur_gun: null,
-    son_bildirim_ts: null,
-    hedefte: false,
-    eski_fiyatla_hedef_alti: false,
-    kilit_ts: null,
-    ek_maliyet: null,
-    etkin_fiyat: parcaGirdi.urun.guncel_fiyat,
-    ...parcaGirdi,
-  }
-}
+import { izleme, urunOzet as urun } from './fabrika'
 
 describe('dipteKacUrun', () => {
   it('yalnızca sinyal=dip olanları sayar', () => {

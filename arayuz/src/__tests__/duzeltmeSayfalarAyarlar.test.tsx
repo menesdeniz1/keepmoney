@@ -9,11 +9,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import Ayarlar from '../sayfalar/Ayarlar'
+import { kullanici } from './fabrika'
 
-const KULLANICI = {
-  id: 1, eposta: 'a@b.com', telegram_bagli: false,
-  eposta_dogrulandi: true, created_at: '2026-01-01T00:00:00',
-}
+const KULLANICI = kullanici({
+  eposta: 'a@b.com', eposta_dogrulandi: true, created_at: '2026-01-01T00:00:00',
+})
 
 function json(durum: number, govde: unknown) {
   return Promise.resolve(new Response(JSON.stringify(govde), {

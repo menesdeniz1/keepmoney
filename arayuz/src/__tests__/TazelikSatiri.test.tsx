@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/istemci'
 import type { SistemOzeti } from '../api/tipler'
 import Panel from '../sayfalar/Panel'
+import { sistemOzeti } from './fabrika'
 
 const SAAT = 60 * 60 * 1000
 
@@ -19,13 +20,7 @@ function onceIso(ms: number): string {
 }
 
 function ozet(parca: Partial<SistemOzeti>): SistemOzeti {
-  return {
-    toplam_urun: 3,
-    bayat_urun: 0,
-    son_basarili_okuma: null,
-    fiyati_eski_urun: 0,
-    ...parca,
-  }
+  return sistemOzeti({ toplam_urun: 3, ...parca })
 }
 
 function paneliAc() {

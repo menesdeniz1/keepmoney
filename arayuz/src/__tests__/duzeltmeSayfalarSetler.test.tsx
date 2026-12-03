@@ -11,15 +11,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import Setler from '../sayfalar/Setler'
+import { kmSet, setUyesi } from './fabrika'
 
-const SET = {
-  id: 1, ad: 'PC', hedef_butce: null, sablon: null, toplam: 100, eksik_uye: 0,
-  hedefte: false, uye_sayisi: 1,
-  uyeler: [{
-    izleme_id: 10, ad: 'Klavye', fiyat: 100, ek_maliyet: null, kilitli: false,
-    sinyal: null, yuzdelik: null, gecmis_gun: null, kategori: null,
-  }],
-}
+const SET = kmSet({
+  id: 1, ad: 'PC', toplam: 100, uye_sayisi: 1,
+  uyeler: [setUyesi({ izleme_id: 10, ad: 'Klavye', fiyat: 100 })],
+})
 
 function json(durum: number, govde: unknown) {
   return Promise.resolve(new Response(JSON.stringify(govde), {
