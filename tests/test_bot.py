@@ -1017,7 +1017,7 @@ def _tikali_kuyruk(db):
     for i in range(TUR_BASINA_LIMIT):
         db.add(Alert(user_id=engelleyen.id, tur="DIP", baslik=f"eski{i}",
                      mesaj="m", okundu=False, telegram_gonderildi=False,
-                     created_at=simdi - timedelta(days=10, minutes=i)))
+                     created_at=simdi - timedelta(days=2, minutes=i)))
     db.add(Alert(user_id=normal.id, tur="DIP", baslik="YENI", mesaj="m",
                  okundu=False, telegram_gonderildi=False, created_at=simdi))
     db.commit()
@@ -1884,3 +1884,115 @@ async def test_uctan_uca_gece_acil_ertelenmis_hedefi_de_hemen_iletir(db, monkeyp
     _saati_sabitle(monkeypatch, _SABAH_TR_0800)
     assert await bekleyenleri_gonder(db, postaci) == 0
     assert len(postaci.gonderilenler) == 2
+
+
+# ─────────────── çok eski uyarı iletilmez (F3) ───────────────
+# Worker ile bot elle açılıyor: bot günler sonra açılınca eski "hedefte"
+# uyarısı Telegram'a gidiyordu. `ILETIM_EN_COK_GUN` günden eski uyarı
+# sorguda elenir; ona hiç dokunulmaz.
+
+def _telegramsiz_uyari(db, created_at, baslik="b") -> int:
+    u = db.query(User).filter(User.email == "telegramsiz@o.com").first()
+    if u is None:
+        u = User(email="telegramsiz@o.com", password_hash="x",
+                 telegram_chat_id=None)
+        db.add(u)
+        db.commit()
+    a = Alert(user_id=u.id, tur="HEDEF", baslik=baslik, mesaj="m",
+              created_at=created_at)
+    db.add(a)
+    db.commit()
+    return a.id
+
+
+def test_iletim_siniri_fiyat_eskiligiyle_ayni_kaynaktan():
+    from keepmoney.bot.gonderici import ILETIM_EN_COK_GUN
+    from keepmoney.servisler.urun import FIYAT_ESKI_GUN
+
+    assert ILETIM_EN_COK_GUN == FIYAT_ESKI_GUN == 7
+
+
+async def test_sekiz_gunluk_uyari_iletilmez_ve_dokunulmaz(db, motor, monkeypatch):
+    uyari_id = _ertelenmis_uyari(
+        db, None, created_at=_SABAH_TR_0800 - timedelta(days=8))
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert postaci.gonderilenler == []
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None), \
+        "eski uyarının bayrağı, sayacı ya da kirası değişti"
+
+
+@pytest.mark.parametrize("yas", [timedelta(days=7), timedelta(days=6)])
+async def test_yedi_gune_kadar_uyari_iletilir(db, motor, monkeypatch, yas):
+    """Sınır dahil: tam 7 gün önceki uyarı hâlâ gider."""
+    uyari_id = _ertelenmis_uyari(db, None, created_at=_SABAH_TR_0800 - yas)
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert _uyari_durumu(motor, uyari_id) == (True, 0, None)
+
+
+async def test_eski_uyarilar_kuyrugun_basini_tikamaz(db, monkeypatch):
+    """Sorgu `created_at` sıralı ve `limit`li: eski uyarılar seçilip
+    atlansaydı `limit` kadar eski uyarı yeniyi turun dışına iterdi."""
+    limit = 3
+    for i in range(limit):
+        _ertelenmis_uyari(db, None, baslik=f"eski{i}",
+                          created_at=_SABAH_TR_0800 - timedelta(days=9, minutes=i))
+    _ertelenmis_uyari(db, None, baslik="yeni",
+                      created_at=_SABAH_TR_0800 - timedelta(minutes=5))
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci, limit=limit) == 1
+    assert len(postaci.gonderilenler) == 1
+    assert "yeni" in postaci.gonderilenler[0][1]
+
+
+async def test_telegramsiz_kullanicinin_eski_uyarisinda_bayrak_cevrilmez(
+        db, motor, monkeypatch):
+    """Eski uyarı seçilmediği için "bağlı değil" dalına da gelmez; yeni
+    uyarıda bayrak bugünkü gibi çevrilir."""
+    eski = _telegramsiz_uyari(db, _SABAH_TR_0800 - timedelta(days=8), "eski")
+    yeni = _telegramsiz_uyari(db, _SABAH_TR_0800 - timedelta(hours=1), "yeni")
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert postaci.gonderilenler == []
+    assert _uyari_durumu(motor, eski) == (False, 0, None)
+    assert _uyari_durumu(motor, yeni) == (True, 0, None)
+
+
+async def test_ertelenmis_ve_sinirin_altindaki_uyari_bugunku_gibi(
+        db, motor, monkeypatch):
+    """6 gün önce yazılmış, iletimi 08:00'e ertelenmiş: 07:59 hayır, 08:00
+    evet — yaş kuralı ertelemeyi değiştirmez."""
+    uyari_id = _ertelenmis_uyari(
+        db, _SABAH_TR_0800, created_at=_SABAH_TR_0800 - timedelta(days=6))
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(minutes=1))
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None)
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert _uyari_durumu(motor, uyari_id) == (True, 0, None)
+
+
+async def test_secimden_sonra_eskiyen_uyari_sahiplenilmez(db, motor, monkeypatch):
+    """İkinci kapı: `_sahiplen` da yaş koşulunu söyler."""
+    from keepmoney.bot import gonderici
+
+    uyari_id = _ertelenmis_uyari(
+        db, None, created_at=_SABAH_TR_0800 - timedelta(days=8))
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+    assert gonderici._sahiplen(db, uyari_id) is False
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None)
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(days=2))
+    assert gonderici._sahiplen(db, uyari_id) is True

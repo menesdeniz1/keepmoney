@@ -16,6 +16,14 @@ göndermez. Ürün taramasındaki kirayla aynı desen (MIMARI K67).
 
 ERTELEME: `Alert.iletim_sonrasi` gelecekteyse (ör. sessiz saatte yazılmış
 uyarı) o an gelene kadar seçilmez; NULL ya da geçmişse hemen iletilir.
+
+ÇOK ESKİ UYARI İLETİLMEZ: `created_at`i `ILETIM_EN_COK_GUN` günden eski
+uyarı (tür ayırmadan) seçilmez ve sahiplenilmez. Worker ile bot elle
+açılıyor; bot günler sonra açılınca 11 gün önceki "hedefte" uyarısı
+Telegram'a gidiyordu, oysa fiyat iddiası çoktan geçersiz. Eski uyarıya
+dokunulmaz — bayrak False kalır (gönderilmedi), sayaç artmaz, kira alınmaz;
+uyarı web'de ve CLI'da görünmeye devam eder. Sınır dahil: tam 7 gün önceki
+uyarı hâlâ iletilir.
 """
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Alert, User
 from ..servisler import uyari as uyari_svc
+from ..servisler.urun import FIYAT_ESKI_GUN
 from ..zaman import utc_simdi
 from .kartlar import uyari_klavyesi, uyari_mesaji
 
@@ -56,6 +65,11 @@ TELEGRAM_AZAMI_DENEME = 5
 # saniyeler sürer; süre bunun çok üstünde ki yavaş bir gönderim sürerken kira
 # dolup ikinci süreç aynı uyarıyı göndermesin.
 GONDERIM_KIRASI_DK = 5
+
+# Bu kadar günden eski uyarı Telegram'a iletilmez. Sistem özeti fiyatı bu
+# kadar günden eski ürünü "eski" sayıyor; o yaştaki bir fiyat iddiasını
+# telefona "şimdi" diye göndermek de aynı ölçüyle bayattır.
+ILETIM_EN_COK_GUN = FIYAT_ESKI_GUN
 
 
 class SonraDene(Exception):
@@ -112,13 +126,21 @@ def _kirasiz(simdi: datetime):
             | (Alert.gonderim_kira_bitis < simdi))
 
 
+def _iletilebilir_yasta(simdi: datetime):
+    """Uyarı `ILETIM_EN_COK_GUN` günden eski değil (sınır dahil). Seçim
+    sorgusu da `_sahiplen` de bunu kullanır: iki kapı aynı kuralı söyler.
+    `created_at` NULL ise (yaşı bilinmiyor) eskisi gibi iletilir."""
+    return ((Alert.created_at.is_(None))
+            | (Alert.created_at >= simdi - timedelta(days=ILETIM_EN_COK_GUN)))
+
+
 def _sahiplen(db: Session, uyari_id: int) -> bool:
     """Uyarıyı bu süreç adına kiralar; başka süreçteyse ya da artık
     bekleyen değilse False.
 
     Tek koşullu UPDATE + hemen commit — "oku, boşsa yaz" iki adım olsaydı
     iki süreç aynı anda "boş" okuyup ikisi de gönderirdi. Koşulda "hâlâ
-    bekliyor" (gönderilmemiş, eşik aşılmamış) da var: başka süreç uyarıyı
+    bekliyor" (gönderilmemiş, eşik aşılmamış, çok eski değil) da var: başka süreç uyarıyı
     az önce gönderip kirayı bıraktıysa bu sürecin elindeki liste eskidir.
     Commit oturumdaki nesneleri expire eder; uyarı taze okunur.
     """
@@ -128,7 +150,8 @@ def _sahiplen(db: Session, uyari_id: int) -> bool:
         .where(Alert.id == uyari_id,
                Alert.telegram_gonderildi.is_(False),
                Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
-               _kirasiz(simdi))
+               _kirasiz(simdi),
+               _iletilebilir_yasta(simdi))
         .values(gonderim_kira_bitis=simdi + timedelta(minutes=GONDERIM_KIRASI_DK))
         .execution_options(synchronize_session=False))
     db.commit()
@@ -146,6 +169,7 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
     Zamanı gelmemiş uyarı (`iletim_sonrasi > şimdi`) SORGUDA elenir, Python'da
     değil: sorgu `created_at` sıralı ve `limit`li; seçilip atlansaydı eski
     ertelenmiş uyarılar kuyruğun başını tıkayıp yenilerin önünü keserdi.
+    Çok eski uyarı (`_iletilebilir_yasta`) da aynı gerekçeyle sorguda elenir.
     """
     simdi = utc_simdi()
     bekleyen = (
@@ -153,6 +177,7 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
         .filter(Alert.telegram_gonderildi.is_(False),
                 Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
                 _kirasiz(simdi),
+                _iletilebilir_yasta(simdi),
                 (Alert.iletim_sonrasi.is_(None))
                 | (Alert.iletim_sonrasi <= simdi))
         .order_by(Alert.created_at)
