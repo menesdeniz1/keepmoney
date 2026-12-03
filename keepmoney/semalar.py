@@ -289,6 +289,13 @@ class IzlemeGuncelleIstegi(BaseModel):
     yeniden_kur: bool | None = None
 
 
+class AldimIstegi(BaseModel):
+    """E1 — "Aldım". `fiyat` verilmezse servis güncel fiyatı kullanır;
+    sınırlar `IzlemeGuncelleIstegi.kilitli_fiyat` ile aynı."""
+    fiyat: float | None = Field(default=None, ge=0, le=PARA_UST_SINIR,
+                                allow_inf_nan=False)
+
+
 class IzlemeYaniti(BaseModel):
     # populate_by_name: ORM nesnesi (`Watch.product`) de, servis sözlüğü
     # (`{"urun": ...}`) de aynı şemaya doğrulanabilsin.
@@ -316,11 +323,19 @@ class IzlemeYaniti(BaseModel):
     # Fiyat hedefin altında ama eski olduğu için hedefte SAYILMADI — yüzler
     # nedenini göstersin diye ("fiyat eski").
     eski_fiyatla_hedef_alti: bool = False
+    # E1 — "Aldım" zamanı (naive UTC); kilitsizken ve E1 göçünden önce
+    # kilitlenenlerde boş. Salt okunur: yalnızca `aldim`/`vazgec` yazar.
+    kilit_ts: datetime | None = None
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 
 class IzlemeDetay(IzlemeYaniti):
     urun: UrunDetay = Field(validation_alias=AliasChoices("urun", "product"))
+    # E1 — alım sonrası uyarı penceresinin bitişi; uyarı artık mümkün
+    # değilse None (`servisler/izleme.py::alim_sonrasi_bitisi`). VARSAYILANSIZ,
+    # bilinçli: detay sözlüğü elle kuruluyor ve unutulan alan sessizce None'a
+    # düşüp "haber verilmez" yanlışını göstermesin, doğrulama hatası versin.
+    alim_sonrasi_bitis: datetime | None
 
 
 # ─────────────────────────── Set ───────────────────────────

@@ -223,12 +223,18 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     return "\n".join(satirlar)
 
 
-def urun_klavyesi(izleme_id: int, aktif: bool) -> list[list[dict]]:
+def urun_klavyesi(izleme_id: int, aktif: bool,
+                  kilitli: bool = False) -> list[list[dict]]:
     """Kart altındaki hızlı eylemler.
 
     Numara ezberi yok: her şey düğme. `callback_data` kısa tutulur —
     64 baytı aşan düğme Telegram'da sessizce çalışmaz.
+
+    E1 — son satır kilit durumunu gösterir: kilitsizken "Aldım" (güncel
+    fiyatla kilitler), kilitliyken "Vazgeç" (kilidi açar).
     """
+    alim = ({"text": "↩️ Vazgeç", "callback_data": f"vz:{izleme_id}"} if kilitli
+            else {"text": "🧾 Aldım", "callback_data": f"al:{izleme_id}"})
     return [
         [
             {"text": "🎯 Hedefi değiştir", "callback_data": f"hd:{izleme_id}"},
@@ -245,6 +251,7 @@ def urun_klavyesi(izleme_id: int, aktif: bool) -> list[list[dict]]:
              "callback_data": f"dr:{izleme_id}"},
             {"text": "🗑 Takipten çıkar", "callback_data": f"sl:{izleme_id}"},
         ],
+        [alim],
     ]
 
 

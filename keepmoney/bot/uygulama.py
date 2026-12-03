@@ -29,6 +29,7 @@ from aiogram.types import (
 
 from ..ayarlar import ayarlar
 from ..db import SessionLocal
+from ..fiyat import tl
 from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
 from ..servisler import urun as urun_svc
@@ -308,8 +309,81 @@ async def duraklat(cb: CallbackQuery) -> None:
         # Düğme metni durumu göstermeli: basınca "Duraklat" → "Devam ettir".
         with contextlib.suppress(Exception):
             await cb.message.edit_reply_markup(
-                reply_markup=_klavye(kartlar.urun_klavyesi(izleme_id, yeni)))
+                reply_markup=_klavye(kartlar.urun_klavyesi(
+                    izleme_id, yeni, kilitli=bool(w.kilitli))))
     await cb.answer("Takip sürüyor" if yeni else "Duraklatıldı")
+
+
+@ozel.callback_query(F.data.startswith("al:"))
+async def aldim(cb: CallbackQuery) -> None:
+    """"🧾 Aldım" (E1): güncel fiyatla kilitler. Kural `izleme_svc.aldim`de;
+    düğmeden fiyat yazılamadığı için ödenen fiyat farklıysa web ya da CLI
+    ile düzeltilir. `dr:` işleyicisinin düzeni."""
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
+    with SessionLocal() as db:
+        k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
+        if k is None:
+            await cb.answer("Hesabın bağlı değil", show_alert=True)
+            return
+        # Servis "bulunamadı"yı da "fiyat bilinmiyor"u da `IzlemeHatasi`
+        # ile bildiriyor: sahiplik önce denetlenir ki iki sebep karışmasın.
+        try:
+            izleme_svc.izleme_getir(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            await cb.answer("Bu ürün listende yok", show_alert=True)
+            return
+        try:
+            w = izleme_svc.aldim(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            # Sahiplik yukarıda denetlendi; kalan tek sebep fiyatın
+            # bilinmemesi. Servisin cümlesi ("ödediğin fiyatı yaz") botta
+            # yanıltır: botta fiyat yazdıran akış yok, yazılan sayı ürün
+            # aramasına düşer. Fiyat web'den ya da CLI'den girilir.
+            await cb.answer(
+                "Ürünün güncel fiyatı bilinmiyor. Ödediğin fiyatı web'deki ürün "
+                f"sayfasından ya da CLI'de gir: aldim {izleme_id} <fiyat>",
+                show_alert=True)
+            return
+        fiyat, aktif = w.kilitli_fiyat, bool(w.aktif)
+        with contextlib.suppress(Exception):
+            await cb.message.edit_reply_markup(reply_markup=_klavye(
+                kartlar.urun_klavyesi(izleme_id, aktif, kilitli=True)))
+    # `aldim <id> <fiyat>` bot komutu DEĞİL (bota yazılırsa ürün aramasına
+    # düşer): CLI'ye ait olduğu açıkça söylenir. Geri çağrı yanıtı ≤ 200 karakter.
+    await cb.answer(f"Alındı: {tl(fiyat)}. Ödediğin farklıysa web'deki ürün "
+                    f"sayfasından ya da CLI'de düzelt: aldim {izleme_id} <fiyat>")
+
+
+@ozel.callback_query(F.data.startswith("vz:"))
+async def vazgec(cb: CallbackQuery) -> None:
+    """"↩️ Vazgeç" (E1): "Aldım"ı geri alır; fiyat takibi kaldığı yerden."""
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
+    with SessionLocal() as db:
+        k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
+        if k is None:
+            await cb.answer("Hesabın bağlı değil", show_alert=True)
+            return
+        try:
+            w = izleme_svc.vazgec(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            await cb.answer("Bu ürün listende yok", show_alert=True)
+            return
+        aktif = bool(w.aktif)
+        with contextlib.suppress(Exception):
+            await cb.message.edit_reply_markup(reply_markup=_klavye(
+                kartlar.urun_klavyesi(izleme_id, aktif, kilitli=False)))
+    # Duraklatılmış izlemeyi worker taramaz: "takip sürüyor" demek yanlış olur.
+    await cb.answer("Alım geri alındı; fiyat takibi sürüyor" if aktif
+                    else "Alım geri alındı; izleme duraklatılmış, sürdürmek için "
+                         "▶️ Devam ettir")
 
 
 @ozel.callback_query(F.data.startswith("he:"))
@@ -369,7 +443,7 @@ async def hedef_yaniti(mesaj: Message) -> None:
         await mesaj.answer(kartlar.hedef_kondu_metni(w, hedef),
                            parse_mode="Markdown",
                            reply_markup=_klavye(
-                               kartlar.urun_klavyesi(w.id, w.aktif)))
+                               kartlar.urun_klavyesi(w.id, w.aktif, kilitli=bool(w.kilitli))))
 
 
 @ozel.callback_query(F.data.startswith("sl:"))
@@ -438,7 +512,7 @@ async def link_ekle(mesaj: Message) -> None:
 
         await mesaj.answer(kartlar.eklendi_metni(w, hedef), parse_mode="Markdown",
                            reply_markup=_klavye(
-                               kartlar.urun_klavyesi(w.id, w.aktif)))
+                               kartlar.urun_klavyesi(w.id, w.aktif, kilitli=bool(w.kilitli))))
 
 
 @ozel.message(F.text)
@@ -466,7 +540,7 @@ async def serbest_metin(mesaj: Message) -> None:
             w, None, baglam["yorum"] if baglam else "Henüz yeterli geçmiş yok.")
         await mesaj.answer(
             metin, parse_mode="Markdown",
-            reply_markup=_klavye(kartlar.urun_klavyesi(w.id, w.aktif)))
+            reply_markup=_klavye(kartlar.urun_klavyesi(w.id, w.aktif, kilitli=bool(w.kilitli))))
 
 
 # Router'ın bütün handler'ları yukarıda kayıtlı; dispatcher'a bağlanır.

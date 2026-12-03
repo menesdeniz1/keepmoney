@@ -157,8 +157,9 @@ def _dt(iso: str | None) -> datetime | None:
 
 
 def _kilit_ts(w: Watch) -> str | None:
-    # `semalar` henüz `kilit_ts` taşımıyor (E1'in API yarısı ayrı iş): alan
-    # şema dökümüne burada eklenir, biçim Pydantic'in JSON tarihiyle aynı.
+    # `semalar.IzlemeYaniti` artık `kilit_ts` taşıyor (ORM nesnesinden
+    # okunur); elle kurulan detay sözlüğünde alan yok, orada değeri bu
+    # yardımcı yazar. Biçim Pydantic'in JSON tarihiyle aynı.
     return w.kilit_ts.isoformat() if w.kilit_ts else None
 
 
@@ -201,6 +202,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "sustur_bitis": w.sustur_bitis, "set_idler": [s.id for s in w.setler],
         "dusus_yuzdesi": w.dusus_yuzdesi, "yeniden_kur_gun": w.yeniden_kur_gun,
         "son_bildirim_ts": w.son_bildirim_ts,
+        "alim_sonrasi_bitis": izleme_svc.alim_sonrasi_bitisi(w),
         "urun": urun,
         "hedefte": hedef_durumu == "hedefte",
         "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
@@ -281,15 +283,16 @@ def k_aldim(db: Session, a) -> tuple[object, str]:
     yeni_kilit = not izleme_svc.izleme_getir(db, k, a.izleme_id).kilitli
     w = izleme_svc.aldim(db, k, a.izleme_id, fiyat)
     veri = _izleme_yaniti(w)
-    from .worker import ALIM_SONRASI_GUN  # gün sayısı tek yerde (worker)
     satirlar = [
         f"#{veri['id']} {veri['urun']['ad']}: {_alindi_metni(veri)}",
         ("Not: bu izlemeye artık fiyat uyarısı gitmez; set toplamına ödenen "
          f"fiyatla girer. Geri almak için: vazgec {veri['id']}")]
-    if yeni_kilit:
+    # Söz yalnızca uyarı gerçekten mümkünse verilir (duraklatılmış ya da
+    # susturulmuş izlemede worker üretmez): kural `alim_sonrasi_bitisi`de.
+    if yeni_kilit and izleme_svc.alim_sonrasi_bitisi(w) is not None:
         satirlar.append(
-            f"Fiyat {ALIM_SONRASI_GUN} gün içinde ödediğinin altına inerse bir "
-            f"kez haber verilir; istemiyorsan: duraklat {veri['id']}")
+            f"Fiyat {izleme_svc.ALIM_SONRASI_GUN} gün içinde ödediğinin altına "
+            f"inerse bir kez haber verilir; istemiyorsan: duraklat {veri['id']}")
     return veri, "\n".join(satirlar)
 
 

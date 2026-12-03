@@ -80,6 +80,9 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
         "dusus_yuzdesi": w.dusus_yuzdesi,
         "yeniden_kur_gun": w.yeniden_kur_gun,
         "son_bildirim_ts": w.son_bildirim_ts,
+        # E1 — aynı tuzak: unutulursa "Alındı: … · <tarih>" tarihsiz kalırdı.
+        "kilit_ts": w.kilit_ts,
+        "alim_sonrasi_bitis": svc.alim_sonrasi_bitisi(w),
         "urun": urun,
         "hedefte": hedef_durumu == "hedefte",
         "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
@@ -95,6 +98,41 @@ def guncelle(izleme_id: int, istek: semalar.IzlemeGuncelleIstegi,
     except svc.GecersizDeger as e:
         # Kayıt var, değer kurala uymuyor: "bulunamadı" değil, hatalı istek.
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+    except svc.IzlemeHatasi as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
+
+
+@router.post("/{izleme_id}/aldim", response_model=semalar.IzlemeYaniti)
+def aldim(izleme_id: int, k: Kullanici, db: DB,
+          istek: semalar.AldimIstegi | None = None):
+    """E1 — "Bunu aldım": kilitler, set toplamına ödenen fiyatla girer.
+    Kural `servisler/izleme.py::aldim`de.
+
+    Hata eşlemesi: servis "bulunamadı"yı da "fiyat bilinmiyor"u da
+    `IzlemeHatasi` ile bildiriyor; ayırt etmek için sahiplik önce
+    `izleme_getir` ile denetlenir (404, `kaynak_onerileri` ile aynı düzen).
+    Sonra: sınır dışı değer `GecersizDeger` → 400 (PATCH ile aynı), fiyat
+    bilinmiyor → 409 (kayıt var ama şu anki durumu isteği karşılamıyor;
+    kullanıcı fiyatı yazarak çözer).
+    """
+    try:
+        svc.izleme_getir(db, k, izleme_id)
+    except svc.IzlemeHatasi as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
+    try:
+        return svc.aldim(db, k, izleme_id,
+                         fiyat=istek.fiyat if istek else None)
+    except svc.GecersizDeger as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+    except svc.IzlemeHatasi as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+
+
+@router.post("/{izleme_id}/vazgec", response_model=semalar.IzlemeYaniti)
+def vazgec(izleme_id: int, k: Kullanici, db: DB):
+    """E1 — "Aldım"ı geri alır (kilit, ödenen fiyat ve alım tarihi silinir)."""
+    try:
+        return svc.vazgec(db, k, izleme_id)
     except svc.IzlemeHatasi as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 

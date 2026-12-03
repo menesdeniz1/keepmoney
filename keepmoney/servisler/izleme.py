@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import unquote, urlparse, urlunparse
 
 from sqlalchemy import case
@@ -878,6 +878,32 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     db.refresh(w)
     izlemeleri_isle(db, [w])               # yanıt `IzlemeYaniti` (B1, F3)
     return w
+
+
+# "Aldım"dan sonra bu kadar gün (sınır dahil) fiyat ödenenin altına inerse
+# tek ALIM_SONRASI uyarısı (E1). Worker, CLI ve API buradan okur.
+ALIM_SONRASI_GUN = 14
+
+
+def alim_sonrasi_bitisi(w: Watch, simdi: datetime | None = None) -> datetime | None:
+    """Alım sonrası uyarı penceresinin bittiği an; uyarı artık mümkün
+    değilse None.
+
+    Dolu yalnızca şunların HEPSİ sağlanınca: kilitli, `kilit_ts` ve
+    `kilitli_fiyat` dolu, aktif (duraklatılmış izleme taranmaz), susturulmamış
+    (`sustur_bitis` boş ya da geçmişte) ve `simdi` pencerenin içinde (sınır
+    dahil: worker'ın `gecen > ALIM_SONRASI_GUN gün` ise yok kuralıyla aynı).
+    Worker uyarıyı üretirken, web ve CLI "haber verilir" sözünü verirken bu
+    tek kurala bakar; "bu pencerede zaten yazıldı mı" sorusu worker'da kalır.
+    """
+    if not (w.kilitli and w.kilit_ts is not None and w.kilitli_fiyat is not None
+            and w.aktif):
+        return None
+    simdi = simdi or utc_simdi()
+    if w.sustur_bitis is not None and w.sustur_bitis > simdi:
+        return None
+    bitis = w.kilit_ts + timedelta(days=ALIM_SONRASI_GUN)
+    return bitis if simdi <= bitis else None
 
 
 def aldim(db: Session, kullanici: User, izleme_id: int,

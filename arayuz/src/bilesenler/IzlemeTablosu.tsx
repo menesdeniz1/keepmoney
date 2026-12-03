@@ -110,10 +110,21 @@ export default function IzlemeTablosu({
                     gecmisGun={urun.gecmis_gun}
                   />
                 </td>
-                <td className="max-w-[220px] truncate px-3 py-2">
-                  <Link to={`/izleme/${izleme.id}`} className="font-medium hover:underline">
-                    {urun.ad}
-                  </Link>
+                <td className="max-w-[220px] px-3 py-2">
+                  {/* Ad kısalır, rozet kısalmaz: uzun adda "Alındı" kaybolmasın. */}
+                  <div className="flex items-center gap-1.5">
+                    <Link
+                      to={`/izleme/${izleme.id}`}
+                      className="truncate font-medium hover:underline"
+                    >
+                      {urun.ad}
+                    </Link>
+                    {izleme.kilitli && (
+                      <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+                        🧾 Alındı
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="px-3 py-2">
                   <Kivilcim veri={kivilcimVerisi} sinyal={urun.sinyal} />

@@ -27,6 +27,8 @@ vi.mock('../bilesenler/KaynakTablosu', () => ({ default: () => null }))
 vi.mock('../bilesenler/UyariKurulumu', () => ({ default: () => null }))
 vi.mock('../bilesenler/YorumKarti', () => ({ default: () => null }))
 vi.mock('../bilesenler/CsvIndir', () => ({ default: () => null }))
+// E1 — Alım bölümü kendi kancalarını ister; bu testin konusu hedef durumu.
+vi.mock('../bilesenler/AlimBolumu', () => ({ default: () => null }))
 
 function detayCiz(
   guncel: number | null,
