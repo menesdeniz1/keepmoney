@@ -149,6 +149,35 @@ def kisa_tl(v: float | None) -> str:
     return f"{v:,.0f}".replace(",", ".") + "₺"
 
 
+def ek_maliyetle(fiyat: float | None, ek_maliyet: float | None) -> float | None:
+    """Mağaza fiyatı + elle girilen ek maliyet (F5).
+
+    Fiyat yoksa None; ek yoksa fiyatın KENDİSİ (yuvarlanmaz: ek girilmemiş
+    izlemede hiçbir sayı değişmesin); ikisi de varsa kuruşa yuvarlı toplam
+    (18999.9 + 0.2 = 19000.100000000002 — yuvarlamasız 19.000,10 hedefi
+    "uzak" kalırdı)."""
+    if fiyat is None:
+        return None
+    if ek_maliyet is None:
+        return fiyat
+    return round(fiyat + ek_maliyet, 2)
+
+
+def ek_dahil_metni(fiyat: float | None, ek_maliyet: float | None) -> str:
+    """Fiyat ve ek maliyet tek parça metin (F5).
+
+    Ek yok → `tl(fiyat)` (bugünkü metin, bayt bayt); fiyat yok, ek var →
+    "— (+500,00 TL ek maliyet)"; ikisi var →
+    "18.499,00 TL + 500,00 TL ek maliyet = 18.999,00 TL". Yalnızca sayı ve
+    sabit kelime: Markdown v1 kaçışı gerekmez."""
+    if ek_maliyet is None:
+        return tl(fiyat)
+    if fiyat is None:
+        return f"{tl(None)} (+{tl(ek_maliyet)} ek maliyet)"
+    return (f"{tl(fiyat)} + {tl(ek_maliyet)} ek maliyet = "
+            f"{tl(ek_maliyetle(fiyat, ek_maliyet))}")
+
+
 def yuzde(v: float) -> str:
     """Değişim gösterimi: -4.23 → '↓%4,2' · 2.1 → '↑%2,1'"""
     ok = "↓" if v < 0 else "↑"

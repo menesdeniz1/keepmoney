@@ -207,7 +207,8 @@ async def hedef_menusu(cb: CallbackQuery) -> None:
         except izleme_svc.IzlemeHatasi:
             await cb.answer("Bu ürün listende yok", show_alert=True)
             return
-        fiyat = w.product.guncel_fiyat if w.product else None
+        # F5 — kısayollar hedefle karşılaştırılan tutardan (ek maliyet dahil).
+        fiyat = izleme_svc.etkin_fiyat(w)
         await cb.message.edit_reply_markup(
             reply_markup=_klavye(kartlar.hedef_secim_klavyesi(izleme_id, fiyat)))
     await cb.answer()

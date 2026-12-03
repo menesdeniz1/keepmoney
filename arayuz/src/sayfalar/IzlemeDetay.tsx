@@ -16,7 +16,10 @@ import SorguHatasi from '../bilesenler/SorguHatasi'
 const FiyatGrafigi = lazy(() => import('../bilesenler/FiyatGrafigi'))
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import YorumKarti from '../bilesenler/YorumKarti'
-import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl } from '../yardimcilar/bicim'
+import {
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, grafikHedefi,
+  hedefRozeti, kisaTl, tl,
+} from '../yardimcilar/bicim'
 import { bulunamadiMi } from '../yardimcilar/hataDurumu'
 import { ondalik } from '../yardimcilar/karsilastirma'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
@@ -54,6 +57,7 @@ export default function IzlemeDetay() {
   const { urun } = izleme
   const rearmMetni = yenidenKurmaMetni(yenidenKurmaDurumu(izleme))
   const hedefDurumu = hedefRozeti(izleme)
+  const ekSatiri = ekMaliyetSatiri(izleme)
 
   return (
     <div className="space-y-5">
@@ -86,6 +90,15 @@ export default function IzlemeDetay() {
             >
               ⚠️ {urun.saglik_notu}
             </p>
+          )}
+          {ekSatiri && (
+            <div
+              data-testid="ek-maliyet-satiri"
+              className="text-xs text-slate-500 dark:text-slate-400"
+              title={EK_MALIYET_ACIKLAMASI}
+            >
+              {ekSatiri}
+            </div>
           )}
           {izleme.hedef_fiyat != null && (
             <div className="text-xs text-slate-500">
@@ -141,7 +154,9 @@ export default function IzlemeDetay() {
         >
           <FiyatGrafigi
             gecmis={urun.gecmis}
-            hedefFiyat={izleme.hedef_fiyat}
+            // F5 — grafik ham fiyatı çizer; ek maliyet varken eşik hedef − ek.
+            hedefFiyat={grafikHedefi(izleme.hedef_fiyat, izleme.ek_maliyet)}
+            hedefEtiketi={izleme.ek_maliyet != null ? 'hedefin (ek maliyet düşülmüş)' : undefined}
             baglam={urun.baglam}
             seriler={urun.seriler}
             kaynaklar={urun.kaynaklar}

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { KarsilastirmaSatiri } from '../api/tipler'
 import KarsilastirmaTablosu from '../bilesenler/KarsilastirmaTablosu'
+import { tl } from '../yardimcilar/bicim'
 import { hedefeUzaklikMetni, ikinciSaticiNotu } from '../yardimcilar/karsilastirma'
 import { fiyatYokMetni } from '../yardimcilar/kaynakDurumu'
 
@@ -34,6 +35,8 @@ function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
     hedefe_uzaklik_yuzde: null,
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
+    etkin_fiyat: null,
+    ek_maliyet: null,
     fiyat_ts: null,
     fiyat_bayat_gun: null,
     son_kontrol: null,
@@ -188,5 +191,18 @@ describe('karşılaştırma metinleri', () => {
     expect(fiyatYokMetni(null)).toBe('fiyat bilinmiyor')
     expect(fiyatYokMetni('BEKLEMEDE')).toBe('bekliyor')
     expect(fiyatYokMetni('OLU')).toBe('ölü link')
+  })
+})
+
+describe('KarsilastirmaTablosu — ek maliyet (F5)', () => {
+  it('kilitsiz ek maliyetli satırda "ek maliyet dahil X", kilitli satırda yok', () => {
+    ciz([
+      satir({ izleme_id: 1, fiyat: 18000, etkin_fiyat: 19000, ek_maliyet: 1000 }),
+      satir({ izleme_id: 2, kilitli: true, fiyat: 18700, etkin_fiyat: 18700, ek_maliyet: null }),
+      satir({ izleme_id: 3, fiyat: 18500, etkin_fiyat: 18500 }),
+    ])
+    expect(satirOgesi(1).getByText(`ek maliyet dahil ${tl(19000)}`)).toBeTruthy()
+    expect(satirOgesi(2).queryByText(/ek maliyet dahil/)).toBeNull()
+    expect(satirOgesi(3).queryByText(/ek maliyet dahil/)).toBeNull()
   })
 })

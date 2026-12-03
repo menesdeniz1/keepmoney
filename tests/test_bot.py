@@ -734,6 +734,7 @@ class _SahteIzleme:
     def __init__(self, urun):
         self.product = urun
         self.hedef_fiyat = None
+        self.ek_maliyet = None        # F5 — kart etkin fiyatı okur
 
 
 def test_kartta_pazar_derinligi_gorunur():

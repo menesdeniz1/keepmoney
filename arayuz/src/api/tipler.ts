@@ -213,6 +213,11 @@ export interface Izleme {
   /** E1 — "Aldım" zamanı (naive UTC); kilitsizken ve E1'den önce
    *  kilitlenenlerde null. Yalnızca `aldim`/`vazgec` yazar. */
   kilit_ts: string | null
+  // F5 — elle girilen ek maliyet (kargo vb.); yoksa null.
+  ek_maliyet: number | null
+  // Ürün fiyatı + ek maliyet (sunucu, `izleme.etkin_fiyat`) — hedef/acil
+  // kararı ve "hedefe kalan" bununla. Fiyat yoksa null.
+  etkin_fiyat: number | null
   urun: UrunOzet
 }
 
@@ -227,7 +232,10 @@ export interface IzlemeDetay extends Omit<Izleme, 'urun'> {
 export interface SetUyesi {
   izleme_id: number
   ad: string
+  /** F5 — kilitsiz üyede ek maliyet dahil (etkin) fiyat; kilitlide ödenen. */
   fiyat: number | null
+  /** `fiyat`a eklenmiş ek maliyet; kilitli üyede null. */
+  ek_maliyet: number | null
   kilitli: boolean
   // BACKLOG F1 — üye satırına sinyal rozeti (A6).
   sinyal: Sinyal | null
@@ -276,6 +284,10 @@ export interface KarsilastirmaSatiri {
   kilitli: boolean
   aktif: boolean
   fiyat: number | null
+  // F5 — sıra ve hedefe uzaklık bununla (ek maliyet dahil; kilitlide
+  // ödenen). `fiyat` mağaza fiyatı kalır (pazar alanlarıyla aynı birim).
+  etkin_fiyat: number | null
+  ek_maliyet: number | null
   toplama_girer: boolean
   satici: string | null
   kaynak_durumu: string | null
@@ -358,6 +370,8 @@ export interface IzlemeGuncelleGirdi {
   sustur_gun?: number | null
   dusus_yuzdesi?: number | null
   yeniden_kur_gun?: number | null
+  // F5 — açık null kaldırır; 0 sunucuda reddedilir.
+  ek_maliyet?: number | null
   // BACKLOG E4 — "tek tıkla şimdi yeniden kur" komutu, sütun değil.
   yeniden_kur?: boolean
 }

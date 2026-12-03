@@ -77,6 +77,9 @@ KILIT_ZAMANI = "e1a7c3d9b524"
 # `sources` kural sağlığı sütunları (F7). Bir öncesi KILIT_ZAMANI.
 KURAL_SAGLIGI = "f7b3c1d9e2a4"
 
+# `watches.ek_maliyet` — kargo / ek maliyet (F5). Bir öncesi KURAL_SAGLIGI.
+EK_MALIYET = "f5a7c2e9d184"
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -718,26 +721,30 @@ def test_para_ondalik_gocu_sqlitede_sema_ve_veriye_dokunmaz(gecici_veritabani):
     motor.dispose()
 
 
-def test_para_ondalik_gocu_sutun_listesi_modelle_birebir():
-    """Göçün listesi ile modelde `Para` tipli sütunlar aynı olmalı: modele
-    yeni bir para sütunu eklenip göçe yazılmazsa PostgreSQL'de o sütun
+def test_para_sutun_listeleri_modelle_birebir():
+    """Göçlerin listeleri ile modelde `Para` tipli sütunlar aynı olmalı:
+    modele yeni bir para sütunu eklenip göçe yazılmazsa PostgreSQL'de o sütun
     `alembic check`te fark verir; tersi de (göçte olup modelde Float kalan)
-    aynı farkı verir."""
+    aynı farkı verir. Para sütunu ekleyen her göç (`PARA_ONDALIK` sonrası)
+    kendi `PARA_SUTUNLARI`nı taşır; geçmiş göç değiştirilmez."""
     import importlib.util
 
     from keepmoney import models
     from keepmoney.db import Base
 
-    dosya = next((KOK / "migrations" / "versions").glob(f"{PARA_ONDALIK}_*.py"))
-    spec = importlib.util.spec_from_file_location("para_gocu", dosya)
-    goc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(goc)
+    sutunlar = []
+    for kimlik in (PARA_ONDALIK, EK_MALIYET):
+        dosya = next((KOK / "migrations" / "versions").glob(f"{kimlik}_*.py"))
+        spec = importlib.util.spec_from_file_location(f"para_gocu_{kimlik}", dosya)
+        goc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(goc)
+        sutunlar += list(goc.PARA_SUTUNLARI)
 
     modeldeki = {(t.name, c.name)
                  for t in Base.metadata.tables.values() for c in t.columns
                  if c.type is models.Para}
-    assert set(goc.PARA_SUTUNLARI) == modeldeki
-    assert len(goc.PARA_SUTUNLARI) == len(set(goc.PARA_SUTUNLARI))
+    assert set(sutunlar) == modeldeki
+    assert len(sutunlar) == len(set(sutunlar))
 
 
 def test_head_sqlitede_modelle_sema_farki_yok(gecici_veritabani):
@@ -931,5 +938,58 @@ def test_kural_sagligi_gocu_sutunlari_ekler_kaynak_verisine_dokunmaz(
     assert _satir_sayilari(motor) == sayilar_once
     with motor.begin() as b:
         assert b.execute(sa.text("SELECT son_guven FROM sources")).scalar() == "json-ld"
+    assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
+    motor.dispose()
+
+
+def test_ek_maliyet_gocu_sutunu_ekler_izlemelere_dokunmaz(gecici_veritabani):
+    """F5 — `watches.ek_maliyet`: mevcut izlemelerde NULL (backfill yok).
+    Kilitli izleme, ikinci izleme, set üyeliği ve uyarılar iki yönde de
+    korunur; geri alma tabloyu yeniden kurmadan sütunu düşürür."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, KURAL_SAGLIGI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE watches SET kilitli = 1, kilitli_fiyat = 41000, "
+            "kilit_ts = '2026-12-03 18:00:00' WHERE id = 1"))
+        b.execute(sa.text("INSERT INTO products (id, ad) VALUES (2, 'İkinci')"))
+        b.execute(sa.text(
+            "INSERT INTO watches (id, user_id, product_id, kilitli) "
+            "VALUES (2, 1, 2, 0)"))
+        b.execute(sa.text(
+            "INSERT INTO set_uyeleri (watch_id, set_id) VALUES (2, 1)"))
+        b.execute(sa.text(
+            "INSERT INTO alerts (id, user_id, watch_id, tur, baslik, mesaj) "
+            "VALUES (2, 1, 2, 'HEDEF', 'b', 'm')"))
+    once = _urun_satirlari(motor)
+    izlemeler_once = _kilitli_izlemeler(motor)
+    sayilar_once = _satir_sayilari(motor)
+    sema_once = _sema(motor)
+    assert sayilar_once["watches"] == 2 and sayilar_once["alerts"] == 2
+
+    command.upgrade(cfg, EK_MALIYET)
+
+    assert "ek_maliyet" in _sutunlar(motor, "watches")
+    with motor.begin() as b:
+        assert list(b.execute(sa.text(
+            "SELECT id, ek_maliyet FROM watches ORDER BY id"))) == [
+                (1, None), (2, None)]
+        # Yeni sütun yazılabilir (göç sonrası ilk `ek-maliyet`).
+        b.execute(sa.text("UPDATE watches SET ek_maliyet = 499.9 WHERE id = 2"))
+        assert b.execute(sa.text(
+            "SELECT ek_maliyet FROM watches WHERE id = 2")).scalar() == 499.9
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+    assert _kilitli_izlemeler(motor) == izlemeler_once
+    assert _satir_sayilari(motor) == sayilar_once
+
+    command.downgrade(cfg, KURAL_SAGLIGI)
+
+    assert "ek_maliyet" not in _sutunlar(motor, "watches")
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    assert _kilitli_izlemeler(motor) == izlemeler_once
+    assert _satir_sayilari(motor) == sayilar_once
     assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
     motor.dispose()

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import analiz, ayikla, karar, olcumler, siteler
 from .cekici import Cekici
-from .fiyat import kisa_tl, tl
+from .fiyat import ek_dahil_metni, ek_maliyetle, kisa_tl, tl
 from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, set_uyeleri
 from .robots import RobotsKapisi
 from .servisler import izleme as izleme_svc
@@ -925,8 +925,14 @@ class Tarayici:
             uretilen = self._alim_sonrasi_uyarisi(w, urun, fiyat, simdi, erteleme)
             return uretilen + self._set_uyarisi(w, simdi, erteleme)
 
-        acil = bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
-        hedefte = bool(w.hedef_fiyat and fiyat <= w.hedef_fiyat)
+        # F5 — hedef/acil ETKİN fiyatla (ürün fiyatı + ek maliyet; kural
+        # `izleme_svc.etkin_fiyat`). `_hatirlatma_zamani` ve
+        # `son_bildirim_fiyat` HAM kalır: HEDEF ve YUZDE ortak freni
+        # kullanıyor, biri etkin biri ham yazılırsa "ek düşüş"
+        # karşılaştırması bozulur.
+        etkin = ek_maliyetle(fiyat, w.ek_maliyet)
+        acil = bool(w.acil_fiyat and etkin <= w.acil_fiyat)
+        hedefte = bool(w.hedef_fiyat and etkin <= w.hedef_fiyat)
 
         # BACKLOG E2: mutlak hedefi BİLMEYEN kullanıcının doğal ifadesi
         # ("%15 düşerse haber ver"). Referans 90 GÜNLÜK MEDYAN — "en son
@@ -977,7 +983,7 @@ class Tarayici:
                 self._ertelenmisleri_serbest_birak(w, simdi)
             self._uyari_ekle(
                 w, "HEDEF", f"{onek}{urun.ad}",
-                f"{tl(fiyat)} (hedef {tl(w.hedef_fiyat)}) · "
+                f"{ek_dahil_metni(fiyat, w.ek_maliyet)} (hedef {tl(w.hedef_fiyat)}) · "
                 f"{urun.guncel_satici}\n{aciklama}{saglik}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
@@ -1118,7 +1124,10 @@ class Tarayici:
         (web ve CLI'nin "haber verilir" sözüyle aynı kural)."""
         if izleme_svc.alim_sonrasi_bitisi(w, simdi) is None:
             return 0
-        if not fiyat < w.kilitli_fiyat:
+        # F5 — `kilitli_fiyat` ödenen toplamdır (ek maliyet dahil): bugünkü
+        # fiyat da ek maliyetiyle karşılaştırılır.
+        etkin = ek_maliyetle(fiyat, w.ek_maliyet)
+        if not etkin < w.kilitli_fiyat:
             return 0
         onceki = self.db.query(Alert.id).filter(
             Alert.watch_id == w.id, Alert.tur == "ALIM_SONRASI",
@@ -1133,8 +1142,9 @@ class Tarayici:
                 else f"Alımın üzerinden {gun} gün geçti")
         self._uyari_ekle(
             w, "ALIM_SONRASI", f"🧾 {urun.ad} aldıktan sonra ucuzladı",
-            f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(fiyat)} "
-            f"({tl(w.kilitli_fiyat - fiyat)} daha ucuz) · "
+            f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(etkin)}"
+            f"{' (ek maliyet dahil)' if w.ek_maliyet else ''} "
+            f"({tl(w.kilitli_fiyat - etkin)} daha ucuz) · "
             f"{urun.guncel_satici}\n"
             f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin."
             f"{self._kural_sagligi_satiri(urun)}{self._tek_satici_satiri(urun)}",
@@ -1239,6 +1249,7 @@ class Tarayici:
         # toplamı tutmuyordu.
         parcalar = "\n".join(
             f"  • {u.product.ad}: {kisa_tl(set_svc.uye_fiyati(u))}"
+            f"{' (ek maliyet dahil)' if not u.kilitli and u.ek_maliyet else ''}"
             for u in s.watches if u.product)
         self._uyari_ekle(
             w, "SET_HEDEF", f"📦🔥 Set hedefte: {s.ad}",
@@ -1345,11 +1356,12 @@ class Tarayici:
         if fiyat is None:
             return ARALIK_MIN_DK          # okunamıyorsa sık dene, sorunu gör
 
-        hedefler = [w.hedef_fiyat for w in urun.watches if w.hedef_fiyat]
-        if hedefler:
-            en_yakin = min(abs(fiyat - h) / fiyat * 100 for h in hedefler)
-            if en_yakin <= HEDEFE_YAKIN_YUZDE:
-                return ARALIK_MIN_DK
+        # F5 — hedefe yakınlık etkin fiyatla (izleyenin ek maliyeti dahil):
+        # "hedefle her kıyas etkin" kuralı.
+        mesafeler = [abs(ek_maliyetle(fiyat, w.ek_maliyet) - w.hedef_fiyat) / fiyat * 100
+                     for w in urun.watches if w.hedef_fiyat]
+        if mesafeler and min(mesafeler) <= HEDEFE_YAKIN_YUZDE:
+            return ARALIK_MIN_DK
 
         okumalar = self._okuma_gecmisi(urun.id) if gecmis is None else gecmis
         gunluk = analiz.gunluk_minimumlar(okumalar)

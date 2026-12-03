@@ -9,6 +9,7 @@
     python -m keepmoney.cli surdur 3
     python -m keepmoney.cli aldim 3 42.500
     python -m keepmoney.cli vazgec 3
+    python -m keepmoney.cli ek-maliyet 3 500
 
 Her komut `--json` ile TEK bir JSON belgesi basar (kodlama asistanı ya da
 betik okusun diye); `--json` yoksa okunaklı Türkçe düz metin.
@@ -43,7 +44,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from . import semalar
-from .fiyat import parse_tl, tl
+from .fiyat import ek_dahil_metni, parse_tl, tl
 from .models import Product, Source, User, Watch
 from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
@@ -60,7 +61,7 @@ EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
 # Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
 YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
                             "set-cikar", "set-sil", "tara", "duraklat", "surdur",
-                            "aldim", "vazgec", "kaynak-onayla"})
+                            "aldim", "vazgec", "kaynak-onayla", "ek-maliyet"})
 
 
 class CliHatasi(Exception):
@@ -145,7 +146,8 @@ def _izleme_satiri(d: dict) -> str:
     if d.get("kilitli"):
         durum += f"  ({_alindi_metni(d)})"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
-            f"    fiyat {tl(u['guncel_fiyat'])}{_fiyat_yasi(u)}"
+            f"    fiyat {ek_dahil_metni(u['guncel_fiyat'], d.get('ek_maliyet'))}"
+            f"{_fiyat_yasi(u)}"
             f" · hedef {tl(d['hedef_fiyat'])}{_hedef_eki(d)}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
@@ -209,6 +211,8 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "urun": urun,
         "hedefte": hedef_durumu == "hedefte",
         "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
+        "ek_maliyet": w.ek_maliyet,
+        "etkin_fiyat": izleme_svc.etkin_fiyat(w),
     })
     veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]
@@ -217,6 +221,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'})"
          f"{_fiyat_yasi(u, tarihli=True)} · "
          f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
+        *_ek_maliyet_satiri(veri),
         (f"Hedef: {tl(veri['hedef_fiyat'])}{_hedef_eki(veri)} · acil: {tl(veri['acil_fiyat'])} · "
          f"yüzde düşüş: {veri['dusus_yuzdesi'] or '—'} · yeniden kur: "
          f"{veri['yeniden_kur_gun'] if veri['yeniden_kur_gun'] is not None else '—'} gün"),
@@ -249,6 +254,17 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         satirlar.append(f"Analiz: henüz yeterli geçmiş yok "
                         f"({u['gecmis_gun'] or 0} gün)")
     return veri, "\n".join(satirlar)
+
+
+def _ek_maliyet_satiri(veri: dict) -> list[str]:
+    """Detayın ek maliyet satırı (F5); ek yoksa satır yok."""
+    ek = veri["ek_maliyet"]
+    if ek is None:
+        return []
+    if veri["etkin_fiyat"] is None:
+        return [f"Ek maliyet: {tl(ek)} · ürünün fiyatı henüz bilinmiyor"]
+    return [(f"Ek maliyet: {tl(ek)} · ek maliyet dahil {tl(veri['etkin_fiyat'])} "
+             "(hedef, acil fiyat ve set bütçesi bununla karşılaştırılır)")]
 
 
 def k_ekle(db: Session, a) -> tuple[object, str]:
@@ -284,6 +300,47 @@ def k_hedef(db: Session, a) -> tuple[object, str]:
                   else f"#{veri['id']} hedef temizlendi.")
 
 
+def k_ek_maliyet(db: Session, a) -> tuple[object, str]:
+    """F5 — ek maliyeti (kargo vb.) ayarla ya da kaldır ('yok'). Kural
+    serviste (`izleme_svc.guncelle`, `etkin_fiyat`)."""
+    k = _kullanici(db, a.eposta)
+    if a.tutar.strip().lower() == "yok":
+        ek = None
+    else:
+        ek = parse_tl(a.tutar)          # 0 da burada None'a düşer
+        if ek is None:
+            raise CliHatasi(f"Tutar anlaşılamadı: {a.tutar!r} "
+                            "(örnek: 500, 1.250,50; kaldırmak için 'yok')")
+    istek = semalar.IzlemeGuncelleIstegi(ek_maliyet=ek)
+    # `exclude_unset`: açık None ("yok") korunur → alan temizlenir.
+    w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
+    veri = _izleme_yaniti(w)
+    iid = veri["id"]
+    if veri["ek_maliyet"] is None:
+        return veri, f"#{iid} ek maliyet kaldırıldı."
+    ek, fiyat = veri["ek_maliyet"], veri["urun"]["guncel_fiyat"]
+    satirlar = [f"#{iid} ek maliyet: {tl(ek)} · "
+                + (f"şimdi {ek_dahil_metni(fiyat, ek)}" if fiyat is not None
+                   else "ürünün fiyatı henüz bilinmiyor")]
+    hedef = veri["hedef_fiyat"]
+    if hedef is not None:
+        satir = f"Hedef {tl(hedef)}{_hedef_eki(veri)}"
+        etkin = veri["etkin_fiyat"]
+        if (not veri["hedefte"] and not veri["eski_fiyatla_hedef_alti"]
+                and etkin is not None and etkin > hedef):
+            satir += f", hedefe {tl(round(etkin - hedef, 2))} var"
+        satirlar.append(satir)
+    satirlar.append(
+        "Not: hedef, acil fiyat ve set bütçesi artık ek maliyet dahil tutarla "
+        "karşılaştırılır. Hedefi kargoyu düşerek girdiysen toplam tutara çek: "
+        f"hedef {iid} <toplam>")
+    if veri["kilitli"]:
+        satirlar.append(
+            f'Bu izleme "alındı" işaretli: ödenen tutar ({tl(veri["kilitli_fiyat"])}) '
+            f"değişmedi; ek maliyeti içermiyorsa düzelt: aldim {iid} <toplam>")
+    return veri, "\n".join(satirlar)
+
+
 def k_aldim(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     fiyat = _fiyat_coz(a.fiyat) if a.fiyat is not None else None
@@ -296,7 +353,10 @@ def k_aldim(db: Session, a) -> tuple[object, str]:
     satirlar = [
         f"#{veri['id']} {veri['urun']['ad']}: {_alindi_metni(veri)}",
         ("Not: bu izlemeye artık fiyat uyarısı gitmez; set toplamına ödenen "
-         f"fiyatla girer. Geri almak için: vazgec {veri['id']}")]
+         "fiyatla girer"
+         + (" (ek maliyet dahil sayılır, ayrıca eklenmez)"
+            if veri["ek_maliyet"] is not None else "")
+         + f". Geri almak için: vazgec {veri['id']}")]
     # Söz yalnızca uyarı gerçekten mümkünse verilir (duraklatılmış ya da
     # susturulmuş izlemede worker üretmez): kural `alim_sonrasi_bitisi`de.
     if yeni_kilit and izleme_svc.alim_sonrasi_bitisi(w) is not None:
@@ -380,6 +440,14 @@ def k_firsatlar(db: Session, a) -> tuple[object, str]:
     return veri, metin
 
 
+def _uye_eki(u: dict) -> str:
+    """Set üyesi satırının eki: kilitliyse " (kilitli)"; kilitsiz ve ek
+    maliyetliyse " (ek maliyet dahil)" — üye fiyatı etkin fiyattır (F5)."""
+    if u["kilitli"]:
+        return " (kilitli)"
+    return " (ek maliyet dahil)" if u.get("ek_maliyet") is not None else ""
+
+
 def k_setler(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     veri = [_sema(semalar.SetYaniti, set_svc.ozet(db, s))
@@ -391,7 +459,7 @@ def k_setler(db: Session, a) -> tuple[object, str]:
             f" · {'HEDEFTE' if s['hedefte'] else 'hedefte değil'}"
             f" · eksik {s['eksik_uye']}/{s['uye_sayisi']}")
         satirlar += [f"    - #{u['izleme_id']} {u['ad']}: {tl(u['fiyat'])}"
-                     f"{' (kilitli)' if u['kilitli'] else ''}" for u in s["uyeler"]]
+                     f"{_uye_eki(u)}" for u in s["uyeler"]]
     return veri, "\n".join(satirlar) or "Set yok."
 
 
@@ -432,7 +500,7 @@ def _karsilastirma_satiri(r: dict) -> str:
     bas = f"#{r['izleme_id']}  {_kisalt(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
 
     if r["fiyat"] is not None:
-        parcalar = [f"{tl(r['fiyat'])}{_fiyat_yasi(r)}"]
+        parcalar = [f"{ek_dahil_metni(r['fiyat'], r.get('ek_maliyet'))}{_fiyat_yasi(r)}"]
     else:
         parcalar = [_durum_metni(r["fiyat_yok_sebebi"])]
     if r["satici_sayisi"]:
@@ -764,8 +832,14 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
     sp = ekle("surdur", k_surdur, "duraklatılmış izlemeleri sürdür")
     sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
+    sp = ekle("ek-maliyet", k_ek_maliyet, "kargo gibi ek maliyeti ayarla ya da "
+              "kaldır ('yok'); hedef, acil fiyat ve set bütçesi ürün fiyatı + bu "
+              "tutarla karşılaştırılır")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("tutar", metavar="TUTAR|yok")
     sp = ekle("aldim", k_aldim, "'aldım' işaretle: fiyat uyarısı durur, set "
-              "toplamına ödenen fiyatla girer (fiyat verilmezse güncel fiyat)")
+              "toplamına ödenen fiyatla girer (FIYAT = ödediğin toplam, ek "
+              "maliyet dahil; verilmezse güncel fiyat + ek maliyet)")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("fiyat", nargs="?", metavar="FIYAT")
     sp = ekle("vazgec", k_vazgec, "'aldım' işaretini kaldır (hedef ve ayarlar "

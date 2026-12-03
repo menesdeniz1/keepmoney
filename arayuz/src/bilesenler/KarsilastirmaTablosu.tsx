@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 
 import type { KarsilastirmaSatiri } from '../api/tipler'
-import { tl } from '../yardimcilar/bicim'
+import { EK_MALIYET_ACIKLAMASI, tl } from '../yardimcilar/bicim'
 import { hedefeUzaklikMetni, ikinciSaticiNotu, ondalik } from '../yardimcilar/karsilastirma'
 import { fiyatYokMetni, kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
 import FiyatYasi from './FiyatYasi'
@@ -69,6 +69,15 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
                     <>
                       <div className="whitespace-nowrap font-mono">{tl(r.fiyat)}</div>
                       <FiyatYasi urun={r} className="block" />
+                      {/* F5 — sıra ve hedef uzaklığı bu tutarla (sunucu). */}
+                      {!r.kilitli && r.ek_maliyet !== null && r.etkin_fiyat !== null && (
+                        <div
+                          className="text-[11px] text-slate-500 dark:text-slate-400"
+                          title={EK_MALIYET_ACIKLAMASI}
+                        >
+                          ek maliyet dahil {tl(r.etkin_fiyat)}
+                        </div>
+                      )}
                       {r.kaynak_durumu !== null && r.kaynak_durumu !== 'OK' && (
                         <div className="text-[11px] text-amber-700 dark:text-amber-400">
                           kaynak: {kaynakDurumMetni(r.kaynak_durumu)}

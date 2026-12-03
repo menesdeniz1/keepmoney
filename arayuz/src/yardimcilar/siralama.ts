@@ -98,12 +98,13 @@ export function izlemeleriSirala(
       // üste — hedefi olmayanlar null, sona. F3: "hedefte" kararı sunucunun
       // (`izleme.hedefte`); fiyatı eski olduğu için hedefte SAYILMAYAN ürün
       // negatif farkıyla hedeftekilerin önüne geçmez, 0 sayılır (hedefe en
-      // yakın hedefte-olmayan).
+      // yakın hedefte-olmayan). F5: fark ETKİN fiyattan (ek maliyet dahil,
+      // sunucunun `etkin_fiyat`ı); fiyat sıralamaları ham kalır.
       return sayiylaSirala(
         izlemeler,
         (i) => {
-          if (i.hedef_fiyat == null || i.urun.guncel_fiyat == null) return null
-          const fark = i.urun.guncel_fiyat - i.hedef_fiyat
+          if (i.hedef_fiyat == null || i.etkin_fiyat == null) return null
+          const fark = i.etkin_fiyat - i.hedef_fiyat
           return i.hedefte || fark > 0 ? fark : 0
         },
         'artan',

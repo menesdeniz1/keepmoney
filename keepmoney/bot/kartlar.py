@@ -121,17 +121,21 @@ def liste_metni(izlemeler: list) -> str:
         if not w.product:
             continue
         f, h = w.product.guncel_fiyat, w.hedef_fiyat
+        # F5 — kalan mesafe etkin fiyatla (ek maliyet dahil); manşet fiyat
+        # mağaza fiyatı, ek ayrıca işaretlenir.
+        etkin = izleme_svc.etkin_fiyat(w)
+        ek_eki = f" (+{kisa_tl(w.ek_maliyet)} ek)" if w.ek_maliyet else ""
         hedef_durumu = izleme_svc.hedef_durumu(w)
         if hedef_durumu == "hedefte":
             durum = "🎯"
         elif hedef_durumu == "eski":
             durum = "🕰 fiyat eski"
         elif hedef_durumu == "uzak":
-            durum = f"→ {kisa_tl(f - h)}"
+            durum = f"→ {kisa_tl(etkin - h)}"
         else:
             durum = ""
         satirlar.append(
-            f"• {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}* {durum}")
+            f"• {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}*{ek_eki} {durum}")
     return "\n".join(satirlar)
 
 
@@ -190,6 +194,11 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
 
     if u.guncel_satici:                         # kazınmış veri — kaçışlı
         satirlar[-1] += f"  ·  {_govde(u.guncel_satici)}"
+    # F5 — elle girilen ek maliyet ve karşılaştırılan tutar. Yalnızca sayı +
+    # sabit kelime: kaçış gerekmez.
+    etkin = izleme_svc.etkin_fiyat(izleme)
+    if izleme.ek_maliyet and u.guncel_fiyat is not None:
+        satirlar.append(f"➕ {tl(izleme.ek_maliyet)} ek maliyet → {tl(etkin)}")
     # B1 — fiyatın gerçek yaşı. Kural serviste (`urun.fiyat_bayat_gun`);
     # değeri kartı besleyen yol `urun_svc.fiyat_yasini_isle` ile yazar
     # (`izleme.izlemeler()` bunu yapar). Yazılmamışsa satır yok. Metin
@@ -215,7 +224,7 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
         elif hedef_durumu == "eski":
             satir += " — fiyat eski, hedefte sayılmadı"
         elif hedef_durumu == "uzak":
-            satir += f" ({kisa_tl(u.guncel_fiyat - izleme.hedef_fiyat)} kaldı)"
+            satir += f" ({kisa_tl(etkin - izleme.hedef_fiyat)} kaldı)"
         satirlar.append(satir)
     if u.puan is not None:
         satirlar.append(f"⭐ {u.puan:.1f} ({u.yorum_sayisi or 0} yorum)")
@@ -284,14 +293,17 @@ def uyari_klavyesi(izleme_id: int, magaza_url: str | None) -> list[list[dict]]:
     return satirlar
 
 
-def hedef_secim_klavyesi(izleme_id: int, guncel_fiyat: float | None) -> list[list[dict]]:
-    """Yüzdelik kısayollar — kullanıcı rakam yazmak zorunda kalmasın."""
-    if not guncel_fiyat:
+def hedef_secim_klavyesi(izleme_id: int, taban_fiyat: float | None) -> list[list[dict]]:
+    """Yüzdelik kısayollar — kullanıcı rakam yazmak zorunda kalmasın.
+
+    F5 — `taban_fiyat` hedefle karşılaştırılan tutardır (etkin fiyat: ürün
+    fiyatı + ek maliyet); kısayollar onun %3, %5 ve %10 altı."""
+    if not taban_fiyat:
         return [[{"text": "✍️ Elle yaz", "callback_data": f"he:{izleme_id}"}]]
 
     satirlar = []
     for yuzde in (3, 5, 10):
-        yeni = round(guncel_fiyat * (1 - yuzde / 100))
+        yeni = round(taban_fiyat * (1 - yuzde / 100))
         satirlar.append([{
             "text": f"%{yuzde} altı → {kisa_tl(yeni)}",
             "callback_data": f"hs:{izleme_id}:{yeni}",
@@ -465,18 +477,21 @@ def hedef_kondu_metni(izleme, hedef: float) -> str:
     F3 — "hedefte" kararı serviste (`izleme.hedef_durumu`), kartla aynı
     sözcükler: fiyatı eski ürün hedefin altında olsa da "HEDEFTE" denmez.
     Fiyatın yaşı da kartta olduğu gibi yazılır (hedefin üstünde olsa da).
-    İzleme fiyat yaşı işlenmiş gelmeli (`izleme.izlemeleri_isle`)."""
+    İzleme fiyat yaşı işlenmiş gelmeli (`izleme.izlemeleri_isle`).
+    F5 — "Şu an" tutarı etkin fiyattır (ek maliyet dahil, işaretli)."""
     u = izleme.product
     ad = _kirp(u.ad, 50) if u else "ürün"
     satirlar = [f"🎯 {_kalin(ad)}", f"Hedef: {tl(hedef)}"]
     durum = izleme_svc.hedef_durumu(izleme)
+    etkin = izleme_svc.etkin_fiyat(izleme)
+    dahil = " (ek maliyet dahil)" if izleme.ek_maliyet else ""
     if durum == "hedefte":
         satirlar.append("Şu an HEDEFTE ✅")
     elif durum == "eski":
-        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — fiyat eski, hedefte sayılmadı")
+        satirlar.append(f"Şu an {tl(etkin)}{dahil} — fiyat eski, hedefte sayılmadı")
     elif durum == "uzak":
-        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — "
-                        f"{kisa_tl(u.guncel_fiyat - izleme.hedef_fiyat)} kaldı")
+        satirlar.append(f"Şu an {tl(etkin)}{dahil} — "
+                        f"{kisa_tl(etkin - izleme.hedef_fiyat)} kaldı")
     # Kartla aynı satır (`urun_karti`, B1): yazılmamışsa yok.
     bayat_gun = getattr(u, "fiyat_bayat_gun", None) if u else None
     if bayat_gun is not None:

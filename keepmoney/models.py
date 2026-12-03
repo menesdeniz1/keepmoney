@@ -398,6 +398,11 @@ class Watch(Base):
     # kilitlenirken yazılır, kilit açılınca silinir, yeniden kilitlemede
     # değişmez. Bu sütundan önce kilitlenmiş izlemelerde boş (bilinmiyor).
     kilit_ts = Column(DateTime, nullable=True)
+    # F5 — elle girilen ek maliyet (kargo vb.), kişisel. Hedef/acil, set
+    # toplamı ve ALIM_SONRASI `guncel_fiyat + ek_maliyet` ile karşılaştırılır
+    # (kural `servisler/izleme.etkin_fiyat`). Fiyat serisine YAZILMAZ.
+    # Kilitli izlemede `kilitli_fiyat` ödenen toplamdır, buna eklenmez.
+    ek_maliyet = Column(Para, nullable=True)
 
     sustur_bitis = Column(DateTime, nullable=True)
     son_bildirim_ts = Column(DateTime, nullable=True)

@@ -6,7 +6,10 @@ import type { Izleme } from '../api/tipler'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
-import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
+import {
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl,
+  tl, yuzde,
+} from '../yardimcilar/bicim'
 import { kivilcimDegisimiHesapla } from '../yardimcilar/kivilcimDegisim'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
 
@@ -22,6 +25,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
   const { urun } = izleme
   // F3 — "hedefte" kararı sunucudan (`izleme.hedefte`); eski fiyat hedefte değil.
   const durum = hedefRozeti(izleme)
+  const ekSatiri = ekMaliyetSatiri(izleme)
   // BACKLOG E4: susturma VE rearm beklemesi TEK bir hesaptan geliyor
   // (`yenidenKurma.ts`) — ikisini burada ayrı ayrı türetmek (eskiden
   // olduğu gibi) susturma mantığının iki yerde ıraksama riskini taşırdı.
@@ -88,6 +92,15 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
             {tl(urun.guncel_fiyat)}
           </div>
           <FiyatYasi urun={urun} className="block" />
+          {ekSatiri && (
+            <div
+              data-testid="ek-maliyet-satiri"
+              className="text-xs text-slate-500 dark:text-slate-400"
+              title={EK_MALIYET_ACIKLAMASI}
+            >
+              {ekSatiri}
+            </div>
+          )}
           {durum && (
             <div
               className={`text-xs font-medium ${

@@ -42,6 +42,8 @@ function izleme(parcaGirdi: Partial<Izleme> & { urun: UrunOzet }): Izleme {
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
     kilit_ts: null,
+    ek_maliyet: null,
+    etkin_fiyat: parcaGirdi.urun.guncel_fiyat,
     ...parcaGirdi,
   }
 }
@@ -186,5 +188,28 @@ describe('izlemeleriSirala — girdi mutasyona uğramaz', () => {
     const kopyaOnce = [...liste]
     izlemeleriSirala(liste, 'fiyat_artan', undefined)
     expect(liste).toEqual(kopyaOnce)
+  })
+})
+
+describe('izlemeleriSirala — hedef_yakinlik ek maliyetle (F5)', () => {
+  it('fark etkin fiyattan: ham fiyatı hedefin altında olan ürün ek maliyetle geride kalır', () => {
+    const liste = [
+      // ham 950 (hedefin altında) + 100 ek = 1050 → +50, hedefte değil
+      izleme({
+        hedef_fiyat: 1000, ek_maliyet: 100, etkin_fiyat: 1050,
+        urun: urun({ id: 1, ad: 'A', guncel_fiyat: 950 }),
+      }),
+      izleme({ hedef_fiyat: 1000, urun: urun({ id: 2, ad: 'B', guncel_fiyat: 1020 }) }), // +20
+    ]
+    const sonuc = izlemeleriSirala(liste, 'hedef_yakinlik', undefined).map((i) => i.id)
+    expect(sonuc).toEqual([2, 1])
+  })
+
+  it('fiyat sıralaması ham kalır', () => {
+    const liste = [
+      izleme({ ek_maliyet: 500, etkin_fiyat: 1400, urun: urun({ id: 1, ad: 'A', guncel_fiyat: 900 }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', guncel_fiyat: 1000 }) }),
+    ]
+    expect(izlemeleriSirala(liste, 'fiyat_artan', undefined).map((i) => i.id)).toEqual([1, 2])
   })
 })
