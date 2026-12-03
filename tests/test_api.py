@@ -961,17 +961,21 @@ def test_domain_sagligi_oran_hesaplar(istemci, db):
 def test_sistem_ozeti_bayat_urunu_sayar(istemci, db):
     from datetime import timedelta
 
-    from keepmoney.models import PriceReading, Product, Source
+    from keepmoney.models import PriceReading, Product, Source, User
     from keepmoney.zaman import utc_simdi
 
     b = kayit_ol(istemci)
+    k = db.query(User).one()
     # "Bayat" = son 24 saatte BAŞARILI okuması yok. `son_kontrol` taze olsa
-    # bile (okuma denenmiş ama başarısız) ürün bayattır.
+    # bile (okuma denenmiş ama başarısız) ürün bayattır. Hepsinin aktif
+    # izlemesi var (izlemesiz ürün sayılmaz: bkz. aşağıdaki test).
     taze = Product(ad="Taze", son_kontrol=utc_simdi())
     bayat = Product(ad="Bayat", son_kontrol=utc_simdi() - timedelta(days=3))
     denendi = Product(ad="Denendi ama okunamadı", son_kontrol=utc_simdi())
     db.add_all([taze, bayat, denendi])
     db.flush()
+    for urun in (taze, bayat, denendi):
+        db.add(Watch(user_id=k.id, product_id=urun.id))
     for urun, ne_zaman in ((taze, utc_simdi()),
                            (bayat, utc_simdi() - timedelta(days=3))):
         kaynak = Source(product_id=urun.id, host="magaza.com",
@@ -985,6 +989,42 @@ def test_sistem_ozeti_bayat_urunu_sayar(istemci, db):
     y = istemci.get("/api/sistem/ozet", headers=b).json()
     assert y["toplam_urun"] == 3
     assert y["bayat_urun"] == 2
+
+
+def test_bayat_urun_yalnizca_aktif_izlemeli_urunu_sayar(istemci, db):
+    """A2'den beri worker yalnızca aktif izlemesi olan ürünü tarar. Hem
+    zamanlayıcı ölçümü hem `/api/sistem/ozet` AYNI servis fonksiyonundan:
+    aktif izlemeli + okumasız ürün sayılır; yalnızca duraklatılmış izlemesi
+    olan ve hiç izlemesi olmayan ürün SAYILMAZ. `toplam_urun` değişmez."""
+    from keepmoney import zamanlayici as zm
+    from keepmoney.models import Product, User
+    from keepmoney.olcumler import bayat_urun, izlenen_urun
+
+    b = kayit_ol(istemci)
+    c = kayit_ol(istemci, eposta="c@ornek.com")
+    k, k2 = db.query(User).order_by(User.id).all()
+    aktif = Product(ad="Aktif izlemeli, okumasız")
+    karisik = Product(ad="Biri duraklatmış, biri aktif")
+    duraklatilmis = Product(ad="Yalnızca duraklatılmış izleme")
+    izleyensiz = Product(ad="Hiç izleyeni yok")
+    db.add_all([aktif, karisik, duraklatilmis, izleyensiz])
+    db.flush()
+    db.add_all([
+        Watch(user_id=k.id, product_id=aktif.id),
+        Watch(user_id=k.id, product_id=karisik.id, aktif=False),
+        Watch(user_id=k2.id, product_id=karisik.id),
+        Watch(user_id=k.id, product_id=duraklatilmis.id, aktif=False),
+    ])
+    db.commit()
+
+    zm.Zamanlayici._olcumleri_guncelle(None, db)
+    assert bayat_urun._value.get() == 2
+    assert izlenen_urun._value.get() == 4
+
+    for basliklar in (b, c):
+        y = istemci.get("/api/sistem/ozet", headers=basliklar).json()
+        assert y["bayat_urun"] == 2
+        assert y["toplam_urun"] == 4
 
 
 def test_sistem_uclari_kimlik_ister(istemci):
@@ -2950,6 +2990,31 @@ def test_fiyat_yasi_patch_yanitinda_da_dolu(istemci, db):
                       json={"hedef_fiyat": 500}).json()
     assert y["urun"]["fiyat_bayat_gun"] is not None
     assert y["urun"]["fiyat_ts"] is not None
+
+
+def test_fiyat_sifir_okumasi_liste_ve_detayda_ayni_fiyat_ts(istemci, db):
+    """"Fiyatlı okuma"nın tek tanımı `fiyat > 0` (worker'ınki): `fiyat=0`
+    satırı liste yolunda (gruplu sorgu, tazelik özeti) da detay yolunda
+    (`okumalar()`) da yok sayılır, iki yol aynı `fiyat_ts`'i verir."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    gercek = simdi - timedelta(days=5)
+    i = _fiyat_yasi_kur(istemci, db, b, "sifir",
+                        okumalar=[(1000.0, gercek),
+                                  (0.0, simdi - timedelta(days=1))],
+                        son_kontrol=simdi)
+
+    liste = istemci.get("/api/izlemeler", headers=b).json()[0]["urun"]
+    detay = istemci.get(f"/api/izlemeler/{i}", headers=b).json()["urun"]
+    assert liste["fiyat_ts"] == detay["fiyat_ts"] == gercek.isoformat()
+    assert liste["fiyat_bayat_gun"] == detay["fiyat_bayat_gun"] is not None
+
+    ozet = istemci.get("/api/sistem/ozet", headers=b).json()
+    assert ozet["son_basarili_okuma"] == gercek.isoformat()
 
 
 def test_fiyat_yasi_liste_sorgu_sayisi_urun_sayisindan_bagimsiz(istemci, db):

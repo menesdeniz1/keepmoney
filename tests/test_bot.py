@@ -107,6 +107,51 @@ def test_urun_karti_uzun_adi_kirpar(db):
     assert "…" in kartlar.urun_karti(w, None, "x")
 
 
+def _fiyat_yasli_kart(db, ad, satici, fiyat_gun_once):
+    """Ürüne `fiyat_gun_once` gün önceki fiyatlı okuma + bugünkü `son_kontrol`
+    yazar; kartı botun kullandığı yoldan (`izleme_svc.izlemeler`, yaşı
+    servis doldurur) kurar."""
+    from keepmoney.models import PriceReading, Source
+    from keepmoney.servisler import izleme as izleme_svc
+    from keepmoney.zaman import utc_simdi
+
+    simdi = utc_simdi()
+    p = urun(db, ad, fiyat=1000)
+    p.guncel_satici = satici
+    p.son_kontrol = simdi
+    k = Source(product_id=p.id, url=f"https://m.com/{p.id}", host="m.com")
+    db.add(k)
+    db.commit()
+    db.add(PriceReading(product_id=p.id, source_id=k.id, fiyat=1000.0,
+                        ts=simdi - timedelta(days=fiyat_gun_once)))
+    db.commit()
+    izleme(db, p)
+    w = izleme_svc.izlemeler(db, db.query(User).first())[0]
+    return kartlar.urun_karti(w, None, "yorum")
+
+
+def test_urun_karti_bayat_fiyatta_yasi_soyler(db):
+    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
+
+    metin = _fiyat_yasli_kart(db, "Kulaklık", "Mağaza", 12)
+    n = (tr_bugun() - tr_gun(utc_simdi() - timedelta(days=12))).days
+    assert f"🕰 {n} gün önceki fiyat" in metin
+
+
+def test_urun_karti_taze_fiyatta_yas_satiri_yok(db):
+    assert "gün önceki fiyat" not in _fiyat_yasli_kart(db, "Kulaklık", "Mağaza", 0)
+
+
+def test_urun_karti_yas_satiri_markdown_kacisini_bozmaz(db):
+    """Ad ve satıcıdaki v1 özel karakterleri yaş satırıyla birlikte de
+    biçim/köprü üretmez; başlık metni özgün kalır."""
+    ad, satici = "Kingston_Fury *[x]*", "Satıcı_[Mağaza] *ucuz*"
+    duz, _ = _v1_temiz(_fiyat_yasli_kart(db, ad, satici, 9))
+    assert duz.split("\n", 1)[0] == ad
+    assert f"  ·  {satici}" in duz
+    assert "gün önceki fiyat" in duz
+
+
 # ─────────────────────── klavyeler ───────────────────────
 
 def test_callback_verisi_64_bayti_asmaz():

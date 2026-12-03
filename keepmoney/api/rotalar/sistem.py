@@ -2,18 +2,15 @@
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import exists
 
 from ...ayarlar import ayarlar
 from ...eposta import gonderim_yapilandirildi
-from ...models import DomainHealth, PriceReading, Product
+from ...models import DomainHealth, Product
 from ...servisler import urun as urun_svc
-from ...zaman import utc_simdi
 from ..deps import DB, Kullanici
 
 router = APIRouter(tags=["sistem"])
@@ -150,16 +147,11 @@ def domain_sagligi(k: Kullanici, db: DB):
 @router.get("/api/sistem/ozet")
 def ozet(k: Kullanici, db: DB):
     """Tarama kapsamı — kullanıcının "sistem çalışıyor mu" sorusuna cevap."""
-    sinir = utc_simdi() - timedelta(hours=24)
     return {
         # B1 — tazelik: kural serviste (CLI `durum` de aynı fonksiyonu kullanır).
         **urun_svc.tazelik_ozeti(db, k),
         "toplam_urun": db.query(Product).count(),
-        # Zamanlayıcının `bayat_urun` ölçümüyle AYNI tanım: son 24 saatte
-        # BAŞARILI okuması (PriceReading satırı) olmayan ürün. `son_kontrol`
-        # okuma başarısız olsa da yenilendiği için sessiz bozulmayı gizliyordu.
-        "bayat_urun": db.query(Product).filter(
-            ~exists().where(PriceReading.product_id == Product.id,
-                            PriceReading.ts >= sinir)
-        ).count(),
+        # Zamanlayıcının `bayat_urun` ölçümüyle AYNI fonksiyon: son 24 saatte
+        # BAŞARILI okuması olmayan, en az bir aktif izlemesi olan ürün.
+        "bayat_urun": urun_svc.bayat_urun_sayisi(db),
     }
