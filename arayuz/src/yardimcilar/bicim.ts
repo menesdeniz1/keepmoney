@@ -14,19 +14,36 @@ const TL_KISA = new Intl.NumberFormat('tr-TR', {
 })
 
 export function tl(deger: number | null | undefined): string {
-  if (deger === null || deger === undefined) return '—'
+  // NaN/±Infinity "₺NaN" / "₺∞" yazmasın.
+  if (deger === null || deger === undefined || !Number.isFinite(deger)) return '—'
   return TL.format(deger)
 }
 
 export function kisaTl(deger: number | null | undefined): string {
-  if (deger === null || deger === undefined) return '—'
+  if (deger === null || deger === undefined || !Number.isFinite(deger)) return '—'
+  // 1 TL altındaki sıfırdan farklı tutar "₺0" olmasın ("hedefe ₺0 kaldı"):
+  // kuruş gösterilir.
+  if (deger !== 0 && Math.abs(deger) < 1) return TL.format(deger)
   return TL_KISA.format(deger)
+}
+
+/**
+ * ISO zaman dizesini `Date`e çevirir. Sunucu çoğunlukla NAIVE UTC gönderir
+ * ("2026-12-03T10:00:00"); sonuna "Z" ya da ofset ("+00:00", "+03:00")
+ * eklenmişse olduğu gibi okunur — eskiden her zaman "Z" eklendiği için
+ * ofsetli dize "Invalid Date" oluyordu.
+ */
+export function isoZamani(iso: string): Date {
+  const saatBasi = iso.search(/[T ]/)
+  if (saatBasi === -1) return new Date(iso) // yalnızca tarih → UTC gece yarısı
+  const ofsetli = /(Z|[+-]\d{2}(:?\d{2})?)$/i.test(iso.slice(saatBasi + 1))
+  return new Date(ofsetli ? iso : `${iso}Z`)
 }
 
 /** Sunucu naive UTC gönderir; kullanıcıya Türkiye saatiyle gösterilir. */
 export function tarih(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  const d = isoZamani(iso)
   return d.toLocaleDateString('tr-TR', {
     day: '2-digit',
     month: 'short',
@@ -38,7 +55,7 @@ export function tarih(iso: string | null | undefined): string {
 /** Tam tarih ve saat (Türkiye) — `title` gibi ayrıntı yerleri için. */
 export function tarihSaat(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  const d = isoZamani(iso)
   return d.toLocaleString('tr-TR', {
     day: '2-digit',
     month: 'long',
@@ -51,7 +68,7 @@ export function tarihSaat(iso: string | null | undefined): string {
 
 export function goreliZaman(iso: string | null | undefined): string {
   if (!iso) return 'hiç'
-  const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  const d = isoZamani(iso)
   const dakika = (Date.now() - d.getTime()) / 60000
   if (dakika < 1) return 'az önce'
   if (dakika < 60) return `${Math.round(dakika)} dk önce`

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/istemci'
+import { ApiHatasi, api } from '../api/istemci'
 import type { IzlemeDetay as IzlemeDetayTipi, Kaynak } from '../api/tipler'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
 import IzlemeDetay from '../sayfalar/IzlemeDetay'
@@ -124,7 +124,7 @@ describe('KaynakTablosu — işaret ve onay', () => {
   })
 
   it('hata mesajı alert olarak görünür', async () => {
-    vi.spyOn(api, 'kaynakSaglikOnayla').mockRejectedValue(new Error('Kaynak bulunamadı'))
+    vi.spyOn(api, 'kaynakSaglikOnayla').mockRejectedValue(new ApiHatasi('Kaynak bulunamadı', 404))
     tabloCiz([isaretli])
     fireEvent.click(screen.getByRole('button', { name: 'Kontrol ettim, işareti kaldır' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Kaynak bulunamadı')

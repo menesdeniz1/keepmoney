@@ -2,29 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { KaynakSerisi } from '../api/tipler'
 import {
-  anahtar, birlesikVeri, enUcuzKaynakId, gorunurFiyatAraligi, kaynakStili,
+  anahtar, birlesikVeri, gorunurFiyatAraligi,
 } from '../yardimcilar/kaynakRenkleri'
-
-describe('kaynakStili', () => {
-  it('aynı host için her zaman aynı rengi döner (kararlı hash)', () => {
-    expect(kaynakStili('amazon.com.tr', 2)).toEqual(kaynakStili('amazon.com.tr', 2))
-  })
-
-  it('2 ya da daha az kaynakta desen YOK', () => {
-    expect(kaynakStili('amazon.com.tr', 1).desen).toBeUndefined()
-    expect(kaynakStili('amazon.com.tr', 2).desen).toBeUndefined()
-  })
-
-  it('2den fazla kaynakta desen VAR', () => {
-    expect(kaynakStili('amazon.com.tr', 3).desen).toBeTruthy()
-  })
-
-  it('farklı hostlar genelde farklı renk alır (çakışma olabilir ama hepsi aynı olmamalı)', () => {
-    const hostlar = ['a.com', 'b.com', 'c.com', 'd.com', 'e.com', 'f.com']
-    const renkler = new Set(hostlar.map((h) => kaynakStili(h, 2).renk))
-    expect(renkler.size).toBeGreaterThan(1)
-  })
-})
 
 describe('anahtar', () => {
   it('kaynak id\'sini önekli bir sütun adına çevirir', () => {
@@ -112,63 +91,3 @@ describe('gorunurFiyatAraligi', () => {
   })
 })
 
-describe('enUcuzKaynakId', () => {
-  it('son günün en düşük fiyatlı kaynağını seçer', () => {
-    const seriler: KaynakSerisi[] = [
-      { kaynak_id: 1, host: 'a.com', noktalar: [{ gun: '2026-01-01', fiyat: 1000, stokta: true }] },
-      { kaynak_id: 2, host: 'b.com', noktalar: [{ gun: '2026-01-01', fiyat: 900, stokta: true }] },
-    ]
-    expect(enUcuzKaynakId(seriler)).toBe(2)
-  })
-
-  it('sonraki günlerdeki değişimi dikkate alır — SON nokta belirleyici', () => {
-    const seriler: KaynakSerisi[] = [
-      { kaynak_id: 1, host: 'a.com', noktalar: [
-        { gun: '2026-01-01', fiyat: 500, stokta: true },
-        { gun: '2026-01-02', fiyat: 1500, stokta: true },
-      ] },
-      { kaynak_id: 2, host: 'b.com', noktalar: [{ gun: '2026-01-01', fiyat: 900, stokta: true }] },
-    ]
-    expect(enUcuzKaynakId(seriler)).toBe(2)
-  })
-
-  it('noktası olmayan kaynağı yok sayar', () => {
-    const seriler: KaynakSerisi[] = [
-      { kaynak_id: 1, host: 'a.com', noktalar: [] },
-      { kaynak_id: 2, host: 'b.com', noktalar: [{ gun: '2026-01-01', fiyat: 900, stokta: true }] },
-    ]
-    expect(enUcuzKaynakId(seriler)).toBe(2)
-  })
-
-  it('boş dizide null döner', () => {
-    expect(enUcuzKaynakId([])).toBeNull()
-  })
-
-  it('BACKLOG B4: son nokta stok-yok boşluğuysa bir önceki BİLİNEN fiyata bakar', () => {
-    const seriler: KaynakSerisi[] = [
-      // kaynak 1'in son BİLİNEN fiyatı (500) kaynak 2'den (900) ucuz —
-      // doğru cevap kaynak 1 olmalı, ama son NOKTASI stok-yok boşluğu.
-      { kaynak_id: 1, host: 'a.com', noktalar: [
-        { gun: '2026-01-01', fiyat: 500, stokta: true },
-        { gun: '2026-01-02', fiyat: null, stokta: false },
-      ] },
-      { kaynak_id: 2, host: 'b.com', noktalar: [{ gun: '2026-01-01', fiyat: 900, stokta: true }] },
-    ]
-    // Kaynak 1 "son noktayı olduğu gibi al" mantığıyla ya YANLIŞLIKLA
-    // dışlanır (boşluğu `null` gördüğü için) ya da `null < 900` JS'te
-    // `0 < 900` olduğu için YANLIŞ biçimde "en ucuz" seçilir — ikisi de
-    // yanlış cevap verirdi. Doğrusu: bilinen SON fiyata (500) bakıp
-    // kaynak 1'i seçmek.
-    expect(enUcuzKaynakId(seriler)).toBe(1)
-  })
-
-  it('BACKLOG B4: TÜM noktaları stok-yok olan kaynağı yok sayar', () => {
-    const seriler: KaynakSerisi[] = [
-      { kaynak_id: 1, host: 'a.com', noktalar: [
-        { gun: '2026-01-01', fiyat: null, stokta: false },
-      ] },
-      { kaynak_id: 2, host: 'b.com', noktalar: [{ gun: '2026-01-01', fiyat: 900, stokta: true }] },
-    ]
-    expect(enUcuzKaynakId(seriler)).toBe(2)
-  })
-})

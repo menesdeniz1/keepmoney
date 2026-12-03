@@ -4,6 +4,7 @@ import { ReceiptText, Undo2 } from 'lucide-react'
 import { useAldim, useVazgec } from '../api/kancalar'
 import type { IzlemeDetay } from '../api/tipler'
 import { EK_MALIYET_ACIKLAMASI, tarih, tl } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 
 /**
  * E1 — "Aldım" / "Vazgeç". Kural sunucuda (`servisler/izleme.py::aldim`):
@@ -157,7 +158,7 @@ export default function AlimBolumu({ izleme }: { izleme: AlimIzlemesi }) {
 
       {hata && (
         <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {hata.message}
+          {hataMesaji(hata)}
         </p>
       )}
     </section>

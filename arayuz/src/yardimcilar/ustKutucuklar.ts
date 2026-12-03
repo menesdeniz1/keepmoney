@@ -3,23 +3,27 @@
  * bunu tüketir; `siralama.ts`/`suzme.ts` ile aynı katman ayrımı.
  */
 import type { Izleme } from '../api/tipler'
-import { turkiyeGunAnahtari } from './bicim'
+import { isoZamani, turkiyeGunAnahtari } from './bicim'
 
 export function dipteKacUrun(izlemeler: Izleme[]): number {
   return izlemeler.filter((i) => i.urun.sinyal === 'dip').length
 }
 
 function ayniTurkiyeGunuMu(iso: string, simdi: Date): boolean {
-  const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  const d = isoZamani(iso)
+  // Geçersiz tarih ("Invalid Date") `Intl` ile RangeError fırlatır; sayma.
+  if (Number.isNaN(d.getTime())) return false
   return turkiyeGunAnahtari(d) === turkiyeGunAnahtari(simdi)
 }
 
 /**
  * "Bugün M fiyat değişti". `kivilcimlar` (varsayılan 90 günlük, panelin
  * zaten çektiği veri — YENİ istek AÇILMAZ) bugünü her zaman kapsar; asıl
- * soru bu ürünün BUGÜN gerçekten okunup okunmadığı — `son_kontrol` bunu
- * söylüyor. Okunmuş ama fiyatı DEĞİŞMEMİŞ ürün sayılmaz: kıvılcımın son
- * iki günü aynıysa "değişti" değildir.
+ * soru bu ürünün fiyatının BUGÜN gerçekten okunup okunmadığı — `fiyat_ts`
+ * (fiyatlı son okumanın zamanı) bunu söylüyor. `son_kontrol` DEĞİL: o,
+ * fiyat okunamayan taramada da yenilenir ve dünkü değişimi "bugün" gösterirdi.
+ * Okunmuş ama fiyatı DEĞİŞMEMİŞ ürün sayılmaz: kıvılcımın son iki günü
+ * aynıysa "değişti" değildir.
  */
 export function bugunDegisenSayisi(
   izlemeler: Izleme[],
@@ -29,7 +33,7 @@ export function bugunDegisenSayisi(
   if (!kivilcimlar) return 0
   let sayac = 0
   for (const i of izlemeler) {
-    if (!i.urun.son_kontrol || !ayniTurkiyeGunuMu(i.urun.son_kontrol, simdi)) continue
+    if (!i.urun.fiyat_ts || !ayniTurkiyeGunuMu(i.urun.fiyat_ts, simdi)) continue
     const veri = kivilcimlar[String(i.id)]
     if (!veri || veri.length < 2) continue
     if (veri[veri.length - 1] !== veri[veri.length - 2]) sayac++

@@ -5,6 +5,7 @@ import { BellOff, ExternalLink, Trash2 } from 'lucide-react'
 import { useIzlemeGuncelle, useIzlemeSil, useUyariOkundu } from '../api/kancalar'
 import type { Uyari, UyariTuru } from '../api/tipler'
 import { goreliZaman } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 import Onay from './Onay'
 
 const TUR_ETIKETI: Record<UyariTuru, string> = {
@@ -107,15 +108,27 @@ export default function UyariKarti({ u }: { u: Uyari }) {
         aciklama="Bu ürün listenden kaldırılacak. Fiyat geçmişi sistemde kalır; yeniden eklersen geçmişi yine görürsün."
         onayMetni="Takipten çıkar"
         bekliyor={sil.isPending}
-        onIptal={() => setSilOnay(false)}
+        // Silme başarısızsa kutu AÇIK kalır ve hata kutunun içinde görünür;
+        // eskiden `onError` kutuyu sessizce kapatıyordu.
+        hata={sil.isError ? `Silinemedi: ${hataMesaji(sil.error)}` : null}
+        onIptal={() => {
+          setSilOnay(false)
+          sil.reset()
+        }}
         onOnay={() => {
           if (u.watch_id == null) return
-          sil.mutate(u.watch_id, {
-            onSuccess: () => setSilOnay(false),
-            onError: () => setSilOnay(false),
-          })
+          sil.mutate(u.watch_id, { onSuccess: () => setSilOnay(false) })
         }}
       />
+
+      {/* Susturma ve okundu işaretleme hataları (silme hatası onay kutusunda). */}
+      {(guncelle.isError || okundu.isError) && (
+        <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
+          {guncelle.isError
+            ? `Susturulamadı: ${hataMesaji(guncelle.error)}`
+            : `Okundu işaretlenemedi: ${hataMesaji(okundu.error)}`}
+        </p>
+      )}
     </div>
   )
 }

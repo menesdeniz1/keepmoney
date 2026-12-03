@@ -123,7 +123,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
                 {yuzde(kivilcimDegisim)}
                 {urun.gecmis_gun != null && (
                   <span className="text-slate-400 dark:text-slate-600">
-                    {' '}· {urun.gecmis_gun}g
+                    {' '}· {urun.gecmis_gun} gün veri
                   </span>
                 )}
               </span>

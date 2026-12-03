@@ -40,17 +40,40 @@ export function fiyatYokMetni(kod: string | null): string {
   return kaynakDurumMetni(kod)
 }
 
+/** "En ucuz" adayı: bir kaynağın ŞU ANKİ durumu (tablo ve grafik aynı biçime
+ *  çevirir). */
+export interface EnUcuzAdayi {
+  id: number
+  fiyat: number | null
+  /** Şu an alınabilir mi (okunuyor ve stokta). */
+  stokta: boolean
+}
+
 /**
- * En ucuz kaynağın id'si — yalnızca ŞU AN okunabilen (durum OK), fiyatı
- * bilinen kaynaklar arasından. STOKTA_YOK ya da ENGELLİ bir kaynağın eski
+ * TEK "en ucuz" tanımı (kaynak tablosu rozeti ve grafikteki kalın çizgi bunu
+ * paylaşır): yalnızca STOKTA olan ve fiyatı bilinen kaynaklar arasında en
+ * düşük fiyatlı olanın id'si. Stokta olmayan / okunamayan bir kaynağın ESKİ
  * fiyatı "en ucuz" işaretlenirse kullanıcı satın alamayacağı bir mağazaya
- * yönlenir — bu, `setler.py::ozet()`teki "eksik fiyatla hedefte deme"
- * ilkesiyle aynı gerekçe.
+ * yönlenir — `setler.py::ozet()`teki "eksik fiyatla hedefte deme" ilkesiyle
+ * aynı gerekçe. Tek kaynak varsa karşılaştıracak bir şey yoktur: rozet yok
+ * (null).
  */
+export function enUcuzAdayiSec(adaylar: EnUcuzAdayi[]): number | null {
+  if (adaylar.length < 2) return null
+  let en: { id: number; fiyat: number } | null = null
+  for (const a of adaylar) {
+    if (!a.stokta || a.fiyat == null) continue
+    if (en === null || a.fiyat < en.fiyat) en = { id: a.id, fiyat: a.fiyat }
+  }
+  return en?.id ?? null
+}
+
+/** Tablo için: kaynak "stokta" sayılması durumun `OK` olmasıdır (STOKTA_YOK,
+ *  ENGELLİ, ölü, hata → alınamaz). */
 export function enUcuzKaynak(
   kaynaklar: Pick<Kaynak, 'id' | 'durum' | 'son_fiyat'>[],
 ): number | null {
-  const okunabilir = kaynaklar.filter((k) => k.durum === 'OK' && k.son_fiyat != null)
-  if (okunabilir.length === 0) return null
-  return okunabilir.reduce((en, k) => (k.son_fiyat! < en.son_fiyat! ? k : en)).id
+  return enUcuzAdayiSec(
+    kaynaklar.map((k) => ({ id: k.id, fiyat: k.son_fiyat, stokta: k.durum === 'OK' })),
+  )
 }

@@ -70,7 +70,7 @@ describe('bugunDegisenSayisi', () => {
 
   it('bugün okunmuş VE fiyatı değişmiş ürünü sayar', () => {
     const liste = [
-      izleme({ urun: urun({ id: 1, ad: 'A', son_kontrol: bugun.toISOString().slice(0, -1) }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', fiyat_ts: bugun.toISOString().slice(0, -1) }) }),
     ]
     const kivilcimlar = { '1': [1000, 900] }
     expect(bugunDegisenSayisi(liste, kivilcimlar, bugun)).toBe(1)
@@ -78,7 +78,7 @@ describe('bugunDegisenSayisi', () => {
 
   it('bugün okunmuş ama fiyatı AYNI kalmış ürünü SAYMAZ', () => {
     const liste = [
-      izleme({ urun: urun({ id: 1, ad: 'A', son_kontrol: bugun.toISOString().slice(0, -1) }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', fiyat_ts: bugun.toISOString().slice(0, -1) }) }),
     ]
     const kivilcimlar = { '1': [1000, 1000] }
     expect(bugunDegisenSayisi(liste, kivilcimlar, bugun)).toBe(0)
@@ -86,16 +86,16 @@ describe('bugunDegisenSayisi', () => {
 
   it('DÜN okunmuş ürünü — fiyatı değişmiş olsa bile — SAYMAZ ("bugün" iddiası)', () => {
     const liste = [
-      izleme({ urun: urun({ id: 1, ad: 'A', son_kontrol: dun.toISOString().slice(0, -1) }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', fiyat_ts: dun.toISOString().slice(0, -1) }) }),
     ]
     const kivilcimlar = { '1': [1000, 900] }
     expect(bugunDegisenSayisi(liste, kivilcimlar, bugun)).toBe(0)
   })
 
-  it('son_kontrol veya kıvılcım verisi yoksa saymaz, hata vermez', () => {
+  it('fiyat_ts veya kıvılcım verisi yoksa saymaz, hata vermez', () => {
     const liste = [
-      izleme({ urun: urun({ id: 1, ad: 'A', son_kontrol: null }) }),
-      izleme({ urun: urun({ id: 2, ad: 'B', son_kontrol: bugun.toISOString().slice(0, -1) }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', fiyat_ts: null }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', fiyat_ts: bugun.toISOString().slice(0, -1) }) }),
     ]
     expect(bugunDegisenSayisi(liste, undefined, bugun)).toBe(0)
     expect(bugunDegisenSayisi(liste, {}, bugun)).toBe(0)

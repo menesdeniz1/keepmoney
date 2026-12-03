@@ -3,6 +3,7 @@ import { Plus, Search } from 'lucide-react'
 
 import { ApiHatasi } from '../api/istemci'
 import { useKaynakEkle, useKaynakOnerileri } from '../api/kancalar'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 
 /**
  * "Bu ürün başka nerede satılıyor?" — çoklu kaynak kurgusunun giriş kapısı.
@@ -148,7 +149,7 @@ export default function KaynakOnerileri({
             gösteriyordu — kullanıcı özelliğin bozuk olduğunu sanır.
           */}
           {sunucuSebebi
-            ? oneriler.error?.message
+            ? hataMesaji(oneriler.error)
             : 'Arama şu an yapılamadı. Mağaza linkini elle de ekleyebilirsin.'}
         </p>
       )}
@@ -194,7 +195,7 @@ export default function KaynakOnerileri({
 
       {ekle.isError && (
         <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {ekle.error.message}
+          {hataMesaji(ekle.error)}
         </p>
       )}
     </div>

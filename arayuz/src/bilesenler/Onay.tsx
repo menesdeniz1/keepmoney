@@ -18,6 +18,7 @@ export default function Onay({
   aciklama,
   onayMetni = 'Sil',
   bekliyor = false,
+  hata = null,
   onOnay,
   onIptal,
 }: {
@@ -26,6 +27,10 @@ export default function Onay({
   aciklama?: string
   onayMetni?: string
   bekliyor?: boolean
+  /** İşlem başarısızsa kutu AÇIK kalır ve bu metin kutunun içinde görünür
+   *  (arka plandaki sayfa modal kutunun arkasında kaldığı için orada
+   *  gösterilen hata fark edilmez). */
+  hata?: string | null
   onOnay: () => void
   onIptal: () => void
 }) {
@@ -64,6 +69,11 @@ export default function Onay({
       {aciklama && (
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
           {aciklama}
+        </p>
+      )}
+      {hata && (
+        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+          {hata}
         </p>
       )}
       <div className="mt-5 flex justify-end gap-2">

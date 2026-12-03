@@ -49,7 +49,7 @@ import {
   birlesikVeri,
   enUcuzKaynakId,
   gorunurFiyatAraligi,
-  kaynakStili,
+  kaynakStilleri,
 } from '../yardimcilar/kaynakRenkleri'
 import { stokBosluklariniBul } from '../yardimcilar/stokBosluklari'
 import { magazaAdi, tooltipVerisiOlustur, type TooltipVerisi } from '../yardimcilar/tooltipVerisi'
@@ -206,7 +206,11 @@ export default function FiyatGrafigi({
   })
   const gorunurSeriler = suzulmusSeriler.filter((s) => !gizliKaynaklar.has(s.kaynak_id))
   const cokluVeri = birlesikVeri(suzulmusSeriler)
-  const enUcuzId = enUcuzKaynakId(gorunurSeriler)
+  // "En ucuz" ve renk/desen, gizlemeden BAĞIMSIZ olarak TÜM kaynaklardan
+  // hesaplanır: bir çizgiyi gizlemek diğerlerinin rengini, desenini ya da
+  // kalınlığını değiştirmemeli.
+  const enUcuzId = enUcuzKaynakId(suzulmusSeriler)
+  const stiller = kaynakStilleri(seriler.map((s) => s.kaynak_id))
 
   const renk = baglam ? (SINYAL_RENGI[baglam.sinyal] ?? '#0ea5e9') : '#0ea5e9'
 
@@ -394,7 +398,7 @@ export default function FiyatGrafigi({
 
           {ayrilmisMi ? (
             gorunurSeriler.map((s) => {
-              const stil = kaynakStili(s.host, gorunurSeriler.length)
+              const stil = stiller.get(s.kaynak_id)!
               return (
                 <Line
                   key={s.kaynak_id}
@@ -458,7 +462,7 @@ export default function FiyatGrafigi({
           className="mt-2 flex flex-wrap gap-2"
         >
           {suzulmusSeriler.map((s) => {
-            const stil = kaynakStili(s.host, suzulmusSeriler.length)
+            const stil = stiller.get(s.kaynak_id)!
             const gizli = gizliKaynaklar.has(s.kaynak_id)
             return (
               <button
