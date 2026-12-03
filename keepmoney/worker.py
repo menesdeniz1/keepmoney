@@ -27,6 +27,7 @@ from .fiyat import kisa_tl, tl
 from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, set_uyeleri
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
+from .servisler import urun as urun_svc
 from .throttle import HostThrottle
 from .zaman import (
     TR,
@@ -389,6 +390,11 @@ class Tarayici:
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "stok_yok")
             log.info("Stokta yok: %s", kaynak.url)
+            # F6 — sayfa ayrıştırıldı ama pazar tablosu çıkmadı: saklı "5
+            # satıcı · 2.si X" artık bu sayfanın bilgisi değil, boşaltılır.
+            if c.satici_sayisi is None:
+                kaynak.satici_sayisi = None
+                kaynak.ikinci_fiyat = None
             # BACKLOG B4 — bu satır olmadan "stokta yoktu" ile "hiç
             # taranmadı" grafikte AYNI şeydi: ikisi de sessizce hiçbir kayıt
             # bırakmıyordu. `fiyat=None, stokta_var=False` grafiğin çizgiyi
@@ -436,6 +442,14 @@ class Tarayici:
             kaynak.satici_sayisi = c.satici_sayisi
             kaynak.ikinci_fiyat = c.ikinci_fiyat
             kaynak.satici = c.satici_adi or kaynak.satici
+        elif c.fiyat is not None:
+            # F6 — fiyat okundu ama pazar tablosu çıkarılamadı (seçici
+            # kırıldı): eski pazar bilgisi sonsuza kadar "güncel" görünmesin.
+            # Sayfanın alınamadığı turlar (engel/hata/ölü) yukarıda erken
+            # döndü, onlarda dokunulmaz. Toplayıcı olmayan kaynakta alanlar
+            # zaten boş.
+            kaynak.satici_sayisi = None
+            kaynak.ikinci_fiyat = None
 
         olcumler.fiyat_guveni.labels(guven=c.guven).inc()
 
@@ -932,6 +946,7 @@ class Tarayici:
         # Bildirim metni TEK YERDEN üretilir (analiz.yorum) — aynı cümle
         # web kartında, bot mesajında ve e-postada birebir aynı çıksın.
         aciklama = analiz.yorum(baglam, fiyat)
+        tek_satici = self._tek_satici_satiri(urun)
 
         # Sıra acil → hedef → yüzde → dip (BACKLOG E2) — `elif` zinciri
         # AYNI taramada birden fazla uyarı çıkmasını engelliyor. Acil'in
@@ -950,7 +965,7 @@ class Tarayici:
             self._uyari_ekle(
                 w, "HEDEF", f"{onek}{urun.ad}",
                 f"{tl(fiyat)} (hedef {tl(w.hedef_fiyat)}) · "
-                f"{urun.guncel_satici}\n{aciklama}",
+                f"{urun.guncel_satici}\n{aciklama}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
@@ -961,7 +976,8 @@ class Tarayici:
             self._uyari_ekle(
                 w, "YUZDE", f"📉 {urun.ad} medyanın %{w.dusus_yuzdesi} altına düştü",
                 f"{tl(fiyat)} — 90 günlük medyan {tl(baglam.medyan90)}'ın "
-                f"%{gercek_dusus:.0f} altında · {urun.guncel_satici}\n{aciklama}",
+                f"%{gercek_dusus:.0f} altında · {urun.guncel_satici}\n{aciklama}"
+                f"{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
@@ -980,7 +996,7 @@ class Tarayici:
             self._uyari_ekle(
                 w, "DIP", baslik,
                 f"{tl(fiyat)} — önceki dip {tl(onceki_dip)} · "
-                f"{urun.guncel_satici}\n{aciklama}",
+                f"{urun.guncel_satici}\n{aciklama}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
@@ -1106,9 +1122,19 @@ class Tarayici:
             f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(fiyat)} "
             f"({tl(w.kilitli_fiyat - fiyat)} daha ucuz) · "
             f"{urun.guncel_satici}\n"
-            f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin.",
+            f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin."
+            f"{self._tek_satici_satiri(urun)}",
             simdi=simdi, iletim_sonrasi=erteleme)
         return 1
+
+    @staticmethod
+    def _tek_satici_satiri(urun: Product) -> str:
+        """F6 — uyarı anında tek satıcı notu geçerliyse gövdeye eklenecek
+        ayrı satır, değilse boş. Seçim, kural ve cümle `urun_svc`'de (bot
+        kartı ve CLI ile aynı). Yalnızca metin: hangi uyarının üretildiğini
+        değiştirmez."""
+        not_ = urun_svc.tek_satici_cumlesi(urun_svc.pazar_ozeti(urun))
+        return f"\n{not_}" if not_ else ""
 
     def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
         """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""

@@ -85,6 +85,28 @@ def pazar_aykiri(okuma: KaynakOkumasi, oran: float = PAZAR_AYKIRI_ORAN) -> bool:
     return ikinci > fp * oran
 
 
+# Tek satıcı notu (F6): ikinci en ucuz, en ucuzdan bu yüzdeden FAZLA pahalıysa
+# görünen fiyat tek bir satıcıya bağlıdır — o satıcı tükenince fiyat sıçrar.
+# Şüphe değil bilgi: okuma reddedilmez, yalnızca kullanıcıya söylenir.
+# `PAZAR_AYKIRI_ORAN` (1,5 kat) üstü ayrı ve daha güçlü uyarıdır.
+TEK_SATICI_FARK_YUZDE = 10.0
+
+
+def ikinci_fark_yuzde(en_ucuz: float | None, ikinci: float | None) -> float | None:
+    """İkinci en ucuz, en ucuzdan yüzde kaç pahalı? Eksik ya da geçersiz
+    girdide (fiyat yok, en ucuz ≤ 0) None. Yuvarlanmaz — gösterim çağıranın."""
+    if en_ucuz is None or ikinci is None or en_ucuz <= 0:
+        return None
+    return (ikinci - en_ucuz) / en_ucuz * 100
+
+
+def tek_saticiya_bagli(fark_yuzde: float | None) -> bool:
+    """Fark `TEK_SATICI_FARK_YUZDE`'yi AŞIYOR mu (tam %10 değil)? Kayan nokta
+    gürültüsü (11.000 / 10.000 → %10,000000000000002) sınırı bozmasın diye
+    karşılaştırma 6 basamakta yapılır."""
+    return fark_yuzde is not None and round(fark_yuzde, 6) > TEK_SATICI_FARK_YUZDE
+
+
 def fiyat_supheli(okuma: KaynakOkumasi, durum: IzlemeDurumu,
                   hedef: float | None = None) -> bool:
     """Parse hatası ihtimali — bildirimden önce ikinci okumayla doğrula.

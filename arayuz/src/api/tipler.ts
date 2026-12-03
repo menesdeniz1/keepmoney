@@ -67,6 +67,10 @@ export interface Kaynak {
    * görmeli, çünkü geçmişi olmayan üründe elimizdeki tek uyarı işareti bu.
    */
   ikinci_fiyat: number | null
+  /** 2. fiyatın bu kaynağın en ucuzuna göre farkı (%, bir ondalık). */
+  ikinci_fark_yuzde: number | null
+  /** Fark %10'u aşıyor: fiyat tek satıcıya bağlı (kural sunucuda). */
+  tek_satici_notu: boolean
 }
 
 /**
@@ -244,6 +248,8 @@ export interface KarsilastirmaSatiri {
   ikinci_fiyat: number | null
   /** 2. satıcının en ucuza göre farkı (%, bir ondalık). */
   ikinci_fark_yuzde: number | null
+  /** Fark %10'u aşıyor: fiyat tek satıcıya bağlı (kural sunucuda). */
+  tek_satici_notu: boolean
   hedef_fiyat: number | null
   /** fiyat − hedef; ≤ 0 ise hedefte. */
   hedefe_uzaklik_tl: number | null

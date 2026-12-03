@@ -153,18 +153,27 @@ def _pazar_satiri(urun) -> str:
     İki yüz aynı veriye bakmalı: kullanıcı Telegram'dan "dip bölgesi" mesajı
     alıp web'de "tek satıcı belirgin ucuz" uyarısını görüyorsa, bilgiyi eksik
     veren yüz güveni bozar.
-    """
-    pazarli = [k for k in urun.sources if k.satici_sayisi]
-    if not pazarli:
-        return ""
-    k = max(pazarli, key=lambda s: s.satici_sayisi or 0)
 
-    parca = f"🏪 {k.satici_sayisi} satıcı"
-    if k.ikinci_fiyat:
-        parca += f"  ·  2.si {tl(k.ikinci_fiyat)}"
-        if k.son_fiyat and k.ikinci_fiyat > k.son_fiyat * 1.5:
+    Kaynak seçimi ve tek satıcı kuralı `urun_svc.pazar_ozeti`'nde (F6).
+    Güçlü uyarı (2. fiyat en ucuzun `PAZAR_AYKIRI_ORAN` katını aşıyor) ile
+    %10 notu birlikte yazılmaz: güçlü olan varsa o.
+    """
+    from ..karar import PAZAR_AYKIRI_ORAN
+    from ..servisler import urun as urun_svc
+
+    p = urun_svc.pazar_ozeti(urun)
+    if not p["satici_sayisi"]:
+        return ""
+
+    parca = f"🏪 {p['satici_sayisi']} satıcı"
+    if p["ikinci_fiyat"]:
+        parca += f"  ·  2.si {tl(p['ikinci_fiyat'])}"
+        fark = p["ikinci_fark_yuzde"]
+        if fark is not None and fark > (PAZAR_AYKIRI_ORAN - 1) * 100:
             parca += "\n⚠️ Tek satıcı belirgin ucuz — mağazayı teyit et."
-    elif k.satici_sayisi == 1:
+        elif (not_ := urun_svc.tek_satici_cumlesi(p)):
+            parca += f"\nℹ️ {not_}"
+    elif p["satici_sayisi"] == 1:
         parca += "  ·  kıyaslanacak ikinci fiyat yok"
     return parca
 

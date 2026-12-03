@@ -212,21 +212,9 @@ def _kaynak_durumu(urun: Product) -> str:
 
 
 def _pazar_alanlari(urun: Product) -> dict:
-    """Pazar derinliği: satıcı sayısı en büyük toplayıcı kaynaktan.
-
-    Seçim `bot/kartlar.py::_pazar_satiri` ile aynı (satici_sayisi dolu
-    kaynaklardan en büyüğü) — iki yüz aynı kaynağa bakmalı.
-    """
-    pazarli = [k for k in urun.sources if k.satici_sayisi]
-    if not pazarli:
-        return {"satici_sayisi": None, "ikinci_fiyat": None,
-                "ikinci_fark_yuzde": None}
-    k = max(pazarli, key=lambda s: s.satici_sayisi or 0)
-    fark = None
-    if k.ikinci_fiyat is not None and k.son_fiyat:
-        fark = round((k.ikinci_fiyat - k.son_fiyat) / k.son_fiyat * 100, 1)
-    return {"satici_sayisi": k.satici_sayisi, "ikinci_fiyat": k.ikinci_fiyat,
-            "ikinci_fark_yuzde": fark}
+    """Pazar derinliği ve tek satıcı notu — seçim ve kural
+    `urun_svc.pazar_ozeti`'nde (bot kartı ve CLI ile aynı kaynak)."""
+    return urun_svc.pazar_ozeti(urun)
 
 
 def _karsilastirma_satiri(w: Watch) -> dict:
