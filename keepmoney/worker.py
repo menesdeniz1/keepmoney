@@ -28,7 +28,14 @@ from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, s
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
 from .throttle import HostThrottle
-from .zaman import TR, sessiz_saat_bitisi, sessiz_saat_mi, tr_bugun, utc_simdi
+from .zaman import (
+    TR,
+    sessiz_saat_bitisi,
+    sessiz_saat_mi,
+    tr_bugun,
+    tr_gun,
+    utc_simdi,
+)
 
 log = logging.getLogger("keepmoney.worker")
 
@@ -1089,9 +1096,11 @@ class Tarayici:
         ).first()
         if onceki is not None:
             return 0
-        # Aynı gün okunan düşüşte "0 gün geçti" yazılmaz.
-        sure = ("Bugün aldın" if gecen.days == 0
-                else f"Alımın üzerinden {gecen.days} gün geçti")
+        # Gün TAKVİM günüdür (Türkiye): dün 22:00'de alınıp bu sabah okunan
+        # düşüş "bugün" değil "1 gün"dür; aynı gün okunana "0 gün" denmez.
+        gun = (tr_gun(simdi) - tr_gun(w.kilit_ts)).days
+        sure = ("Bugün aldın" if gun <= 0
+                else f"Alımın üzerinden {gun} gün geçti")
         self._uyari_ekle(
             w, "ALIM_SONRASI", f"🧾 {urun.ad} aldıktan sonra ucuzladı",
             f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(fiyat)} "

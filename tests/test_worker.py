@@ -2870,15 +2870,35 @@ def _alim_sonrasi(db):
     return db.query(Alert).filter(Alert.tur == "ALIM_SONRASI").all()
 
 
-def test_alim_sonrasi_ayni_gun_sifir_gun_gecti_demez(db_uretim):
+def test_alim_sonrasi_ayni_gun_sifir_gun_gecti_demez(db_uretim, monkeypatch):
     db = db_uretim
-    p, _, _, t = _alimli_kur(db, gun_once=0.1)
+    an = _tr_saatine_sabitle(monkeypatch, 15)
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(hours=3)          # bugün 12:00 (Türkiye)
+    db.commit()
 
     t.urun_tara(p)
 
     (u,) = _alim_sonrasi(db)
     assert "Bugün aldın;" in u.mesaj
     assert "0 gün" not in u.mesaj
+
+
+def test_alim_sonrasi_gun_takvim_gunudur_dun_aksam_bugun_degil(
+        db_uretim, monkeypatch):
+    """Dün 22:00'de alınıp bu sabah 09:00'da okunan düşüş: aradan 24 saat
+    geçmedi ama alım BUGÜN değil."""
+    db = db_uretim
+    an = _tr_saatine_sabitle(monkeypatch, 9)
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(hours=11)         # dün 22:00 (Türkiye)
+    db.commit()
+
+    t.urun_tara(p)
+
+    (u,) = _alim_sonrasi(db)
+    assert "Alımın üzerinden 1 gün geçti;" in u.mesaj
+    assert "Bugün" not in u.mesaj
 
 
 def test_alim_sonrasi_ucuzlayinca_tek_uyari_frene_dokunmaz(db_uretim):
