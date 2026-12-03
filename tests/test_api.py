@@ -2722,9 +2722,15 @@ def test_ad_geciciyken_linkteki_slugdan_aranir(istemci, ara_kaydi):
     assert ara_kaydi == ["logitech mx master 3s"]
 
 
+@pytest.mark.parametrize("url", [
+    "https://magaza.com/urun/p-123456",
+    "https://magaza.com/urun/p-HBCV00000ABC",
+    "https://magaza.com/urun/SKU-12345-TR",
+    "https://magaza.com/urun/a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6",
+])
 def test_ad_geciciyken_link_yalnizca_kimlikse_409_ve_toplayici_cagrilmaz(
-        istemci, ara_kaydi):
-    basliklar, izleme_id = _izleme_kur(istemci, url="https://magaza.com/urun/p-123456")
+        istemci, ara_kaydi, url):
+    basliklar, izleme_id = _izleme_kur(istemci, url=url)
     y = _oneriler(istemci, basliklar, izleme_id)
     assert y.status_code == 409
     assert ara_kaydi == []
@@ -2772,6 +2778,21 @@ def test_elle_sorgu_sinirda_kabul_edilir(istemci, ara_kaydi):
     ("https://m.com", None),
     # Yalnızca son parçaya bakılır: üstteki kategori adıyla aranmaz.
     ("https://m.com/bilgisayar-bilesenleri/HBC00004", None),
+    # F1 incelemesi: kimlik gibi parçalar sorguya taşınmaz.
+    ("https://m.com/urun/p-HBCV00000ABC", None),
+    ("https://m.com/urun/SKU-12345-TR", None),
+    ("https://m.com/urun/sku_AB12-CD34", None),
+    ("https://m.com/urun/a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6", None),
+    ("https://m.com/dp/B0BSLHZKB6/ref=nav_logo_x", None),
+    ("https://m.com/product_detail.php", None),
+    ("https://m.com/logitech-mx-master-3s-p-123456", "logitech mx master 3s"),
+    ("https://m.com/logitech-mx-master-3s-p-HBCV00000ABC", "logitech mx master 3s"),
+    ("https://m.com/logitech-mx-master-3s-123456789", "logitech mx master 3s"),
+    ("https://m.com/en-ucuz-logitech-mx-master-3s-fiyati,1234567.html",
+     "en ucuz logitech mx master 3s fiyati"),
+    ("https://m.com/iphone-15-128gb", "iphone 15 128gb"),
+    # 4 haneli model numarası kimlik sayılmaz.
+    ("https://m.com/asus-rtx-5070-ti-prime-oc", "asus rtx 5070 ti prime oc"),
 ])
 def test_linkten_arama_sorgusu(url, beklenen):
     from keepmoney.servisler.izleme import linkten_arama_sorgusu

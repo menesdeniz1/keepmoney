@@ -23,17 +23,19 @@ const DURUM_STIL: Record<Kaynak['durum'], string> = {
  * fiyat · son okuma · durum · en ucuz işareti · git.
  *
  * `izlemeId` yalnızca ENGELLİ satırdaki "akakçe kaynağı ara" düğmesi için
- * gerekiyor: `useKaynakOnerileri` aynı `['kaynak-onerileri', izlemeId]`
- * sorgu anahtarını `KaynakOnerileri.tsx`in kendi örneğiyle PAYLAŞIR (React
- * Query anahtar bazlı önbellekliyor) — burada `refetch()` çağırmak, aşağıdaki
- * "Başka mağazalarda ara" sonucunu da tetikler, ikinci bir arama akışı
- * kurmaya gerek kalmaz.
+ * gerekiyor: düğme SORGUSUZ aramanın anahtarını
+ * (`anahtar.kaynakOnerileri(izlemeId, null)`) tazeler; `KaynakOnerileri.tsx`
+ * sorgusuz aramayı gösterirken aynı anahtarı gözlediği için sonuç orada
+ * görünür, ikinci bir arama akışı kurulmaz. F1'den beri o bölüm elle sorgunun
+ * anahtarını da gözleyebilir: `onSorgusuzAra` üst bileşene (`IzlemeDetay`)
+ * "sorgusuz aramaya dön" der, yoksa sonuç ekranda hiçbir yerde görünmezdi.
  */
 export default function KaynakTablosu({
-  kaynaklar, izlemeId,
+  kaynaklar, izlemeId, onSorgusuzAra,
 }: {
   kaynaklar: Kaynak[]
   izlemeId: number
+  onSorgusuzAra?: () => void
 }) {
   const oneriler = useKaynakOnerileri(izlemeId)
   const enUcuzId = enUcuzKaynak(kaynaklar)
@@ -91,7 +93,10 @@ export default function KaynakTablosu({
                 </span>
                 {k.durum === 'ENGELLI' && (
                   <button
-                    onClick={() => void oneriler.refetch()}
+                    onClick={() => {
+                      void oneriler.refetch()
+                      onSorgusuzAra?.()
+                    }}
                     disabled={oneriler.isFetching}
                     className="ml-1.5 inline-flex items-center gap-1 text-xs
                                text-slate-500 hover:underline disabled:opacity-50

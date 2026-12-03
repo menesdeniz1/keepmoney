@@ -27,10 +27,28 @@ import { useKaynakEkle, useKaynakOnerileri } from '../api/kancalar'
 const ELLE_EN_AZ = 2
 const ELLE_EN_COK = 120
 
-export default function KaynakOnerileri({ izlemeId }: { izlemeId: number }) {
-  // F1 — `null`: henüz arama tetiklenmedi. `{ sorgu: null }`: sunucunun
-  // seçtiği sorguyla (okunmuş ad / linkten türetme). `{ sorgu: '…' }`: elle.
-  const [aktif, setAktif] = useState<{ sorgu: string | null } | null>(null)
+/**
+ * F1 — hangi aramanın sonucu gösteriliyor. `null`: henüz arama tetiklenmedi.
+ * `{ sorgu: null }`: sunucunun seçtiği sorgu (okunmuş ad / linkten türetme).
+ * `{ sorgu: '…' }`: elle yazılan.
+ */
+export type KaynakAramasi = { sorgu: string | null } | null
+
+export default function KaynakOnerileri({
+  izlemeId, arama, onArama,
+}: {
+  izlemeId: number
+  /**
+   * Durumu üst bileşen tutabilir (`IzlemeDetay`): `KaynakTablosu`ndaki
+   * "akakçe kaynağı ara" sorgusuz aramayı tetikleyince bu bölüm, elle arama
+   * yapılmış olsa bile o sonucu göstermeye döner. Verilmezse durum içeride.
+   */
+  arama?: KaynakAramasi
+  onArama?: (a: KaynakAramasi) => void
+}) {
+  const [icArama, setIcArama] = useState<KaynakAramasi>(null)
+  const aktif = arama !== undefined ? arama : icArama
+  const setAktif = onArama ?? setIcArama
   const [kutuAcik, setKutuAcik] = useState(false)
   const [elle, setElle] = useState('')
   const oneriler = useKaynakOnerileri(izlemeId, {
@@ -43,8 +61,11 @@ export default function KaynakOnerileri({ izlemeId }: { izlemeId: number }) {
     && (oneriler.error.durum === 409 || oneriler.error.durum === 422)
   const hata409 = oneriler.error instanceof ApiHatasi && oneriler.error.durum === 409
   // 409 = sunucu ne arayacağını bilemedi (ad hiç okunamadı, link yalnızca
-  // kimlik): kutu kendiliğinden açılır. Elle sorgu etkinken de açık kalır.
-  const kutuGorunur = kutuAcik || hata409 || (aktif?.sorgu ?? null) !== null
+  // kimlik) ya da arama hiç aday getirmedi: kutu kendiliğinden açılır,
+  // kullanıcı "Kendi aramanı yaz"ı aramak zorunda kalmaz. Elle sorgu
+  // etkinken de açık kalır.
+  const bosSonuc = oneriler.data !== undefined && oneriler.data.length === 0
+  const kutuGorunur = kutuAcik || hata409 || bosSonuc || (aktif?.sorgu ?? null) !== null
   const kirpik = elle.trim()
   const elleGecerli = kirpik.length >= ELLE_EN_AZ && kirpik.length <= ELLE_EN_COK
 
@@ -58,6 +79,9 @@ export default function KaynakOnerileri({ izlemeId }: { izlemeId: number }) {
   function elleAra(e: FormEvent) {
     e.preventDefault()
     if (!elleGecerli) return
+    // Sorgusuz aramaya dönülse de (tablodaki düğme) kutu ve yazılan metin
+    // yerinde kalsın.
+    setKutuAcik(true)
     // Aynı sorgu: önbellekteki sonuç durur, yeni istek atılmaz (hata
     // sonrası tekrar deneme hariç). Farklı sorgu: yeni anahtar → yeni istek.
     if (aktif?.sorgu === kirpik) {

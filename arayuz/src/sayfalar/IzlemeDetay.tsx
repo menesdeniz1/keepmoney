@@ -6,7 +6,7 @@ import { csvAdresleri } from '../api/istemci'
 import { useIzleme, useIzlemeGuncelle, useIzlemeSil, useSetler } from '../api/kancalar'
 import CsvIndir from '../bilesenler/CsvIndir'
 import FiyatYasi from '../bilesenler/FiyatYasi'
-import KaynakOnerileri from '../bilesenler/KaynakOnerileri'
+import KaynakOnerileri, { type KaynakAramasi } from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
 import Onay from '../bilesenler/Onay'
 import SorguHatasi from '../bilesenler/SorguHatasi'
@@ -30,6 +30,9 @@ export default function IzlemeDetay() {
   const navigate = useNavigate()
   const { data: setler } = useSetler()
   const [silOnay, setSilOnay] = useState(false)
+  // F1 — kaynak araması burada tutulur: tablodaki "akakçe kaynağı ara" ile
+  // aşağıdaki öneri bölümü aynı aramayı göstersin (bkz. KaynakTablosu.tsx).
+  const [kaynakAramasi, setKaynakAramasi] = useState<KaynakAramasi>(null)
 
   if (isLoading) return <p className="text-sm text-slate-500">Yükleniyor…</p>
   // 404 ile diğer hatalar AYRI: eskiden 500/ağ hatası da "İzleme
@@ -242,7 +245,11 @@ export default function IzlemeDetay() {
         <h2 className="mb-3 text-sm font-medium">
           Kaynaklar ({urun.kaynaklar.length})
         </h2>
-        <KaynakTablosu kaynaklar={urun.kaynaklar} izlemeId={izleme.id} />
+        <KaynakTablosu
+          kaynaklar={urun.kaynaklar}
+          izlemeId={izleme.id}
+          onSorgusuzAra={() => setKaynakAramasi({ sorgu: null })}
+        />
 
         {/*
           Pazar derinliği. "Kaç mağaza satıyor ve ikincisi kaça" bilgisi,
@@ -273,7 +280,11 @@ export default function IzlemeDetay() {
             </p>
           ))}
 
-        <KaynakOnerileri izlemeId={izleme.id} />
+        <KaynakOnerileri
+          izlemeId={izleme.id}
+          arama={kaynakAramasi}
+          onArama={setKaynakAramasi}
+        />
 
         {urun.kaynaklar.some((k) => k.ortaklik) && (
           <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">

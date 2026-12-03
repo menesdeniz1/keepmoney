@@ -205,24 +205,60 @@ def _urun_adi_uret(url: str) -> str:
 ARAMA_SORGU_EN_AZ = 2
 ARAMA_SORGU_EN_COK = 120
 _SLUG_UZANTI = re.compile(r"\.(html?|php|aspx?|jsp)$", re.IGNORECASE)
+# Akakçe tarzı ",1234567" son eki (bkz. `_urun_adi_uret`).
+_SLUG_SAYI_EKI = re.compile(r",\d+$")
+# Mağaza kimliğinden önce gelen tek bağlaç: Trendyol/Hepsiburada "-p-…",
+# "-pm-…", Amazon "dp".
+_KIMLIK_BAGLACI = {"p", "pm", "dp", "pd"}
+# Tek başına ürün anlatmayan genel yol sözcükleri.
+_GENEL_SOZCUK = {"urun", "ürün", "product", "products", "detail", "detay",
+                 "item", "index", "page", "sku", "ref", "id"}
+
+
+def _kimlik_gibi(kelime: str) -> bool:
+    """Yalnızca rakam ve en az 5 hane (`123456`) ya da hem harf hem rakam
+    içeren en az 8 karakter (`B0BSLHZKB6`, `HBCV00000ABC`). Model adları
+    (`5070`, `128gb`, `3s`) bu eşiklerin altında kalır."""
+    if kelime.isdigit():
+        return len(kelime) >= 5
+    harf = any(c.isalpha() for c in kelime)
+    rakam = any(c.isdigit() for c in kelime)
+    return harf and rakam and len(kelime) >= 8
+
+
+def _anlamli(kelime: str) -> bool:
+    return (kelime.isalpha() and len(kelime) >= 3
+            and kelime.casefold() not in _GENEL_SOZCUK)
 
 
 def linkten_arama_sorgusu(url: str) -> str | None:
     """URL yolunun son parçasından arama metni; kimlik gibi görünüyorsa None.
 
-    Uzantı ve sorgu atılır, `-`/`_` boşluğa çevrilir. Harf içeren en az iki
-    kelime yoksa (`B0BSLHZKB6`, `p-123456`) sorgu TÜRETİLMEZ: kimlikle arama
-    her zaman boş döner ve "eşleşme yok" yanılgısı yaratırdı. Yalnızca SON
-    parçaya bakılır, öncekilere geri gidilmez: yolun üst parçaları çoğunlukla
-    kategori adıdır ("elektronik/kulaklik") ve onunla aramak alakasız aday
-    getirir.
+    Kural (saf): parçada `=` varsa (Amazon `ref=…` izi) None. Uzantı ve
+    sondaki `,rakamlar` eki atılır, `-`/`_` boşluğa çevrilir. Sondan başlayarak
+    kimlik gibi kelimeler (`_kimlik_gibi`) ve onlardan önceki tek bağlaç
+    (`p`, `pm`, `dp`) atılır: `logitech-mx-master-3s-p-HBCV00000ABC` →
+    "logitech mx master 3s". Kalan metinde en az bir anlamlı kelime (tamamı
+    harf, ≥ 3 karakter, genel yol sözcüğü değil) ve harf içeren en az iki
+    kelime yoksa sorgu TÜRETİLMEZ: kimlikle (`SKU-12345-TR`, UUID) arama her
+    zaman boş döner ve "eşleşme yok" yanılgısı yaratırdı; None ise arayüz
+    elle arama kutusunu açar.
+
+    Yalnızca SON parçaya bakılır, öncekilere geri gidilmez: yolun üst
+    parçaları çoğunlukla kategori adıdır ("elektronik/kulaklik") ve onunla
+    aramak alakasız aday getirir.
     """
     yol = unquote(urlparse(url).path)
     parcalar = [p for p in yol.split("/") if p.strip()]
-    if not parcalar:
+    if not parcalar or "=" in parcalar[-1]:
         return None
-    ham = _SLUG_UZANTI.sub("", parcalar[-1])
+    ham = _SLUG_SAYI_EKI.sub("", _SLUG_UZANTI.sub("", parcalar[-1]))
     kelimeler = ham.replace("-", " ").replace("_", " ").split()
+    while kelimeler and (_kimlik_gibi(kelimeler[-1])
+                         or kelimeler[-1].casefold() in _KIMLIK_BAGLACI):
+        kelimeler.pop()
+    if not any(_anlamli(k) for k in kelimeler):
+        return None
     if sum(1 for k in kelimeler if any(c.isalpha() for c in k)) < 2:
         return None
     sorgu = " ".join(kelimeler)
