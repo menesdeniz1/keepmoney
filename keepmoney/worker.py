@@ -86,8 +86,8 @@ KAYNAK_TAZELIK_SAAT = 24
 # ── Fiyat geçmişi penceresi ──────────────────────────────────────
 # Analizin geriye baktığı en uzun SABİT pencere 90 gün (`analiz._pencere`).
 # +1 gün pay: tur sırasında Türkiye gece yarısı geçerse pencere kaymasın.
-# Daha eski geçmiş (tüm zamanların dibi, "son N günün en düşüğü", gün sayısı,
-# seyrek veride trend) ham satır olarak değil GÜNLÜK MİNİMUM olarak çekilir —
+# Daha eski geçmiş (tüm zamanların dibi, "son N günün en düşüğü", seyrek
+# veride trend) ham satır olarak değil GÜNLÜK MİNİMUM olarak çekilir —
 # analiz zaten yalnızca günlük minimumlara bakıyor, sonuç birebir aynı.
 GECMIS_PENCERE_GUN = 91
 
