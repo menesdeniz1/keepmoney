@@ -129,10 +129,41 @@ class Alan:
 
 
 def _yorumlari_sil(metin: str) -> str:
-    # Blok yorumlar satır sayısını koruyarak boşaltılır (hata satırı doğru kalsın).
-    metin = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"),
-                   metin, flags=re.DOTALL)
-    return "\n".join(re.sub(r"//.*$", "", s) for s in metin.split("\n"))
+    """Yorumları siler; dize literallerinin İÇİNDEKİ `//` ve `/*` yorum
+    sayılmaz (eskiden `x: 'a//b' | null` satırında `| null` siliniyordu).
+    Blok yorumlar satır sayısını koruyarak boşaltılır (hata satırı doğru
+    kalsın). Satır sonunda kapanmayan dize literali → `AyristirmaHatasi`."""
+    out: list[str] = []
+    i, n, satir = 0, len(metin), 1
+    while i < n:
+        k = metin[i]
+        if metin.startswith("//", i):
+            while i < n and metin[i] != "\n":
+                i += 1
+            continue
+        if metin.startswith("/*", i):
+            son = metin.find("*/", i + 2)
+            if son == -1:
+                raise AyristirmaHatasi(f"tipler.ts:{satir}: kapanmayan blok yorum")
+            satir_sayisi = metin.count("\n", i, son)
+            out.append("\n" * satir_sayisi)
+            satir += satir_sayisi
+            i = son + 2
+            continue
+        if k in "'\"`":
+            son = i + 1
+            while son < n and metin[son] not in (k, "\n"):
+                son += 1
+            if son >= n or metin[son] != k:
+                raise AyristirmaHatasi(f"tipler.ts:{satir}: kapanmayan dize literali")
+            out.append(metin[i:son + 1])
+            i = son + 1
+            continue
+        if k == "\n":
+            satir += 1
+        out.append(k)
+        i += 1
+    return "".join(out)
 
 
 def _ust_duzey_bol(tip: str, ayirici: str) -> list[str]:
@@ -155,6 +186,8 @@ _INTERFACE = re.compile(
     r"^export interface (\w+)(?: extends (Omit<(\w+),\s*((?:'\w+'\s*\|?\s*)+)>|\w+))? \{$")
 _ALAN = re.compile(r"^(\w+)(\?)?:\s*(.+)$")
 _DIZE_BIRLESIMI = re.compile(r"^(?:\|\s*)?'\w+'(?:\s*\|\s*'\w+')*$")
+_DIZE_LITERALI = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`""")
+_SADE_DIZE = re.compile(r"^'\w+'$")
 
 
 def tipleri_ayristir(kaynak: str) -> dict[str, dict[str, Alan]]:
@@ -216,15 +249,28 @@ def tipleri_ayristir(kaynak: str) -> dict[str, dict[str, Alan]]:
             if not ma:
                 raise hata(i, "beklenen `ad: tip` ya da `ad?: tip`")
             alan_ad, soru, tip = ma.group(1), ma.group(2), ma.group(3).strip()
-            if tip.endswith(";"):
+            # Üye ayırıcısı: TS hem `;` hem `,` kabul eder (eskiden yalnızca `;`
+            # soyuluyordu; `number | null,` "null olamaz" okunuyordu).
+            if tip.endswith((";", ",")):
                 tip = tip[:-1].strip()
             if tip.count("{") != tip.count("}") or tip.count("<") != tip.count(">"):
                 raise hata(i, "çok satırlı alan tipi tanınmaz")
+            # Dize literali yalnızca `'kelime'` biçiminde: içinde `|`, `//`,
+            # boşluk vb. olan literal, birleşim bölmesini yanıltabilir.
+            for dize in _DIZE_LITERALI.findall(tip):
+                if not _SADE_DIZE.match(dize):
+                    raise hata(i, f"yalnızca 'kelime' biçiminde dize literali tanınır: {dize}")
+            parcalar = _ust_duzey_bol(tip, "|")
+            # `null` yalnızca üst düzeyde tek başına bir parça olarak okunur;
+            # `(number | null)`, `Array<string | null>` gibi iç içe biçimler
+            # güvenle yorumlanamaz → düş (sessizce "null olamaz" okunmasın).
+            for parca in parcalar:
+                if parca != "null" and re.search(r"\bnull\b", parca):
+                    raise hata(i, f"`null` iç içe bir yapıda: {parca}")
             if alan_ad in kendi:
                 raise hata(i, f"`{alan_ad}` iki kez tanımlanmış")
             kendi.add(alan_ad)
-            alanlar[alan_ad] = Alan(alan_ad, bool(soru),
-                                    "null" in _ust_duzey_bol(tip, "|"), tip)
+            alanlar[alan_ad] = Alan(alan_ad, bool(soru), "null" in parcalar, tip)
             i += 1
         if ad in arayuzler:
             raise hata(i - 1, f"`{ad}` iki kez tanımlanmış")
@@ -361,10 +407,40 @@ export interface C extends Omit<A, 'ad' | 'liste'> {
     "export type T = { a: number }\n",                  # nesne takma adı
     "export interface A<T> {\n  x: T\n}\n",             # genel arayüz
     "export interface A {\n  x: number\n",              # kapanmamış
+    "export interface A {\n  x: (number | null)\n}\n",  # parantezli birleşim
+    "export interface A {\n  x: Array<number | null>\n}\n",  # iç içe null
+    "export interface A {\n  x: 'a//b' | null\n}\n",    # dize içinde //
+    "export interface A {\n  x: 'a|b' | null\n}\n",     # dize içinde |
+    "export interface A {\n  x: 'acik | null\n}\n",     # kapanmayan dize
 ])
 def test_ayristirici_tanimadigini_atlamaz_duser(kaynak):
     with pytest.raises(AyristirmaHatasi):
         tipleri_ayristir(kaynak)
+
+
+def test_ayristirici_virgulle_biten_uyeyi_dogru_okur():
+    """`;` gibi `,` de üye ayırıcısı: son parça `null,` kalıp null
+    olabilirlik kaybolmasın."""
+    t = tipleri_ayristir(
+        "export interface A {\n  x: number | null,\n  y: string;\n  z: number,\n}\n")
+    assert t["A"]["x"].null_olabilir and t["A"]["x"].tip == "number | null"
+    assert not t["A"]["y"].null_olabilir and not t["A"]["z"].null_olabilir
+
+
+def test_null_kaymasi_uc_yazimda_da_yakalanir():
+    """Şema null olamaz derken arayüz null olabilir diyor: bu gerçek kayma
+    hiçbir yazımda sessizce `[]` dönmemeli — ya doğru okunup raporlanır ya
+    ayrıştırıcı düşer."""
+    sema = {"properties": {"x": {"type": "integer"}}, "required": ["x"]}
+    # 1) Virgülle biten üye: doğru okunur → fark raporlanır.
+    t = tipleri_ayristir("export interface A {\n  x: number | null,\n}\n")
+    assert any("`x` null olabilirlik farklı" in f
+               for f in farklar("A", t["A"], "AY", sema, istek=False))
+    # 2) Parantezli birleşim ve 3) dize içinde `//`: ayrıştırıcı düşer.
+    for kaynak in ("export interface A {\n  x: (number | null)\n}\n",
+                   "export interface A {\n  x: 'a//b' | null\n}\n"):
+        with pytest.raises(AyristirmaHatasi):
+            tipleri_ayristir(kaynak)
 
 
 def test_fark_raporu_alan_adini_soyler():
