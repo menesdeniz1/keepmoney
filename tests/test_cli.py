@@ -500,10 +500,10 @@ def _taranabilir(db, u, url=URL, hedef=60000.0, host="magaza.com"):
 
 @pytest.fixture
 def telegram_yasak(monkeypatch):
-    from keepmoney import worker
+    from keepmoney import uyari_uretimi
     from keepmoney.zaman import sessiz_saat_mi as gercek
 
-    monkeypatch.setattr(worker, "sessiz_saat_mi",
+    monkeypatch.setattr(uyari_uretimi, "sessiz_saat_mi",
                         lambda b, s, dt=None: gercek(b, s, dt or datetime(2026, 8, 15, 11)))
     try:
         from keepmoney.bot import gonderici

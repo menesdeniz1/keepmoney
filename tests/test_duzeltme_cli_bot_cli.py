@@ -213,7 +213,7 @@ def test_tara_set_silinen_urunu_atlar_kalanlari_tarar(fabrika, db, hesap, capsys
     `urun.id` okuması `ObjectDeletedError` fırlatırdı (komut çöküyordu)."""
     from sqlalchemy import delete
 
-    from keepmoney import worker
+    from keepmoney import uyari_uretimi, worker
     from keepmoney.models import PriceReading, Product, Source, Watch
     from tests.test_cli import KapanirSahteCekici, _set_kur, _taranabilir
     from tests.test_worker import urun_sayfasi
@@ -247,7 +247,7 @@ def test_tara_set_silinen_urunu_atlar_kalanlari_tarar(fabrika, db, hesap, capsys
             oturum.expire_all()          # bellekteki nesne artık bayat
 
     monkeypatch.setattr(worker, "Tarayici", SilenTarayici)
-    monkeypatch.setattr(worker, "sessiz_saat_mi", lambda *a, **k: False)
+    monkeypatch.setattr(uyari_uretimi, "sessiz_saat_mi", lambda *a, **k: False)
     cekici = KapanirSahteCekici({diger: urun_sayfasi("100")})
 
     kod = cli.main(["tara", "--set", str(s.id)] + (["--json"] if json_mi else []),

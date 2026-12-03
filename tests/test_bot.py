@@ -1807,13 +1807,13 @@ def test_yas_oneki_markdowni_bozmaz():
 async def test_uctan_uca_sessiz_saatte_yazilan_uyari_sabah_iletilir(db, monkeypatch):
     """K69: worker TR 02:00'de uyarıyı YAZAR; gönderici TR 07:59'da iletmez,
     TR 08:00'de iletir. Aynı gece ACİL uyarı hemen iletilir."""
-    from keepmoney import worker
+    from keepmoney import uyari_uretimi, worker
     from keepmoney.zaman import sessiz_saat_mi as gercek_sessiz
     from keepmoney.zaman import tr_saat
 
     tr_0200 = _SABAH_TR_0800 - timedelta(hours=6)
-    monkeypatch.setattr(worker, "utc_simdi", lambda: tr_0200)
-    monkeypatch.setattr(worker, "sessiz_saat_mi",
+    monkeypatch.setattr(uyari_uretimi, "utc_simdi", lambda: tr_0200)
+    monkeypatch.setattr(uyari_uretimi, "sessiz_saat_mi",
                         lambda b, s, dt=None: gercek_sessiz(b, s, dt or tr_0200))
     assert tr_saat(tr_0200).hour == 2                       # önkoşul
 
@@ -1854,12 +1854,12 @@ async def test_uctan_uca_gece_acil_ertelenmis_hedefi_de_hemen_iletir(db, monkeyp
     """K69: 02:00 normal HEDEF (ertelenmiş) + 03:00 ACİL → gönderici 03:00'te
     ikisini de (oluşturulma sırasıyla) iletir; 08:00'de iletilecek bir şey
     kalmaz."""
-    from keepmoney import worker
+    from keepmoney import uyari_uretimi, worker
     from keepmoney.zaman import sessiz_saat_mi as gercek_sessiz
 
     def worker_saati(an):
-        monkeypatch.setattr(worker, "utc_simdi", lambda: an)
-        monkeypatch.setattr(worker, "sessiz_saat_mi",
+        monkeypatch.setattr(uyari_uretimi, "utc_simdi", lambda: an)
+        monkeypatch.setattr(uyari_uretimi, "sessiz_saat_mi",
                             lambda b, s, dt=None: gercek_sessiz(b, s, dt or an))
 
     tr_0200 = _SABAH_TR_0800 - timedelta(hours=6)
