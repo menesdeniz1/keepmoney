@@ -57,9 +57,13 @@ GECERSIZ_DEGER = "Geçersiz değer"
 
 
 def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
-    """Saf sözlükleri aiogram nesnesine çevirir — dönüşüm TEK yerde."""
+    """Saf sözlükleri aiogram nesnesine çevirir — dönüşüm TEK yerde.
+
+    Düğme ya geri çağrı (`callback_data`) ya bağlantı (`url`) taşır;
+    olmayan alan None geçer ve aiogram onu göndermez."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=d["text"], callback_data=d["callback_data"])
+        [InlineKeyboardButton(text=d["text"], callback_data=d.get("callback_data"),
+                              url=d.get("url"))
          for d in satir]
         for satir in satirlar
     ])
@@ -473,7 +477,26 @@ class AiogramPostaci:
     def __init__(self, bot: Bot):
         self.bot = bot
 
-    async def gonder(self, chat_id: str, metin: str) -> bool:
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
+        # Klavyesiz çağrı eskisiyle BİREBİR aynı kalır (`reply_markup`
+        # hiç geçilmez); düğmeler yalnızca klavye verildiyse eklenir.
+        if klavye:
+            # Düğmeler süs, uyarının kendisi değil: Telegram klavyeyi (ör.
+            # `url` düğmesindeki adresi) reddederse aynı hata her turda
+            # tekrarlanır, deneme sayacı dolar ve uyarı HİÇ gitmezdi. Klavye
+            # kurulamazsa ya da klavyeli gönderim hata verirse aynı metin bir
+            # kez klavyesiz denenir. 429 bunun dışında: hız sınırı klavyeden
+            # değil, tur durmalı.
+            try:
+                await self.bot.send_message(chat_id, metin, parse_mode="Markdown",
+                                            reply_markup=_klavye(klavye))
+                return True
+            except TelegramRetryAfter as e:
+                raise SonraDene(e.retry_after) from e
+            except Exception as e:
+                log.warning("Klavyeli gönderim başarısız (chat=%s), klavyesiz "
+                            "yeniden deneniyor: %s", chat_id, e)
         try:
             await self.bot.send_message(chat_id, metin, parse_mode="Markdown")
             return True

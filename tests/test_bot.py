@@ -24,9 +24,14 @@ class SahtePostaci:
     def __init__(self, basarili: bool = True):
         self.basarili = basarili
         self.gonderilenler: list[tuple[str, str]] = []
+        # Gönderilen her mesajın klavyesi (yoksa None), `gonderilenler` ile
+        # aynı sırada.
+        self.klavyeler: list[list[list[dict]] | None] = []
 
-    async def gonder(self, chat_id: str, metin: str) -> bool:
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
         self.gonderilenler.append((chat_id, metin))
+        self.klavyeler.append(klavye)
         return self.basarili
 
 
@@ -164,6 +169,16 @@ def test_callback_verisi_64_bayti_asmaz():
         for dugme in satir:
             assert kartlar.callback_gecerli_mi(dugme["callback_data"])
 
+    # D3 — uyarı klavyesi. Bağlantı düğmesinin geri çağrısı yok (sınır ona
+    # uygulanmaz); geri kalan her düğme sınırın içinde olmalı.
+    uzun_url = "https://magaza.com/" + "x" * 500
+    for satir in kartlar.uyari_klavyesi(999999999, uzun_url):
+        for dugme in satir:
+            if "url" in dugme:
+                assert "callback_data" not in dugme
+                continue
+            assert kartlar.callback_gecerli_mi(dugme["callback_data"])
+
 
 def test_hedef_klavyesi_yuzdelik_kisayollar():
     satirlar = kartlar.hedef_secim_klavyesi(1, 10000)
@@ -188,6 +203,44 @@ def test_duraklat_dugmesi_duruma_gore_degisir():
     assert "Devam" in pasif
 
 
+def test_uyari_klavyesi_magaza_hedef_ve_sustur_dugmelerini_uretir():
+    klavye = kartlar.uyari_klavyesi(7, "https://magaza.com/u")
+    dugmeler = [d for satir in klavye for d in satir]
+    assert {"text": "🛒 Mağazaya git", "url": "https://magaza.com/u"} in dugmeler
+    kodlar = [d["callback_data"] for d in dugmeler if "callback_data" in d]
+    assert kodlar == ["hd:7", "ss:7:7"]
+
+
+def test_uyari_klavyesi_magaza_adresi_yoksa_baglanti_dugmesi_yok():
+    klavye = kartlar.uyari_klavyesi(7, None)
+    dugmeler = [d for satir in klavye for d in satir]
+    assert not any("url" in d for d in dugmeler)
+    assert [d["callback_data"] for d in dugmeler] == ["hd:7", "ss:7:7"]
+
+
+def test_uyari_klavyesi_urun_kartiyla_ayni_kodlari_kullanir():
+    """Yeni geri çağrı kodu açılmaz: uyarıdaki hedef/sustur düğmeleri ürün
+    kartındakilerin AYNISI, aynı işleyiciye düşer."""
+    kart = {d["callback_data"] for s in kartlar.urun_klavyesi(7, True) for d in s}
+    uyari = {d["callback_data"] for s in kartlar.uyari_klavyesi(7, "https://m.com")
+             for d in s if "callback_data" in d}
+    assert uyari <= kart
+
+
+def test_aiogram_klavyesi_baglanti_dugmesini_tasir():
+    """`_klavye` bağlantı düğmesini `url` ile, geri çağrıyı `callback_data`
+    ile kurar — birini öbürüne çevirmez."""
+    from keepmoney.bot.uygulama import _klavye
+
+    nesne = _klavye(kartlar.uyari_klavyesi(7, "https://magaza.com/u"))
+    baglanti = nesne.inline_keyboard[0][0]
+    assert baglanti.url == "https://magaza.com/u"
+    assert baglanti.callback_data is None
+    hedef = nesne.inline_keyboard[1][0]
+    assert hedef.callback_data == "hd:7"
+    assert hedef.url is None
+
+
 def test_callback_coz():
     assert kartlar.callback_coz("hs:12:45000") == ("hs", ["12", "45000"])
 
@@ -208,6 +261,234 @@ async def test_bekleyen_uyari_gonderilir(db):
     assert postaci.gonderilenler[0][0] == "12345"
     assert "🎯 Ürün" in postaci.gonderilenler[0][1]
     assert db.query(Alert).one().telegram_gonderildi is True
+
+
+# ── D3: uyarının altında mağaza / hedef / sustur düğmeleri ──────────
+
+def _kaynak(db, urun_, url, fiyat, durum="OK"):
+    from keepmoney.models import Source
+
+    db.add(Source(product_id=urun_.id, url=url, host="magaza.com",
+                  son_fiyat=fiyat, durum=durum))
+    db.commit()
+
+
+def _izlemeli_uyari(db, tur="HEDEF"):
+    w = izleme(db, urun(db, ad="Telefon"), hedef=40000)
+    a = Alert(user_id=w.user_id, watch_id=w.id, tur=tur, baslik="🎯 Telefon",
+              mesaj="39.000 TL — hedefin altında")
+    db.add(a)
+    db.commit()
+    return w, a
+
+
+@pytest.mark.asyncio
+async def test_izlemeli_hedef_uyarisi_klavyeyle_gider(db):
+    w, _ = _izlemeli_uyari(db)
+    _kaynak(db, w.product, "https://magaza.com/pahali", 41000)
+    _kaynak(db, w.product, "https://magaza.com/ucuz", 39000)
+    izleme_id = w.id
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+
+    klavye = postaci.klavyeler[0]
+    assert klavye is not None
+    dugmeler = [d for satir in klavye for d in satir]
+    # Adres, web/CLI'daki "Mağazaya git" ile aynı kaynaktan: en ucuz kaynak.
+    assert [d["url"] for d in dugmeler if "url" in d] == ["https://magaza.com/ucuz"]
+    kodlar = [d["callback_data"] for d in dugmeler if "callback_data" in d]
+    assert kodlar == [f"hd:{izleme_id}", f"ss:{izleme_id}:7"]
+    # Metin klavyeden etkilenmez.
+    assert "Telefon" in postaci.gonderilenler[0][1]
+
+
+@pytest.mark.asyncio
+async def test_magaza_adresi_yoksa_baglanti_dugmesi_cikmaz(db):
+    """Alınabilir kaynak yok → `url` düğmesi yok, hedef/sustur yine var."""
+    w, _ = _izlemeli_uyari(db)
+    _kaynak(db, w.product, "https://magaza.com/tukendi", 30000, durum="STOKTA_YOK")
+    izleme_id = w.id
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+
+    dugmeler = [d for satir in postaci.klavyeler[0] for d in satir]
+    assert not any("url" in d for d in dugmeler)
+    assert [d["callback_data"] for d in dugmeler] == [f"hd:{izleme_id}",
+                                                      f"ss:{izleme_id}:7"]
+
+
+@pytest.mark.asyncio
+async def test_izlemesi_silinmis_uyari_dugmesiz_gider(db):
+    w, a = _izlemeli_uyari(db)
+    uyari_id = a.id
+    db.delete(w)
+    db.commit()
+    db.expire_all()
+    assert db.get(Alert, uyari_id).watch is None
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert postaci.klavyeler == [None]
+    assert "Telefon" in postaci.gonderilenler[0][1]
+
+
+@pytest.mark.asyncio
+async def test_izlemesiz_set_uyarisi_dugmesiz_gider(db):
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="1")
+    db.add(u)
+    db.commit()
+    db.add(Alert(user_id=u.id, watch_id=None, tur="SET_HEDEF",
+                 baslik="Set", mesaj="Bütçenin altında"))
+    db.commit()
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert postaci.klavyeler == [None]
+
+
+@pytest.mark.asyncio
+async def test_aiogram_postacisi_klavyeyi_yalnizca_verilince_ekler():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    class KaydedenBot:
+        def __init__(self):
+            self.cagrilar = []
+
+        async def send_message(self, chat_id, metin, **kw):
+            self.cagrilar.append(kw)
+
+    bot = KaydedenBot()
+    postaci = AiogramPostaci(bot)
+    assert await postaci.gonder("1", "metin") is True
+    assert await postaci.gonder("1", "metin",
+                                klavye=kartlar.uyari_klavyesi(7, "https://m.com/u"))
+
+    assert bot.cagrilar[0] == {"parse_mode": "Markdown"}
+    markup = bot.cagrilar[1]["reply_markup"]
+    assert markup.inline_keyboard[0][0].url == "https://m.com/u"
+    assert markup.inline_keyboard[1][1].callback_data == "ss:7:7"
+
+
+class _HataliBot:
+    """Sıradaki her `send_message` çağrısında listedeki sonucu verir:
+    None = başarılı, "400" = TelegramBadRequest, "429" = TelegramRetryAfter."""
+
+    def __init__(self, *sonuclar):
+        self.sonuclar = list(sonuclar)
+        self.cagrilar = []
+
+    async def send_message(self, chat_id, metin, **kw):
+        from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+        from aiogram.methods import SendMessage
+
+        self.cagrilar.append(kw)
+        sonuc = self.sonuclar.pop(0)
+        yontem = SendMessage(chat_id=chat_id, text=metin)
+        if sonuc == "400":
+            raise TelegramBadRequest(method=yontem, message="Bad Request: wrong url")
+        if sonuc == "429":
+            raise TelegramRetryAfter(method=yontem, message="Too Many Requests",
+                                     retry_after=7)
+
+
+_UYARI_KLAVYESI = kartlar.uyari_klavyesi(7, "https://m.com/u")
+
+
+@pytest.mark.asyncio
+async def test_klavye_reddedilirse_ayni_metin_klavyesiz_gider():
+    """Telegram klavyeyi reddederse (400) uyarı yine gitsin:
+    aynı metin bir kez klavyesiz denenir."""
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", None)
+    assert await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI) is True
+    assert len(bot.cagrilar) == 2
+    assert "reply_markup" in bot.cagrilar[0]
+    assert bot.cagrilar[1] == {"parse_mode": "Markdown"}
+
+
+@pytest.mark.asyncio
+async def test_klavyeli_ve_klavyesiz_gonderim_basarisizsa_false():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", "400")
+    assert await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI) is False
+    assert len(bot.cagrilar) == 2
+
+
+@pytest.mark.asyncio
+async def test_klavyeli_gonderimde_429_ikinci_deneme_yapmaz():
+    from keepmoney.bot.gonderici import SonraDene
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("429", None)
+    with pytest.raises(SonraDene) as hata:
+        await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI)
+    assert hata.value.bekle_sn == 7
+    assert len(bot.cagrilar) == 1
+
+
+@pytest.mark.asyncio
+async def test_klavyesiz_ikinci_denemede_429_sonra_dene_yukseltir():
+    from keepmoney.bot.gonderici import SonraDene
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", "429")
+    with pytest.raises(SonraDene):
+        await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI)
+    assert len(bot.cagrilar) == 2
+
+
+@pytest.mark.asyncio
+async def test_klavyesiz_gonderim_hatasinda_ikinci_deneme_yok():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", None)
+    assert await AiogramPostaci(bot).gonder("1", "metin") is False
+    assert len(bot.cagrilar) == 1
+
+
+@pytest.mark.asyncio
+async def test_klavyesiz_uyari_eski_postaciyla_calisir(db):
+    """Klavye parametresi bilmeyen postacı: düğmesiz uyarı ona
+    `gonder(chat_id, metin)` olarak gider, kırılmaz."""
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="1")
+    db.add(u)
+    db.commit()
+    db.add(Alert(user_id=u.id, tur="DIP", baslik="b", mesaj="m"))
+    db.commit()
+
+    class EskiPostaci:
+        def __init__(self):
+            self.gonderilenler = []
+
+        async def gonder(self, chat_id, metin):
+            self.gonderilenler.append((chat_id, metin))
+            return True
+
+    postaci = EskiPostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert len(postaci.gonderilenler) == 1
+
+
+@pytest.mark.asyncio
+async def test_klavye_kurulamazsa_uyari_duz_metin_gider(db, monkeypatch):
+    """Düğmeler süs: mağaza adresi çözülürken hata çıkarsa uyarı yine gider,
+    deneme sayacı yanmaz."""
+    from keepmoney.servisler import uyari as uyari_svc
+
+    _izlemeli_uyari(db)
+
+    def patla(_):
+        raise RuntimeError("bozuk ortaklık kuralı")
+
+    monkeypatch.setattr(uyari_svc, "magaza_url", patla)
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert postaci.klavyeler == [None]
+    assert db.query(Alert).one().telegram_deneme == 0
 
 
 @pytest.mark.asyncio
@@ -710,7 +991,8 @@ class _SecmeliPostaci:
         self.basarisiz_chat = basarisiz_chat
         self.gonderilenler: list[tuple[str, str]] = []
 
-    async def gonder(self, chat_id: str, metin: str) -> bool:
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
         if chat_id == self.basarisiz_chat:
             return False
         self.gonderilenler.append((chat_id, metin))
@@ -1117,7 +1399,8 @@ class _IkincideCokenPostaci:
     def __init__(self):
         self.gonderilenler: list[tuple[str, str]] = []
 
-    async def gonder(self, chat_id: str, metin: str) -> bool:
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
         if self.gonderilenler:
             raise _Coktu
         self.gonderilenler.append((chat_id, metin))
@@ -1283,7 +1566,7 @@ async def test_iki_oturum_ayni_uyariyi_yalnizca_bir_kez_gonderir(iki_oturum, mot
     b_sonucu = {}
 
     class AraydaBTuruKosanPostaci(SahtePostaci):
-        async def gonder(self, chat_id, metin):
+        async def gonder(self, chat_id, metin, klavye=None):
             b_sonucu["gonderilen"] = await bekleyenleri_gonder(db_b, postaci_b)
             return await super().gonder(chat_id, metin)
 
@@ -1334,7 +1617,7 @@ async def test_hiz_sinirinda_kira_birakilir_sayac_artmaz(iki_oturum, motor):
     uyari_id = _bekleyen_uyari(db_a)
 
     class SinirliPostaci:
-        async def gonder(self, chat_id, metin):
+        async def gonder(self, chat_id, metin, klavye=None):
             raise SonraDene(3)
 
     assert await bekleyenleri_gonder(db_a, SinirliPostaci()) == 0
