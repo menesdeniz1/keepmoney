@@ -450,8 +450,9 @@ class KarsilastirmaYaniti(BaseModel):
 
 # BACKLOG G2: `?tur=` süzgeci — `Literal` olarak tiplemek FastAPI'ye
 # geçersiz değerde OTOMATİK 422 döndürtür, elle bir if/raise gerekmez
-# (bkz. models.py::Alert.tur'daki AYNI altı değer).
-UyariTuru = Literal["HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM", "SET_HEDEF", "KAYNAK_BOZUK"]
+# (bkz. models.py::Alert.tur'daki AYNI yedi değer).
+UyariTuru = Literal["HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM", "SET_HEDEF", "KAYNAK_BOZUK",
+                    "ALIM_SONRASI"]
 
 
 class UyariYaniti(BaseModel):

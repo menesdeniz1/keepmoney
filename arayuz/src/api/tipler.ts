@@ -15,6 +15,7 @@ export type UyariTuru =
   | 'SAHTE_INDIRIM'
   | 'SET_HEDEF'
   | 'KAYNAK_BOZUK'
+  | 'ALIM_SONRASI'
 
 export interface Kullanici {
   id: number

@@ -259,10 +259,13 @@ def k_aldim(db: Session, a) -> tuple[object, str]:
     fiyat = _fiyat_coz(a.fiyat) if a.fiyat is not None else None
     w = izleme_svc.aldim(db, k, a.izleme_id, fiyat)
     veri = _izleme_yaniti(w)
+    from .worker import ALIM_SONRASI_GUN  # gün sayısı tek yerde (worker)
     return veri, "\n".join([
         f"#{veri['id']} {veri['urun']['ad']}: {_alindi_metni(veri)}",
         ("Not: bu izlemeye artık fiyat uyarısı gitmez; set toplamına ödenen "
-         f"fiyatla girer. Geri almak için: vazgec {veri['id']}")])
+         f"fiyatla girer. Geri almak için: vazgec {veri['id']}"),
+        (f"Fiyat {ALIM_SONRASI_GUN} gün içinde ödediğinin altına inerse bir "
+         f"kez haber verilir; istemiyorsan: duraklat {veri['id']}")])
 
 
 def k_vazgec(db: Session, a) -> tuple[object, str]:
