@@ -1,6 +1,6 @@
 # Yol Haritası — kişisel kullanım
 
-*3 Aralık 2026 · **onay bekliyor** · önceki sürüm:
+*3 Aralık 2026 · **onaylandı (3 Aralık 2026)** · önceki sürüm:
 `YOL_HARITASI.yedek-2026-12-03.md`*
 
 Rakamlar 3 Aralık 2026'da veritabanından ve koddan ölçüldü. Öneriler üç
@@ -124,7 +124,7 @@ Kod gerektirmez; sistemi ilk günden çalışır hâle getiren kısım budur.
 | H3 | Okuma düzeni: her Claude oturumunun başında odak seti bir kez taransın mı? Bugünkü kural "yalnızca istendiğinde" | Evet; `CLAUDE.md`'ye yazılır. Okuma gününü artırmanın en ucuz yolu |
 | H4 | Web oturumu 7 günde düşüyor (`keepmoney/ayarlar.py:39`) | `.env`'e `KEEPMONEY_JWT_OMUR_DK=43200` (30 gün); sahibi yazar |
 | H5 | Aktif bakılmayan 31 izleme | Taranmaya devam etsin. A2'den sonra odak öne geçtiği için yük olmuyor; duraklatmak geçmiş birikimini durdurur |
-| H6 | CI'da zorunlu kontrol listesinin değişmesi (bkz. C2) | Evet |
+| H6 | CI'da zorunlu kontrol listesinin değişmesi (bkz. C2) | Evet — **onaylandı ve uygulandı (3 Aralık 2026)** |
 
 H1 ve H3 onaylanır onaylanmaz uygulanır; her oturumda `tara --izleme 36 … 44`
 (A2'den sonra `tara --set`).
@@ -276,13 +276,18 @@ söylemiyor.
 **Kapsam dışı:** bayat fiyatın "hedefte / fırsat / set toplamı" iddiasını
 bastırmak (F3).
 
-**Bitti ölçütü**
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
 
-- [ ] 29 numaralı izleme web'de, CLI'da ve botta fiyatının Ağustos'tan kaldığını
-      söylüyor
-- [ ] Bugün okunan üründe ek metin yok
-- [ ] Liste ucunun sorgu sayısı en çok bir artıyor (sayaçlı test)
-- [ ] Panel satırı worker iki gün kapalıyken bunu söylüyor
+- [x] 29 numaralı izleme web'de, CLI'da ve botta fiyatının Ağustos'tan kaldığını
+      söylüyor (gerçek veride CLI: "102 gün önceki fiyat, 23.08.2026"; web ve
+      bot aynı servis alanını okuyor, testlerle doğrulandı)
+- [x] Bugün okunan üründe ek metin yok
+- [x] Liste ucunun sorgu sayısı en çok bir artıyor (sayaçlı test)
+- [x] Panel satırı worker iki gün kapalıyken bunu söylüyor
+
+Ek olarak: bayat ürün sayacı (`zamanlayici`, `/api/sistem/ozet`) artık yalnızca
+aktif izlemesi olan ürünü sayıyor (A2'deki "bilinen sınır" kapandı); tanım
+`servisler/urun.py::bayat_urun_sayisi`.
 
 #### B2 — Karşılaştırma tablosu *(K)* · soru 3 · bağımlılık: B1
 
@@ -304,12 +309,13 @@ sayfasında ve bot kartında.
 **Dosyalar:** `keepmoney/servisler/setler.py` · `keepmoney/cli.py` ·
 `tests/test_setler.py` (yeni) · `tests/test_cli.py` · `CLAUDE.md`
 
-**Bitti ölçütü**
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026; ilk üçü gerçek veride denendi)
 
-- [ ] `karsilastir 2` dokuz adayı tek tabloda gösteriyor
-- [ ] 40 numarada "2. satıcı %18 pahalı" görünüyor
-- [ ] Fiyatı olmayan üye (43) tabloda sebebiyle duruyor, sıralamayı bozmuyor
-- [ ] Başkasının seti dönmüyor
+- [x] `karsilastir 2` dokuz adayı tek tabloda gösteriyor
+- [x] 40 numarada "2. satıcı %18 pahalı" görünüyor
+- [x] Fiyatı olmayan üye (43) tabloda sebebiyle duruyor ("bot duvarı"),
+      sıralamayı bozmuyor
+- [x] Başkasının seti dönmüyor
 
 #### B3 — Aynı tablo web'de *(K–O, isteğe bağlı)* · soru 3 · bağımlılık: B2
 
@@ -330,8 +336,8 @@ olduğu için doğrulamak mümkün değil.
 **Yapılacak:** `eposta_gonderimi === false` iken uyarı ve düğme gizlenir
 (yapılandırma zaten çekiliyor). Yeni ayar yok.
 
-**Bitti ölçütü:** [ ] SMTP'siz kurulumda uyarı yok · [ ] SMTP'li kurulumda
-bugünkü gibi görünüyor (vitest).
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] SMTP'siz kurulumda
+uyarı yok · [x] SMTP'li kurulumda bugünkü gibi görünüyor (vitest).
 
 #### C2 — Geliştirme döngüsünü hafiflet *(K)* · soru 4 · karar: H6
 
@@ -353,8 +359,10 @@ ve `yigin` sahibinin kullanmadığı yığını sınıyor. Tam yerel koşu ~6 da
 **Dosyalar:** `.github/workflows/ci.yml` · `.github/dependabot.yml` ·
 `CLAUDE.md` · dal koruma ayarı
 
-**Bitti ölçütü:** [ ] bir PR'da 5 iş koşuyor ve birleşebiliyor · [ ] `main`'e
-push'ta 8 iş koşuyor · [ ] hızlı koşu komutu 2 dakikanın altında.
+**Bitti ölçütü:** [x] bir PR'da 5 iş koşuyor ve birleşebiliyor · [x] `main`'e
+push'ta 8 iş koşuyor · [ ] hızlı koşu komutu 2 dakikanın altında — **açık:**
+3 Aralık 2026 ölçümü 2 dk 28 sn (1459 test; 39 saniyelik tek test
+düzeltilmeden önce 3 dk 07 sn). Kalan süre tek bir teste değil pakete yayılı.
 
 #### C3 — Belgeleri gerçeğe çek *(K)* · soru 4
 
@@ -362,8 +370,10 @@ push'ta 8 iş koşuyor · [ ] hızlı koşu komutu 2 dakikanın altında.
 "sıradaki iş" bu yol haritasını göstermiyor. `CLAUDE.md`'ye yeni komutlar ve
 (H3 onaylanırsa) oturum başı tarama kuralı girer.
 
-**Bitti ölçütü:** [ ] DEVIR §2 ve §4 bu belgeyle çelişmiyor · [ ] `CLAUDE.md`
-komut listesi `cli.py` ayrıştırıcısıyla aynı.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] DEVIR §2 ve §4 bu belgeyle
+çelişmiyor · [x] `CLAUDE.md` komut listesi `cli.py` ayrıştırıcısıyla aynı
+(eksik olan `sil` eklendi). H3 onaylanmadığı için oturum başı tarama kuralı
+yazılmadı.
 
 ### Aşama 4 — İlk sinyalden önce
 
@@ -509,5 +519,8 @@ Her birinde bu belge gözden geçirilir; gerekirse sıra değişir.
 Onaylanan şey: Aşama 1–3'ün bu sırayla yapılması, Aşama 4–6'nın
 tetikleyicileriyle beklemesi, §7 ve §8'deki listeler.
 
-Ayrıca cevap bekleyenler: **H1–H6** (Aşama 0) ve **B3**'ün yapılıp
-yapılmayacağı. Onaydan sonra ilk iş A1'dir.
+**Sahibi 3 Aralık 2026'da onayladı.** H6 da aynı gün onaylandı (zorunlu
+kontrol listesi beş işe indi, bkz. C2).
+
+Hâlâ cevap bekleyenler: **H1–H5** (Aşama 0) ve **B3**'ün yapılıp
+yapılmayacağı.
