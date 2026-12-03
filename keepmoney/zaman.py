@@ -16,7 +16,7 @@ kullan. (Linter DTZ kuralları bunu zorlar.)
 """
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TR = ZoneInfo("Europe/Istanbul")
@@ -63,3 +63,28 @@ def sessiz_saat_mi(baslangic: int, bitis: int, dt: datetime | None = None) -> bo
     if baslangic <= bitis:
         return baslangic <= saat < bitis
     return saat >= baslangic or saat < bitis
+
+
+def sessiz_saat_bitisi(baslangic: int, bitis: int,
+                       simdi: datetime | None = None) -> datetime | None:
+    """İçinde bulunulan sessiz saatin BİTECEĞİ an (naive UTC); sessiz saat
+    dışındaysak None.
+
+    Parametreler `sessiz_saat_mi` ile aynı: saatler Türkiye saatiyle (0-23),
+    `simdi` naive ise UTC kabul edilir, verilmezse şu an. "Sessiz saatte mi"
+    kararı da `sessiz_saat_mi`'ye bırakılır ki iki fonksiyon aynı aralığı
+    görsün (`baslangic == bitis` → hiç sessiz saat yok → None).
+
+    Dönen an `simdi`den SONRAKİ ilk Türkiye `bitis:00`'ıdır: TR 02:00'de 0-8
+    için aynı gün TR 08:00; 23-7 için TR 23:30'da ERTESİ gün TR 07:00. Sınır
+    `sessiz_saat_mi` ile tutarlı: TR 08:00 artık sessiz değildir (None).
+    Türkiye'de yaz/kış saati yok (sabit UTC+3); gün eklemek duvar saatinde
+    yapılır.
+    """
+    tr = tr_saat(simdi) if simdi else tr_simdi()
+    if not sessiz_saat_mi(baslangic, bitis, tr):
+        return None
+    son = tr.replace(hour=bitis, minute=0, second=0, microsecond=0)
+    if son <= tr:
+        son += timedelta(days=1)
+    return son.astimezone(UTC).replace(tzinfo=None)

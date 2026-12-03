@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timedelta
 
 from ..analiz import Baglam
 from ..fiyat import kisa_tl, tl
+from ..zaman import utc_simdi
 
 # Telegram callback_data sınırı. Aşılırsa düğme SESSİZCE çalışmaz.
 CALLBACK_SINIRI = 64
@@ -247,7 +249,29 @@ def _kalin(metin: str) -> str:
     return "\\*".join(f"*{p}*" if p else "" for p in metin.split("*"))
 
 
-def uyari_mesaji(uyari) -> str:
+# Bu kadar saatten ESKİ uyarı iletilirken yaşı metnin başında söylenir.
+# Sessiz saat ertelemesi (TR 00-08) en fazla ~8 saat geciktirir; onu
+# aşan gecikme (worker/bot kapalıydı) "şimdi oldu" gibi okunmamalı.
+GECIKME_SOYLE_SAAT = 12
+
+
+def _yas_oneki(yazilma: datetime | None, simdi: datetime) -> str:
+    """'N saat önce: ' / 'N gün önce: ' ya da (12 saat ve altı) boş metin.
+    Aşağı yuvarlanır. Yalnızca rakam ve harf içerir — Markdown kaçışı
+    gerekmez, yine de tek kaçış yeri kuralına uymak için `_govde`den geçer."""
+    if yazilma is None:
+        return ""
+    yas = simdi - yazilma
+    if yas <= timedelta(hours=GECIKME_SOYLE_SAAT):
+        return ""
+    if yas < timedelta(hours=24):
+        metin = f"{int(yas.total_seconds() // 3600)} saat önce:"
+    else:
+        metin = f"{yas.days} gün önce:"
+    return _govde(metin) + " "
+
+
+def uyari_mesaji(uyari, simdi: datetime | None = None) -> str:
     """Uyarı kaydını Telegram mesajına çevirir.
 
     Metnin kendisi zaten `analiz.yorum()` ile üretilmişti — burada yalnızca
@@ -257,8 +281,14 @@ def uyari_mesaji(uyari) -> str:
     Başlık ve gövde kazınmış ürün/satıcı adını ve kullanıcının set adını HAM
     taşır; mesaj `parse_mode="Markdown"` ile gider. Kaçış YALNIZCA burada:
     veritabanındaki metin web'de ham gösterildiği için ona dokunulmaz.
+
+    DÜRÜST GECİKME: uyarı yazıldıktan `GECIKME_SOYLE_SAAT`ten fazla sonra
+    iletiliyorsa metin yaşıyla başlar ("3 gün önce: *başlık*"). `simdi`
+    naive UTC'dir (test için verilebilir), varsayılan `utc_simdi()`.
     """
-    return f"{_kalin(uyari.baslik)}\n{_govde(uyari.mesaj)}"
+    onek = _yas_oneki(getattr(uyari, "created_at", None),
+                      simdi if simdi is not None else utc_simdi())
+    return f"{onek}{_kalin(uyari.baslik)}\n{_govde(uyari.mesaj)}"
 
 
 def callback_gecerli_mi(veri: str) -> bool:

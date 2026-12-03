@@ -1,6 +1,8 @@
 """Bot testleri — mesaj kurucular ve uyarı gönderici, gerçek ağ olmadan."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -1323,3 +1325,142 @@ async def test_suresi_dolmamis_sahiplenmedeki_uyari_gonderilmez(iki_oturum, moto
     assert await bekleyenleri_gonder(db_a, postaci) == 0
     assert postaci.gonderilenler == []
     assert _uyari_durumu(motor, uyari_id) == (False, 0, baskasinin)
+
+
+# ─────────────── iletim ertelemesi ve dürüst gecikme (A3) ───────────────
+# Sessiz saat uyarının YAZILMASINI değil İLETİMİNİ yönetir: worker uyarıyı
+# `iletim_sonrasi` dolu yazar, gönderici o an gelene kadar seçmez. Saat
+# `gonderici.utc_simdi` yamalanarak sabitlenir (07:59 / 08:00 sınırı).
+
+# TR 08:00 = UTC 05:00 (Türkiye sabit UTC+3)
+_SABAH_TR_0800 = datetime(2026, 12, 3, 5, 0)
+
+
+def _saati_sabitle(monkeypatch, an: datetime) -> None:
+    from keepmoney.bot import gonderici
+    monkeypatch.setattr(gonderici, "utc_simdi", lambda: an)
+
+
+def _ertelenmis_uyari(db, iletim_sonrasi, created_at=None, baslik="b",
+                      chat_id="321") -> int:
+    u = db.query(User).filter(User.telegram_chat_id == chat_id).first()
+    if u is None:
+        u = User(email=f"{chat_id}@o.com", password_hash="x",
+                 telegram_chat_id=chat_id)
+        db.add(u)
+        db.commit()
+    a = Alert(user_id=u.id, tur="DIP", baslik=baslik, mesaj="m",
+              iletim_sonrasi=iletim_sonrasi,
+              created_at=created_at or _SABAH_TR_0800 - timedelta(hours=6))
+    db.add(a)
+    db.commit()
+    return a.id
+
+
+async def test_iletim_zamani_gelmemis_uyari_iletilmez_ve_dokunulmaz(
+        db, motor, monkeypatch):
+    uyari_id = _ertelenmis_uyari(db, _SABAH_TR_0800)
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(hours=3))
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert postaci.gonderilenler == []
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None), \
+        "ertelenmiş uyarının bayrağı, sayacı ya da kirası değişti"
+
+
+async def test_iletim_sinirin_bir_dakika_oncesinde_hayir_tam_sinirda_evet(
+        db, motor, monkeypatch):
+    """07:59 hayır / 08:00 evet: karşılaştırma `<= şimdi`."""
+    uyari_id = _ertelenmis_uyari(db, _SABAH_TR_0800)
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(minutes=1))
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert _uyari_durumu(motor, uyari_id) == (False, 0, None)
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert len(postaci.gonderilenler) == 1
+    assert _uyari_durumu(motor, uyari_id) == (True, 0, None)
+
+
+async def test_iletim_sonrasi_null_ise_hemen_iletilir(db, monkeypatch):
+    _ertelenmis_uyari(db, None)
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(hours=5))
+    assert await bekleyenleri_gonder(db, SahtePostaci()) == 1
+
+
+async def test_zamani_gelmemis_eski_uyari_yeni_uyarinin_onunu_kesmez(
+        db, monkeypatch):
+    """Sorgu `created_at` sıralı ve `limit`li: ertelenmiş eski uyarı
+    seçilip atlansaydı `limit=1`de yeni uyarı hiç gönderilmezdi."""
+    simdi = _SABAH_TR_0800 - timedelta(hours=2)
+    _ertelenmis_uyari(db, _SABAH_TR_0800, baslik="eski-ertelenmis",
+                      created_at=simdi - timedelta(hours=1))
+    _ertelenmis_uyari(db, None, baslik="yeni-hemen",
+                      created_at=simdi - timedelta(minutes=1))
+    _saati_sabitle(monkeypatch, simdi)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci, limit=1) == 1
+    assert "yeni-hemen" in postaci.gonderilenler[0][1]
+    # Ertelenmiş olan hâlâ bekliyor
+    assert db.query(Alert).filter(Alert.baslik == "eski-ertelenmis").one(
+        ).telegram_gonderildi is False
+
+
+async def test_ertelenmis_uyarinin_gecikmesi_metne_yansir(db, monkeypatch):
+    """Gönderici yaş önekini İLETİM anına göre hesaplar."""
+    yazilma = _SABAH_TR_0800 - timedelta(days=3, hours=2)
+    _ertelenmis_uyari(db, None, created_at=yazilma, baslik="🎯 Ürün")
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert postaci.gonderilenler[0][1] == "3 gün önce: *🎯 Ürün*\nm"
+
+
+class _YasliUyari(_SahteUyari):
+    def __init__(self, baslik: str, mesaj: str, created_at):
+        super().__init__(baslik, mesaj)
+        self.created_at = created_at
+
+
+@pytest.mark.parametrize("yas, onek", [
+    (timedelta(hours=12, minutes=1), "12 saat önce: "),
+    (timedelta(hours=13, minutes=59), "13 saat önce: "),
+    (timedelta(hours=23, minutes=59), "23 saat önce: "),
+    (timedelta(hours=24), "1 gün önce: "),
+    (timedelta(days=3, hours=23), "3 gün önce: "),
+])
+def test_on_iki_saatten_eski_uyari_yasla_baslar(yas, onek):
+    simdi = datetime(2026, 12, 3, 9, 0)
+    metin = kartlar.uyari_mesaji(
+        _YasliUyari("🎯 Ürün", "45.000 TL", simdi - yas), simdi=simdi)
+    assert metin == f"{onek}*🎯 Ürün*\n45.000 TL"
+
+
+@pytest.mark.parametrize("yas", [timedelta(0), timedelta(hours=8),
+                                 timedelta(hours=12)])
+def test_on_iki_saat_ve_alti_metin_aynen(yas):
+    simdi = datetime(2026, 12, 3, 9, 0)
+    metin = kartlar.uyari_mesaji(
+        _YasliUyari("🎯 Ürün", "45.000 TL", simdi - yas), simdi=simdi)
+    assert metin == "*🎯 Ürün*\n45.000 TL"
+
+
+def test_yas_oneki_markdowni_bozmaz():
+    simdi = datetime(2026, 12, 3, 9, 0)
+    metin = kartlar.uyari_mesaji(
+        _YasliUyari(_KOTU_BASLIK, _KOTU_MESAJ, simdi - timedelta(days=2)),
+        simdi=simdi)
+
+    duz, varliklar = _telegram_md1_coz(metin)   # ayrıştırma hatası = kırmızı
+
+    assert not [v for v in varliklar if v[0] in ("baglanti", "italik", "kod")]
+    ilk, govde = duz.split("\n", 1)
+    assert ilk == "2 gün önce: " + _KOTU_BASLIK
+    assert govde == _KOTU_MESAJ
+    kalin = "".join(v[1] for v in varliklar if v[0] == "kalin")
+    assert kalin == _KOTU_BASLIK.replace("*", ""), "önek kalına karışmamalı"

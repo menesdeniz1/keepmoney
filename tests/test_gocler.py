@@ -67,6 +67,10 @@ PARA_ONDALIK = "8f3a6c2d1e95"
 # önleyen süreli sahiplenme.
 UYARI_KIRASI = "b6d1f4a8c3e2"
 
+# `alerts.iletim_sonrasi` — sessiz saat iletimi erteler (A3). Bir öncesi
+# UYARI_KIRASI.
+ILETIM_ERTELEMESI = "d8a4e2c6f1b7"
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -777,4 +781,45 @@ def test_uyari_kirasi_gocu_sutunu_ekler_bekleyen_uyarilara_dokunmaz(gecici_verit
 
     assert "gonderim_kira_bitis" not in _sutunlar(motor, "alerts")
     assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    motor.dispose()
+
+
+def test_iletim_ertelemesi_gocu_sutunu_ekler_bekleyen_uyarilara_dokunmaz(
+        gecici_veritabani):
+    """Göç sonrası mevcut uyarılar ertelenmemiş (NULL = hemen) olmalı; ne
+    bayrak ne sayaç ne kira değişmeli. Geri alma tabloyu yeniden kurmadan
+    sütunu düşürmeli (bağlı `watches` satırı ve uyarılar durur)."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, UYARI_KIRASI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE alerts SET telegram_deneme = 2, telegram_gonderildi = 0, "
+            "gonderim_kira_bitis = '2026-12-03 10:00:00'"))
+    once = _urun_satirlari(motor)
+    sema_once = _sema(motor)
+
+    command.upgrade(cfg, ILETIM_ERTELEMESI)
+
+    assert "iletim_sonrasi" in _sutunlar(motor, "alerts")
+    with motor.begin() as b:
+        assert b.execute(sa.text(
+            "SELECT telegram_gonderildi, telegram_deneme, gonderim_kira_bitis, "
+            "iletim_sonrasi FROM alerts")).one() == (
+                0, 2, "2026-12-03 10:00:00", None)
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+
+    command.downgrade(cfg, UYARI_KIRASI)
+
+    assert "iletim_sonrasi" not in _sutunlar(motor, "alerts")
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    with motor.begin() as b:
+        assert b.execute(sa.text(
+            "SELECT telegram_gonderildi, telegram_deneme, gonderim_kira_bitis "
+            "FROM alerts")).one() == (0, 2, "2026-12-03 10:00:00")
+    # Yerel DROP COLUMN: şema iki yönden sonra göç öncesiyle aynı (batch
+    # tabloyu yeniden kursaydı CREATE metni değişirdi).
+    assert _sema(motor) == sema_once
     motor.dispose()

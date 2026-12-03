@@ -460,6 +460,12 @@ class Alert(Base):
     # süre"ye çekilir; başarıda da başarısızlıkta da hemen NULL olur. Süreç
     # gönderim sırasında çökerse süre dolunca uyarıyı başka bir süreç alır.
     gonderim_kira_bitis = Column(DateTime, nullable=True)
+    # İLETİM ERTELEMESİ — bu andan ÖNCE Telegram'a iletilmez; NULL = hemen.
+    # Sessiz saat uyarının YAZILMASINI değil İLETİMİNİ yönetir: gece oluşan
+    # olay kaydedilir (web'de görünür), Telegram'a sabah gider. Eskiden
+    # sessiz saatte uyarı hiç yazılmıyordu; worker sabah açık değilse olay
+    # kayboluyordu. Diğer zaman sütunları gibi naive UTC.
+    iletim_sonrasi = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_simdi, index=True)
 
     user = relationship("User", back_populates="alerts")
