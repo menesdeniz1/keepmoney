@@ -41,7 +41,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from . import semalar
-from .bot.kartlar import _kirp
 from .fiyat import parse_tl, tl
 from .models import Product, Source, User, Watch
 from .servisler import izleme as izleme_svc
@@ -293,17 +292,20 @@ def k_setler(db: Session, a) -> tuple[object, str]:
     return veri, "\n".join(satirlar) or "Set yok."
 
 
-# Kaynak durum kodunun (`Source.durum`) karşılaştırma tablosundaki insan dili.
-# Python tarafında bu kodların başka bir Türkçe karşılığı yok; arayüzdeki
-# `arayuz/src/yardimcilar/kaynakDurumu.ts` kendi metinlerini kullanıyor.
+# Web ile aynı metinler: arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI.
 _FIYAT_YOK_METNI = {
+    "ENGELLI": "bot duvarı",
+    "OLU": "ölü link",
+    "HATA": "okuma hatası",
+    "BEKLEMEDE": "bekliyor",
     "STOKTA_YOK": "stokta yok",
-    "ENGELLI": "mağaza engelliyor",
-    "HATA": "okunamıyor",
-    "OLU": "sayfa yok",
-    "BEKLEMEDE": "henüz okunmadı",
 }
 _KARSILASTIRMA_AD_UZUNLUGU = 60
+
+
+def _kisalt(metin: str, uzunluk: int) -> str:
+    """Terminal satırı için ad kısaltma (sonda "…")."""
+    return metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
 
 
 def _durum_metni(kod: str | None) -> str:
@@ -321,7 +323,7 @@ def _karsilastirma_satiri(r: dict) -> str:
     `set_svc.karsilastir` çıktısından biçimlenir."""
     isaret = ("  (duraklatıldı)" if not r["aktif"] else "") + \
              ("  (kilitli)" if r["kilitli"] else "")
-    bas = f"#{r['izleme_id']}  {_kirp(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
+    bas = f"#{r['izleme_id']}  {_kisalt(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
 
     if r["fiyat"] is not None:
         parcalar = [f"{tl(r['fiyat'])}{_fiyat_yasi(r)}"]
@@ -330,7 +332,8 @@ def _karsilastirma_satiri(r: dict) -> str:
     if r["satici_sayisi"]:
         pazar = f"{r['satici_sayisi']} satıcı"
         fark = r["ikinci_fark_yuzde"]
-        if fark is not None and fark > 0:
+        # Yuvarlanmış fark ≥ 1: "%0 pahalı" bilgi taşımaz.
+        if fark is not None and round(fark) >= 1:
             pazar += f", 2. satıcı %{round(fark)} pahalı"
         parcalar.append(pazar)
     if r["hedef_fiyat"] is not None:

@@ -711,6 +711,56 @@ def test_karsilastir_ikinci_satici_pahali_ifadesi(fabrika, db, capsys):
     assert "2 satıcı" in out and out.count("pahalı") == 1   # fark 0: ifade yok
 
 
+def test_karsilastir_kucuk_ikinci_satici_farki(fabrika, db, capsys):
+    """Yuvarlanmış fark ≥ 1 iken yazılır: %0,4 → ifade yok, %0,6 → "%1"."""
+    u = kullanici(db)
+    az = _aday(db, u, fiyat=10000, satici_sayisi=3, ikinci_fiyat=10040, ad="Az")
+    bir = _aday(db, u, fiyat=11000, satici_sayisi=3, ikinci_fiyat=11066, ad="Bir")
+    s = _set_kur(db, u, az, bir)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+    satirlar = out.splitlines()
+    az_detay = satirlar[satirlar.index(f"#{az.id}  Az") + 1]
+    bir_detay = satirlar[satirlar.index(f"#{bir.id}  Bir") + 1]
+
+    assert "3 satıcı" in az_detay and "pahalı" not in az_detay
+    assert "3 satıcı, 2. satıcı %1 pahalı" in bir_detay
+
+
+def test_karsilastir_durum_metinleri_web_ile_ayni(fabrika, db, capsys):
+    """Metinler arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI ile aynı;
+    bilinmeyen kod ham yazılır."""
+    u = kullanici(db)
+    beklenen = {"ENGELLI": "bot duvarı", "OLU": "ölü link", "HATA": "okuma hatası",
+                "BEKLEMEDE": "bekliyor", "STOKTA_YOK": "stokta yok",
+                "YENI_KOD": "YENI_KOD"}
+    uyeler = {kod: _aday(db, u, fiyat=None, durum=kod, ad=kod) for kod in beklenen}
+    fiyatli = _aday(db, u, fiyat=5000, durum="HATA", ad="Fiyatlı")
+    s = _set_kur(db, u, fiyatli, *uyeler.values())
+
+    satirlar = calistir(fabrika, capsys, "karsilastir", str(s.id))[1].splitlines()
+
+    for kod, metin in beklenen.items():
+        detay = satirlar[satirlar.index(f"#{uyeler[kod].id}  {kod}") + 1]
+        assert detay.strip() == metin
+    detay = satirlar[satirlar.index(f"#{fiyatli.id}  Fiyatlı") + 1]
+    assert "kaynak: okuma hatası" in detay
+
+
+def test_karsilastir_uzun_ad_kisalir(fabrika, db, capsys):
+    u = kullanici(db)
+    ad = "LG 27\" IPS 165 Hz QHD Oyuncu Monitörü, HDR10, 1 ms, FreeSync Premium, Pivot"
+    w = _aday(db, u, fiyat=10000, ad=ad)
+    s = _set_kur(db, u, w)
+
+    satir = _uye_satirlari(calistir(fabrika, capsys, "karsilastir", str(s.id))[1])[0]
+    gosterilen = satir.removeprefix(f"#{w.id}  ")
+
+    assert len(gosterilen) == 60 and gosterilen.endswith("…")
+    assert ad.startswith(gosterilen[:-1])
+    assert not hasattr(cli, "_kirp")             # bot yüzüne bağlı değil
+
+
 def test_karsilastir_fiyatsiz_uye_sebebiyle_sonda(fabrika, db, capsys):
     u = kullanici(db)
     yok = _aday(db, u, fiyat=None, durum="STOKTA_YOK")
