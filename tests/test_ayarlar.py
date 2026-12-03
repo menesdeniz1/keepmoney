@@ -17,7 +17,7 @@ from keepmoney.ayarlar import (
     ayarlar,
 )
 from keepmoney.db import VERITABANI_URL
-from keepmoney.guvenlik import jwt_kullanici_id, jwt_uret
+from keepmoney.guvenlik import jwt_kimlik, jwt_uret
 
 
 @pytest.fixture(autouse=True)
@@ -130,11 +130,11 @@ def test_veritabani_adresi_tek_kaynaktan_gelir():
 
 
 def test_uretilen_token_cozulebiliyor():
-    assert jwt_kullanici_id(jwt_uret(42)) == 42
+    assert jwt_kimlik(jwt_uret(42)) == (42, 0)
 
 
 def test_bozuk_token_none_doner():
-    assert jwt_kullanici_id("bu.bir.token.degil") is None
+    assert jwt_kimlik("bu.bir.token.degil") is None
 
 
 def test_cors_json_dizisi_olarak_da_verilebilir(monkeypatch):

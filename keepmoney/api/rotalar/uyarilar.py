@@ -20,9 +20,9 @@ def listele(
     # birlikte gösterir). `list[UyariTuru]` FastAPI'ye her elemanı ayrı ayrı
     # doğrulatır — geçersiz bir değer OTOMATİK 422 döner.
     tur: list[semalar.UyariTuru] | None = Query(None),
-    watch_id: int | None = Query(None),
+    watch_id: semalar.Kimlik | None = Query(None),
     limit: int = Query(svc.VARSAYILAN_LIMIT, ge=1, le=svc.AZAMI_LIMIT),
-    offset: int = Query(0, ge=0),
+    offset: semalar.Kayma = 0,
 ):
     """Sayfalı bildirim listesi (en yeniden eskiye).
 
@@ -38,7 +38,7 @@ def okunmamis_sayisi(k: Kullanici, db: DB):
 
 
 @router.post("/{uyari_id}/okundu", status_code=status.HTTP_204_NO_CONTENT)
-def okundu(uyari_id: int, k: Kullanici, db: DB):
+def okundu(uyari_id: semalar.Kimlik, k: Kullanici, db: DB):
     if not svc.okundu_isaretle(db, k, uyari_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Uyarı bulunamadı")
 

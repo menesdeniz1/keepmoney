@@ -50,7 +50,7 @@ def ekle(istek: semalar.IzlemeEkleIstegi, k: Kullanici, db: DB):
 
 
 @router.get("/{izleme_id}", response_model=semalar.IzlemeDetay)
-def detay(izleme_id: int, k: Kullanici, db: DB):
+def detay(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
     """Grafik + 'bu iyi fiyat mı' yorumu dahil tam detay."""
     try:
         w = svc.izleme_getir(db, k, izleme_id)
@@ -93,7 +93,7 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
 
 
 @router.patch("/{izleme_id}", response_model=semalar.IzlemeYaniti)
-def guncelle(izleme_id: int, istek: semalar.IzlemeGuncelleIstegi,
+def guncelle(izleme_id: semalar.Kimlik, istek: semalar.IzlemeGuncelleIstegi,
              k: Kullanici, db: DB):
     try:
         return svc.guncelle(db, k, izleme_id,
@@ -106,7 +106,7 @@ def guncelle(izleme_id: int, istek: semalar.IzlemeGuncelleIstegi,
 
 
 @router.post("/{izleme_id}/aldim", response_model=semalar.IzlemeYaniti)
-def aldim(izleme_id: int, k: Kullanici, db: DB,
+def aldim(izleme_id: semalar.Kimlik, k: Kullanici, db: DB,
           istek: semalar.AldimIstegi | None = None):
     """E1 — "Bunu aldım": kilitler, set toplamına ödenen fiyatla girer.
     Kural `servisler/izleme.py::aldim`de.
@@ -132,7 +132,7 @@ def aldim(izleme_id: int, k: Kullanici, db: DB,
 
 
 @router.post("/{izleme_id}/vazgec", response_model=semalar.IzlemeYaniti)
-def vazgec(izleme_id: int, k: Kullanici, db: DB):
+def vazgec(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
     """E1 — "Aldım"ı geri alır (kilit, ödenen fiyat ve alım tarihi silinir)."""
     try:
         return svc.vazgec(db, k, izleme_id)
@@ -141,7 +141,7 @@ def vazgec(izleme_id: int, k: Kullanici, db: DB):
 
 
 @router.delete("/{izleme_id}", status_code=status.HTTP_204_NO_CONTENT)
-def sil(izleme_id: int, k: Kullanici, db: DB):
+def sil(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
     try:
         svc.sil(db, k, izleme_id)
     except svc.IzlemeHatasi as e:
@@ -157,7 +157,7 @@ def sil(izleme_id: int, k: Kullanici, db: DB):
 
 @router.get("/{izleme_id}/kaynak-onerileri",
             response_model=list[semalar.KaynakOnerisi])
-def kaynak_onerileri(izleme_id: int, k: Kullanici, db: DB,
+def kaynak_onerileri(izleme_id: semalar.Kimlik, k: Kullanici, db: DB,
                      q: str | None = Query(None, description=(
                          "Elle arama metni (kırpılmış 2–120 karakter). "
                          "Verilirse ürün adı yerine bununla aranır."))):
@@ -219,7 +219,7 @@ def kaynak_onerileri(izleme_id: int, k: Kullanici, db: DB,
 
 @router.post("/{izleme_id}/kaynaklar", response_model=semalar.KaynakYaniti,
              status_code=status.HTTP_201_CREATED)
-def kaynak_ekle(izleme_id: int, istek: semalar.KaynakEkleIstegi,
+def kaynak_ekle(izleme_id: semalar.Kimlik, istek: semalar.KaynakEkleIstegi,
                 k: Kullanici, db: DB):
     """Kullanıcının SEÇTİĞİ adayı bu ürüne kaynak olarak bağlar."""
     try:
@@ -232,7 +232,7 @@ def kaynak_ekle(izleme_id: int, istek: semalar.KaynakEkleIstegi,
 
 @router.post("/{izleme_id}/kaynaklar/{kaynak_id}/saglik-onayla",
              response_model=semalar.KaynakYaniti)
-def kaynak_saglik_onayla(izleme_id: int, kaynak_id: int, k: Kullanici, db: DB):
+def kaynak_saglik_onayla(izleme_id: semalar.Kimlik, kaynak_id: semalar.Kimlik, k: Kullanici, db: DB):
     """F7 — "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı" işaretini
     kaldırır (şimdiki başlık ve okuma yöntemi referans olur). Başkasının
     izlemesi ya da başka ürünün kaynağı: 404."""

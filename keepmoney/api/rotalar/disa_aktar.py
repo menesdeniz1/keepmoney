@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Response, status
 
+from ... import semalar
 from ...servisler import disa_aktar as svc
 from ...servisler import izleme as izleme_svc
 from ..deps import DB, Kullanici
@@ -57,7 +58,7 @@ def izlemeler_csv(k: Kullanici, db: DB):
 
 @router.get("/izlemeler/{izleme_id}/gecmis.csv", response_class=Response,
             responses={200: {"content": {"text/csv": {}}}})
-def gecmis_csv(izleme_id: int, k: Kullanici, db: DB):
+def gecmis_csv(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
     """Tek ürünün ham fiyat geçmişi.
 
     `izleme_getir` başkasının izlemesinde `IzlemeHatasi` fırlatıyor ve

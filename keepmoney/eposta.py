@@ -25,6 +25,7 @@ from __future__ import annotations
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from typing import Protocol
 
 from .ayarlar import ayarlar
@@ -87,11 +88,22 @@ class SmtpPostaci:
         self.parola = a.smtp_parola
         self.gonderen = a.eposta_gonderen
 
+    def _mesaj_kimligi_alani(self) -> str | None:
+        """`Message-ID` sağ tarafı: gönderen adresinin alan adı (ör.
+        `KeepMoney <bot@ornek.com>` → `ornek.com`); çözülemezse None ve
+        `make_msgid` yerel makine adını kullanır."""
+        return parseaddr(self.gonderen or "")[1].rpartition("@")[2] or None
+
     def gonder(self, alici: str, konu: str, govde: str) -> bool:
         mesaj = EmailMessage()
         mesaj["Subject"] = konu
         mesaj["From"] = self.gonderen
         mesaj["To"] = alici
+        # `Date` ve `Message-ID` RFC 5322'de zorunlu/önerilen başlıklar; yoksa
+        # bazı alıcı sunucular (SpamAssassin: MISSING_DATE, MISSING_MID) postayı
+        # spam puanlar. `send_message` bunları kendiliğinden EKLEMEZ.
+        mesaj["Date"] = formatdate(localtime=False)
+        mesaj["Message-ID"] = make_msgid(domain=self._mesaj_kimligi_alani())
         mesaj.set_content(govde)
 
         # SERTİFİKA DOĞRULAYAN context. `starttls()`/`SMTP_SSL()` context

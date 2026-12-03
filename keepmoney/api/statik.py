@@ -66,6 +66,11 @@ def arayuzu_bagla(app: FastAPI, dizin: Path | None = None) -> bool:
             # Buraya düşmek, gerçekten var olmayan bir API ucu demektir.
             raise HTTPException(status_code=404, detail="Bulunamadı")
 
+        # Boş karakter hiçbir dosya adında olamaz; `Path.resolve()` ona
+        # `ValueError: embedded null character` ile patlıyor (500).
+        if "\x00" in yol:
+            raise HTTPException(status_code=404, detail="Bulunamadı")
+
         # Kökteki gerçek dosyalar (favicon, manifest, sw.js …) doğrudan.
         aday = (kok / yol).resolve()
         # Yol geçişi koruması: çözümlenmiş aday kökün İÇİNDE kalmalı.

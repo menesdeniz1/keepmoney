@@ -28,6 +28,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..gunluk import log
 
@@ -112,3 +113,41 @@ async def beklenmeyen_hata(istek: Request, hata: Exception) -> JSONResponse:
         },
         headers={BASLIK: kimlik},
     )
+
+
+class HataYakalayici:
+    """İşlenmemiş istisnayı ara katman zincirinin İÇİNDE 500 yanıtına çevirir.
+
+    Neden: `app.add_exception_handler(Exception, ...)` işleyicisi Starlette'in
+    EN DIŞTAKİ `ServerErrorMiddleware`inde koşar — güvenlik başlıkları ve CORS
+    ara katmanlarının DIŞINDA. 500 yanıtı bu yüzden CSP/nosniff/HSTS ve
+    `Access-Control-Allow-Origin` taşımıyordu (tarayıcı hatayı CORS hatası
+    diye gösteriyordu). Burada yanıt bu katmanlardan GEÇEREK döner.
+
+    Yanıt gövdesi başladıktan sonra çıkan hata yeniden fırlatılır (yarım
+    yanıtı değiştirmek mümkün değil); o durumda dıştaki işleyici devrede.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        basladi = False
+
+        async def send_izle(mesaj) -> None:
+            nonlocal basladi
+            if mesaj["type"] == "http.response.start":
+                basladi = True
+            await send(mesaj)
+
+        try:
+            await self.app(scope, receive, send_izle)
+        except Exception as hata:
+            if basladi:
+                raise
+            yanit = await beklenmeyen_hata(Request(scope, receive), hata)
+            await yanit(scope, receive, send)

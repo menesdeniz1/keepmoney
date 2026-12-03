@@ -21,6 +21,10 @@ from .zaman import utc_simdi
 # da açıkça reddediyoruz: sessiz kesme, güvenlik açığıdır.
 MAKS_PAROLA_BAYT = 72
 
+# Kimlik sütunları PostgreSQL'de int4 (bkz. models.py): `sub` bu aralığın
+# dışındaysa sorgu sürücüde taşıyıp 500 verirdi; token baştan geçersizdir.
+INT4_UST = 2_147_483_647
+
 
 class ParolaCokUzun(ValueError):
     pass
@@ -64,17 +68,19 @@ def jwt_uret(kullanici_id: int, oturum_surumu: int = 0,
 
 
 def jwt_coz(token: str) -> dict[str, Any] | None:
-    """Geçersiz/süresi dolmuş token'da None döner — çağıran 401 üretir."""
+    """Geçersiz/süresi dolmuş token'da None döner — çağıran 401 üretir.
+
+    `exp` ve `sub` ZORUNLU: PyJWT `exp`'i yalnızca varsa denetler; `exp`'siz
+    (ömrü sınırsız) bir token imza doğru olduğu sürece sonsuza dek geçerli
+    kalırdı.
+    """
     a = ayarlar()
     try:
-        return jwt.decode(token, a.jwt_gizli_anahtar, algorithms=[a.jwt_algoritma])
+        return jwt.decode(token, a.jwt_gizli_anahtar,
+                          algorithms=[a.jwt_algoritma],
+                          options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
         return None
-
-
-def jwt_kullanici_id(token: str) -> int | None:
-    kimlik = jwt_kimlik(token)
-    return kimlik[0] if kimlik else None
 
 
 def jwt_kimlik(token: str) -> tuple[int, int] | None:
@@ -87,14 +93,24 @@ def jwt_kimlik(token: str) -> tuple[int, int] | None:
     `ver` YOKSA 0 sayılır — bu değişiklik dağıtıldığı gün herkesin oturumu
     düşmesin diye. Doğruluk bozulmuyor: sayaç ilk sıfırlamada 1 olur ve
     `ver` taşımayan token tam o anda geçersizleşir.
+
+    Biçim katıdır: `sub` yalnızca ondalık rakamlardan oluşan metin ve 1..int4
+    aralığında; `ver` yalnızca `int` (`bool` ve `0.9` gibi `float` değil —
+    eskiden `int()` bunları sessizce çeviriyordu).
     """
     yuk = jwt_coz(token)
     if not yuk:
         return None
-    try:
-        return int(yuk["sub"]), int(yuk.get("ver", 0))
-    except (KeyError, TypeError, ValueError):
+    sub = yuk.get("sub")
+    ver = yuk.get("ver", 0)
+    if not (isinstance(sub, str) and sub.isascii() and sub.isdigit()):
         return None
+    if type(ver) is not int:
+        return None
+    kullanici_id = int(sub)
+    if not 1 <= kullanici_id <= INT4_UST:
+        return None
+    return kullanici_id, ver
 
 
 def tek_kullanimlik_token() -> str:
