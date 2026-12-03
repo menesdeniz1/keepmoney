@@ -874,6 +874,14 @@ class Tarayici:
             # yazılır, iletimi sabaha ertelenir.
             return self._set_uyarisi(w, simdi, self._iletim_ertelemesi(simdi))
 
+        if w.kilitli:
+            # E1 — "aldım" denen ürüne fiyat uyarısı (hedef/acil, yüzde, dip,
+            # sahte indirim) gitmez: kullanıcı artık bu ürünün fiyatını
+            # beklemiyor. Set uyarısı sürer — üye sete ödenen fiyatla girer
+            # (`setler.uye_fiyati`). Acil olamayacağı için sessiz saat
+            # kuralı normal: yazılır, iletimi ertelenir.
+            return self._set_uyarisi(w, simdi, self._iletim_ertelemesi(simdi))
+
         acil = bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
         hedefte = bool(w.hedef_fiyat and fiyat <= w.hedef_fiyat)
 

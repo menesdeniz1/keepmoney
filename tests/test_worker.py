@@ -2726,3 +2726,127 @@ def test_penceresi_bosalan_urunde_gosterge_ve_rozet_temizlenir(db_uretim):
     assert p.sinyal is None
     assert (p.dip90, p.medyan90, p.yuzdelik) == (None, None, None)
     assert p.baglam_ts is not None
+
+
+# ── "Aldım" (E1): kilitli izlemeye fiyat uyarısı yok, set uyarısı sürer ──
+
+def _aldim_seti_kur(db):
+    """"PC" seti (bütçe 100.000): CPU (hedef 50.000, taranacak, 45.000'e
+    inecek) ve GPU (60.000, kaynağı OK). Kilitsiz toplam 105.000 > bütçe;
+    CPU 30.000'e "alındı" denirse 90.000 ≤ bütçe."""
+    u = User(email="a@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="PC", hedef_butce=100000)
+    pc = Product(ad="CPU", izleyen_sayisi=1)
+    pg = Product(ad="GPU", izleyen_sayisi=1, guncel_fiyat=60000.0)
+    db.add_all([s, pc, pg])
+    db.commit()
+    db.add_all([
+        Source(product_id=pc.id, url="https://m.com/cpu", host="m.com"),
+        Source(product_id=pg.id, url="https://m.com/gpu", host="m.com",
+               durum="OK", son_fiyat=60000.0),
+    ])
+    wc = Watch(user_id=u.id, product_id=pc.id, hedef_fiyat=50000.0)
+    wg = Watch(user_id=u.id, product_id=pg.id)
+    db.add_all([wc, wg])
+    db.commit()
+    s.watches.extend([wc, wg])
+    db.commit()
+    assert len(s.watches) == 2                  # önkoşul: set boş değil
+    t = Tarayici(db, SahteCekici({"https://m.com/cpu": urun_sayfasi("45000")}),
+                 HostThrottle(min_gap=0))
+    return u, pc, wc, t
+
+
+def test_aldim_denen_izlemeye_hedef_uyarisi_gitmez_set_uyarisi_gider(db_uretim):
+    from keepmoney.servisler import izleme as izleme_svc
+
+    db = db_uretim
+    u, pc, wc, t = _aldim_seti_kur(db)
+    izleme_svc.aldim(db, u, wc.id, 30000.0)
+
+    t.urun_tara(pc)
+
+    assert pc.guncel_fiyat == 45000.0           # hedefin (50.000) altında
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert uyari.watch_id == wc.id
+    assert "90.000,00 TL" in uyari.mesaj        # CPU ödenen fiyatla girdi
+    assert ": 30.000" in uyari.mesaj            # satırda da ödenen fiyat
+    assert wc.son_bildirim_ts is None           # fiyat uyarısı freni işlemedi
+
+
+def test_vazgec_sonrasi_sonraki_taramada_hedef_uyarisi_yeniden_uretilir(db_uretim):
+    from keepmoney.servisler import izleme as izleme_svc
+
+    db = db_uretim
+    u, pc, wc, t = _aldim_seti_kur(db)
+    izleme_svc.aldim(db, u, wc.id, 30000.0)
+    t.urun_tara(pc)
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+
+    izleme_svc.vazgec(db, u, wc.id)
+    t.urun_tara(pc)
+
+    uyari = db.query(Alert).filter(Alert.tur == "HEDEF").one()
+    assert "45.000,00 TL" in uyari.mesaj
+    # Kilitsiz toplam 105.000 > bütçe: ikinci set uyarısı yok.
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 1
+
+
+@pytest.mark.parametrize(("fiyat", "dusus_yuzdesi"), [
+    ("849.00", 15),          # kilitsizken YUZDE çıkardı
+    ("900.00", None),        # kilitsizken DIP çıkardı
+])
+def test_kilitli_izlemeye_yuzde_ve_dip_uyarisi_gitmez(db_uretim, fiyat,
+                                                     dusus_yuzdesi):
+    db = db_uretim
+    _, p, s, w, t = kur(db, fiyat=fiyat)
+    w.dusus_yuzdesi = dusus_yuzdesi
+    w.kilitli, w.kilitli_fiyat = True, 950.0
+    db.commit()
+    _sabit_medyan_gecmisi(db, p, s)
+
+    t.urun_tara(p)
+
+    assert p.guncel_fiyat == float(fiyat)
+    assert db.query(Alert).count() == 0
+
+
+@pytest.mark.parametrize(("fiyat", "dusus_yuzdesi", "tur"), [
+    ("849.00", 15, "YUZDE"),
+    ("900.00", None, "DIP"),
+])
+def test_kilitsiz_ayni_kurulum_fiyat_uyarisi_uretir(db_uretim, fiyat,
+                                                     dusus_yuzdesi, tur):
+    """Yukarıdaki testin karşı örneği: kilit olmasa uyarı çıkardı — test
+    doğru sebepten geçiyor."""
+    db = db_uretim
+    _, p, s, w, t = kur(db, fiyat=fiyat)
+    w.dusus_yuzdesi = dusus_yuzdesi
+    db.commit()
+    _sabit_medyan_gecmisi(db, p, s)
+
+    t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == tur).count() == 1
+
+
+def test_kilitli_izlemeye_sahte_indirim_uyarisi_gitmez(db_uretim):
+    db = db_uretim
+    _, p, s, w, t = kur(db, fiyat="1200")
+    simdi = utc_simdi()
+    for gun in range(10, 2, -1):
+        db.add(PriceReading(source_id=s.id, product_id=p.id, fiyat=1000.0,
+                            ts=simdi - timedelta(days=gun)))
+    for gun in (2, 1):
+        db.add(PriceReading(source_id=s.id, product_id=p.id, fiyat=1500.0,
+                            ts=simdi - timedelta(days=gun)))
+    p.guncel_fiyat = 1200.0
+    w.kilitli, w.kilitli_fiyat = True, 1400.0
+    db.commit()
+
+    assert t.uyari_uret(p, eski_fiyat=1500.0) == 0
+    db.commit()
+    assert db.query(Alert).count() == 0
