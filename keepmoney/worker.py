@@ -1089,13 +1089,15 @@ class Tarayici:
         ).first()
         if onceki is not None:
             return 0
+        # Aynı gün okunan düşüşte "0 gün geçti" yazılmaz.
+        sure = ("Bugün aldın" if gecen.days == 0
+                else f"Alımın üzerinden {gecen.days} gün geçti")
         self._uyari_ekle(
             w, "ALIM_SONRASI", f"🧾 {urun.ad} aldıktan sonra ucuzladı",
             f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(fiyat)} "
             f"({tl(w.kilitli_fiyat - fiyat)} daha ucuz) · "
             f"{urun.guncel_satici}\n"
-            f"Alımın üzerinden {gecen.days} gün geçti; iade ya da fiyat farkı "
-            "için satıcıya bakabilirsin.",
+            f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin.",
             simdi=simdi, iletim_sonrasi=erteleme)
         return 1
 

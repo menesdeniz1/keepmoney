@@ -2870,6 +2870,17 @@ def _alim_sonrasi(db):
     return db.query(Alert).filter(Alert.tur == "ALIM_SONRASI").all()
 
 
+def test_alim_sonrasi_ayni_gun_sifir_gun_gecti_demez(db_uretim):
+    db = db_uretim
+    p, _, _, t = _alimli_kur(db, gun_once=0.1)
+
+    t.urun_tara(p)
+
+    (u,) = _alim_sonrasi(db)
+    assert "Bugün aldın;" in u.mesaj
+    assert "0 gün" not in u.mesaj
+
+
 def test_alim_sonrasi_ucuzlayinca_tek_uyari_frene_dokunmaz(db_uretim):
     db = db_uretim
     p, s, w, t = _alimli_kur(db)
