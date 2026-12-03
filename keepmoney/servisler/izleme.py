@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import timedelta
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
@@ -193,6 +193,72 @@ def _urun_adi_uret(url: str) -> str:
     # Akakçe tarzı ",1234567" son ekini at
     ad = ad.split(",")[0].strip()
     return (ad[:80] or p.netloc) if ad else p.netloc
+
+
+# ─────────────── Toplayıcı arama sorgusu (F1) ───────────────
+#
+# Ürün bot duvarı yüzünden HİÇ okunamıyorsa adı hiç gelmez (`ad_gecici`
+# kalır) ve toplayıcı araması kilitli kalıyordu — tam da başka kaynağa en
+# çok ihtiyaç duyulan durumda. Sıra: elle sorgu → okunmuş ad → linkten
+# türetme → yok. Eşleşme yine yalnızca kullanıcı seçince eklenir.
+
+ARAMA_SORGU_EN_AZ = 2
+ARAMA_SORGU_EN_COK = 120
+_SLUG_UZANTI = re.compile(r"\.(html?|php|aspx?|jsp)$", re.IGNORECASE)
+
+
+def linkten_arama_sorgusu(url: str) -> str | None:
+    """URL yolunun son parçasından arama metni; kimlik gibi görünüyorsa None.
+
+    Uzantı ve sorgu atılır, `-`/`_` boşluğa çevrilir. Harf içeren en az iki
+    kelime yoksa (`B0BSLHZKB6`, `p-123456`) sorgu TÜRETİLMEZ: kimlikle arama
+    her zaman boş döner ve "eşleşme yok" yanılgısı yaratırdı. Yalnızca SON
+    parçaya bakılır, öncekilere geri gidilmez: yolun üst parçaları çoğunlukla
+    kategori adıdır ("elektronik/kulaklik") ve onunla aramak alakasız aday
+    getirir.
+    """
+    yol = unquote(urlparse(url).path)
+    parcalar = [p for p in yol.split("/") if p.strip()]
+    if not parcalar:
+        return None
+    ham = _SLUG_UZANTI.sub("", parcalar[-1])
+    kelimeler = ham.replace("-", " ").replace("_", " ").split()
+    if sum(1 for k in kelimeler if any(c.isalpha() for c in k)) < 2:
+        return None
+    sorgu = " ".join(kelimeler)
+    if len(sorgu) > ARAMA_SORGU_EN_COK:
+        sorgu = sorgu[:ARAMA_SORGU_EN_COK].rsplit(" ", 1)[0]
+    return sorgu
+
+
+def arama_sorgusu(q: str | None, *, ad: str, ad_gecici: bool,
+                  kaynak_url: str | None) -> str | None:
+    """Toplayıcıda ne aranacağı. Saf: ağ ve veritabanı yok.
+
+    `q` (elle) verildiyse kırpılır ve ad durumuna bakılmadan o kullanılır;
+    kırpılmış uzunluk sınır dışındaysa `GecersizDeger`. Yoksa okunmuş ad;
+    ad geçiciyse ilk kaynağın linkinden türetme. Hiçbiri yoksa None
+    ("türetilemedi": çağıran kullanıcıdan elle sorgu ister).
+    """
+    if q is not None:
+        q = q.strip()
+        if not ARAMA_SORGU_EN_AZ <= len(q) <= ARAMA_SORGU_EN_COK:
+            raise GecersizDeger(
+                f"Arama metni {ARAMA_SORGU_EN_AZ}–{ARAMA_SORGU_EN_COK} "
+                "karakter olmalı.")
+        return q
+    if not ad_gecici:
+        return ad
+    return linkten_arama_sorgusu(kaynak_url) if kaynak_url else None
+
+
+def urun_arama_sorgusu(urun: Product, q: str | None) -> str | None:
+    """`arama_sorgusu`nun ürünle çağrılışı: "ilk kaynak" en eski kaynaktır
+    (en küçük kimlik; ürün o linkle eklendi). Kaynaklar `izleme_getir`de
+    yüklenmiş olmalı, ek sorgu açılmaz."""
+    ilk = min(urun.sources, key=lambda s: s.id, default=None)
+    return arama_sorgusu(q, ad=urun.ad, ad_gecici=bool(urun.ad_gecici),
+                         kaynak_url=ilk.url if ilk else None)
 
 
 def _kayit_noktasi(db: Session):

@@ -1,3 +1,4 @@
+import { useState, type FormEvent } from 'react'
 import { Plus, Search } from 'lucide-react'
 
 import { ApiHatasi } from '../api/istemci'
@@ -22,21 +23,97 @@ import { useKaynakEkle, useKaynakOnerileri } from '../api/kancalar'
  * otomatik eşleştirme yanlış ürünün fiyatını bu ürünün geçmişine yazardı —
  * grafiğe işleyen, geri alınamayan, sessiz bir hata.
  */
+// Sunucudaki sınırla aynı (`servisler/izleme.py::ARAMA_SORGU_EN_AZ/EN_COK`).
+const ELLE_EN_AZ = 2
+const ELLE_EN_COK = 120
+
 export default function KaynakOnerileri({ izlemeId }: { izlemeId: number }) {
-  const oneriler = useKaynakOnerileri(izlemeId)
+  // F1 — `null`: henüz arama tetiklenmedi. `{ sorgu: null }`: sunucunun
+  // seçtiği sorguyla (okunmuş ad / linkten türetme). `{ sorgu: '…' }`: elle.
+  const [aktif, setAktif] = useState<{ sorgu: string | null } | null>(null)
+  const [kutuAcik, setKutuAcik] = useState(false)
+  const [elle, setElle] = useState('')
+  const oneriler = useKaynakOnerileri(izlemeId, {
+    sorgu: aktif?.sorgu ?? null,
+    etkin: aktif !== null,
+  })
   const ekle = useKaynakEkle(izlemeId)
+
+  const sunucuSebebi = oneriler.error instanceof ApiHatasi
+    && (oneriler.error.durum === 409 || oneriler.error.durum === 422)
+  const hata409 = oneriler.error instanceof ApiHatasi && oneriler.error.durum === 409
+  // 409 = sunucu ne arayacağını bilemedi (ad hiç okunamadı, link yalnızca
+  // kimlik): kutu kendiliğinden açılır. Elle sorgu etkinken de açık kalır.
+  const kutuGorunur = kutuAcik || hata409 || (aktif?.sorgu ?? null) !== null
+  const kirpik = elle.trim()
+  const elleGecerli = kirpik.length >= ELLE_EN_AZ && kirpik.length <= ELLE_EN_COK
+
+  function adlaAra() {
+    // Varsayılan anahtar zaten gözleniyorsa (ilk tıklama ya da tekrar) her
+    // tıklamada yeniden ara — 503 sonrası "tekrar dene" bugünkü gibi çalışır.
+    if (aktif === null || aktif.sorgu === null) void oneriler.refetch()
+    setAktif({ sorgu: null })
+  }
+
+  function elleAra(e: FormEvent) {
+    e.preventDefault()
+    if (!elleGecerli) return
+    // Aynı sorgu: önbellekteki sonuç durur, yeni istek atılmaz (hata
+    // sonrası tekrar deneme hariç). Farklı sorgu: yeni anahtar → yeni istek.
+    if (aktif?.sorgu === kirpik) {
+      if (oneriler.isError) void oneriler.refetch()
+      return
+    }
+    setAktif({ sorgu: kirpik })
+  }
 
   return (
     <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
-      <button
-        onClick={() => void oneriler.refetch()}
-        disabled={oneriler.isFetching}
-        className="inline-flex items-center gap-1.5 text-sm text-slate-600
-                   hover:underline disabled:opacity-50 dark:text-slate-400"
-      >
-        <Search size={14} />
-        {oneriler.isFetching ? 'Aranıyor…' : 'Başka mağazalarda ara'}
-      </button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <button
+          onClick={adlaAra}
+          disabled={oneriler.isFetching}
+          className="inline-flex items-center gap-1.5 text-sm text-slate-600
+                     hover:underline disabled:opacity-50 dark:text-slate-400"
+        >
+          <Search size={14} />
+          {oneriler.isFetching ? 'Aranıyor…' : 'Başka mağazalarda ara'}
+        </button>
+        {!kutuGorunur && (
+          <button
+            onClick={() => setKutuAcik(true)}
+            className="text-xs text-slate-500 hover:underline dark:text-slate-400"
+          >
+            Kendi aramanı yaz
+          </button>
+        )}
+      </div>
+
+      {kutuGorunur && (
+        <form onSubmit={elleAra} className="mt-2 flex gap-2">
+          <label htmlFor={`elle-arama-${izlemeId}`} className="sr-only">
+            Toplayıcıda aranacak metin
+          </label>
+          <input
+            id={`elle-arama-${izlemeId}`}
+            type="search"
+            value={elle}
+            onChange={(e) => setElle(e.target.value)}
+            maxLength={ELLE_EN_COK}
+            placeholder="Ne aranacak? (ör. marka ve model)"
+            className="min-w-0 flex-1 rounded-md border border-slate-300 px-2.5 py-1
+                       text-sm dark:border-slate-700 dark:bg-slate-950"
+          />
+          <button
+            type="submit"
+            disabled={!elleGecerli || oneriler.isFetching}
+            className="shrink-0 rounded-md border border-slate-300 px-3 py-1 text-sm
+                       disabled:opacity-50 dark:border-slate-700"
+          >
+            Ara
+          </button>
+        </form>
+      )}
 
       {oneriler.isError && (
         <p role="alert" className="mt-2 text-xs text-slate-500">
@@ -46,8 +123,8 @@ export default function KaynakOnerileri({ izlemeId }: { izlemeId: number }) {
             KULLANICININ ÇÖZEBİLECEĞİ durumları kalıcı arıza gibi
             gösteriyordu — kullanıcı özelliğin bozuk olduğunu sanır.
           */}
-          {oneriler.error instanceof ApiHatasi && oneriler.error.durum === 409
-            ? oneriler.error.message
+          {sunucuSebebi
+            ? oneriler.error?.message
             : 'Arama şu an yapılamadı. Mağaza linkini elle de ekleyebilirsin.'}
         </p>
       )}
