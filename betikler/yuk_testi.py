@@ -17,7 +17,13 @@ kurgu ürün başına ~180 günlük okuma üretir.
 KULLANIM
     python betikler/yuk_testi.py                       # varsayılan
     python betikler/yuk_testi.py --kullanici 50 --istek 2000 --es-zaman 32
-    KEEPMONEY_VERITABANI_URL=postgresql+psycopg://... python betikler/yuk_testi.py
+    python betikler/yuk_testi.py --veritabani /tmp/yuk.sqlite   # yalnızca geçici dizin
+
+VERİTABANI: HER ZAMAN geçici bir SQLite dosyası. Ortamdaki
+`KEEPMONEY_VERITABANI_URL` bilerek YOK SAYILIR — betik sahte kullanıcı ve
+okuma yazar, gerçek veritabanına yazması veri kaybı/kirlenme demektir.
+`--veritabani` yalnızca sistemin geçici dizini altındaki bir SQLite dosyasını
+kabul eder; Postgres ya da geçici olmayan bir dosya verilirse uyarıp durur.
 
 SINIRI: tek makinede, ağ gecikmesi olmadan ölçüyor. Gerçek dağıtımda
 istemci gecikmesi ve TLS eklenir. Buradaki sayılar SUNUCU tarafının üst
@@ -187,6 +193,42 @@ def _yaz(s: dict) -> None:
           f"p99 {s['p99']:6.1f} ms   hata {s['hata']}")
 
 
+def veritabani_url_sec(veritabani: str | None, gecici_dizin: str) -> str:
+    """Yük testinin yazacağı veritabanı adresi.
+
+    Bu betik `veri_uret` ile sahte kullanıcı ve yüz binlerce okuma YAZAR.
+    Ortamdaki `KEEPMONEY_VERITABANI_URL` (gerçek veritabanı olabilir) bu
+    yüzden YOK SAYILIR. Varsayılan: geçici dizinde yeni bir SQLite dosyası.
+
+    `--veritabani` verilirse yalnızca sistemin geçici dizini altındaki bir
+    SQLite dosyasına izin verilir (`sqlite:///<yol>` ya da düz yol).
+    Başka her şey — geçici olmayan dosya, Postgres ya da dosyasız `sqlite://`
+    — doğrulanamayacağı için uyarıyla durdurulur: "bu veritabanı gerçek
+    değil" kanıtlanamıyorsa veri yazılmaz.
+    """
+    if not veritabani:
+        return f"sqlite:///{pathlib.Path(gecici_dizin) / 'yuk.sqlite'}"
+
+    on_ek = "sqlite:///"
+    if "://" in veritabani and not veritabani.startswith(on_ek):
+        yol_metni = None
+    else:
+        yol_metni = veritabani.removeprefix(on_ek)
+    if not yol_metni:
+        raise SystemExit(
+            "DURDURULDU: --veritabani yalnızca sistemin geçici dizinindeki bir "
+            "SQLite dosyası olabilir; bu adres doğrulanamadı. Yük testi sahte "
+            "veri yazar, gerçek veritabanına yöneltilmez.")
+    yol = pathlib.Path(yol_metni).resolve()
+    gecici = pathlib.Path(tempfile.gettempdir()).resolve()
+    if gecici != yol and gecici not in yol.parents:
+        print(f"UYARI: {yol} geçici dizinde ({gecici}) değil. Yük testi sahte "
+              "veri yazar; gerçek bir veritabanı olabilecek dosyaya "
+              "dokunulmuyor.", file=sys.stderr)
+        raise SystemExit(2)
+    return f"{on_ek}{yol}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="KeepMoney yük ölçümü")
     ap.add_argument("--kullanici", type=int, default=25)
@@ -194,11 +236,17 @@ def main() -> int:
     ap.add_argument("--gun", type=int, default=180, help="ürün başına geçmiş")
     ap.add_argument("--istek", type=int, default=600)
     ap.add_argument("--es-zaman", type=int, default=16)
+    ap.add_argument("--veritabani", default=None,
+                    help="sistem geçici dizinindeki bir SQLite dosyası "
+                         "(varsayılan: her çalıştırmada yeni geçici dosya; "
+                         "KEEPMONEY_VERITABANI_URL yok sayılır)")
     args = ap.parse_args()
 
-    gecici = tempfile.TemporaryDirectory()
-    url = os.environ.get("KEEPMONEY_VERITABANI_URL",
-                         f"sqlite:///{gecici.name}/yuk.sqlite")
+    # Windows'ta SQLite dosyası alt süreç kapandıktan sonra bir süre daha
+    # kilitli kalabiliyor ve temizlik PermissionError ile çıkış kodunu 1
+    # yapıyordu. Kalan dosya zararsız bir geçici dosyadır.
+    gecici = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    url = veritabani_url_sec(args.veritabani, gecici.name)
     urun_toplam = args.kullanici * args.urun
     print(f"Veritabanı : {url.split('@')[-1]}")
     print(f"Kurgu      : {args.kullanici} kullanıcı × {args.urun} ürün "

@@ -6,6 +6,11 @@ data/
 *.sqlite
 *.db
 .env
+# `.env.local`, `.env.production` gibi türevler de sır taşır. Eğik çizgisiz
+# desenler her derinlikte eşleşir, yani `arayuz/.env.local` de kapsanır.
+# Yalnızca örnek dosya izlenir. Depo herkese açık.
+.env.*
+!.env.example
 .pytest_cache/
 .ruff_cache/
 

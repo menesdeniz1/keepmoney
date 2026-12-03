@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import os
 import pathlib
 import sys
@@ -183,7 +184,10 @@ def _dosya_adi(domain: str, url: str) -> str:
     guvenli = "".join(
         c if (c.isascii() and c.isalnum()) or c in ".-_" else "_"
         for c in domain)
-    return f"{guvenli[:60]}-{abs(hash(url)) % 10**8}.html"
+    # `hash()` KULLANILMAZ: str hash'i süreç başına rastgele tohumlanır
+    # (PYTHONHASHSEED), aynı URL her çalıştırmada farklı dosya adı üretirdi.
+    ayirt = hashlib.sha1(url.encode("utf-8")).hexdigest()[:10]
+    return f"{guvenli[:60]}-{ayirt}.html"
 
 
 def _baska_urun_mu(kimlik: str, atalar: list[str]) -> bool:
