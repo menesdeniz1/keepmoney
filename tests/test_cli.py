@@ -577,3 +577,174 @@ def test_durum_son_yedek(dosya_fabrika, fabrika, capsys):
 
     kod, out, _ = calistir(dosya_fabrika, capsys, "durum")
     assert kod == 0 and f"Son yedek: {tr_bugun():%d.%m.%Y}" in out
+
+
+# ── A2: tara --set, duraklat / surdur ────────────────────────────
+
+BASKA = "https://magaza.com/baska"
+UCUNCU = "https://magaza.com/ucuncu"
+
+
+def _set_kur(db, u, *izlemeler, ad="Masa"):
+    s = WatchSet(user_id=u.id, ad=ad)
+    s.watches.extend(izlemeler)
+    db.add(s)
+    db.commit()
+    return s
+
+
+def test_tara_set_yalnizca_uyelerin_urunlerini_okur(fabrika, db, capsys, telegram_yasak):
+    u = kullanici(db)
+    uye1 = _taranabilir(db, u)
+    uye2 = _taranabilir(db, u, url=BASKA, hedef=None)
+    _taranabilir(db, u, url=UCUNCU)                     # set dışı: taranmamalı
+    s = _set_kur(db, u, uye1, uye2)
+    _kirala(db, uye2.product_id)                        # izleme_idler set üyesinde de dolu
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000"), BASKA: urun_sayfasi("100")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--set", str(s.id), cekici=cekici)
+
+    assert kod == 0
+    assert cekici.cagrilar == [URL]
+    assert veri["taranan_urun"] == 1
+    assert veri["kirada"] == [{"urun_id": uye2.product_id, "ad": "Test",
+                               "izleme_idler": [uye2.id]}]
+    assert cekici.kapandi
+
+
+def test_tara_set_ve_izleme_birlesimi_urunu_bir_kez_tarar(fabrika, db, capsys,
+                                                          telegram_yasak):
+    u = kullanici(db)
+    uye = _taranabilir(db, u)
+    tek = _taranabilir(db, u, url=BASKA)
+    _taranabilir(db, u, url=UCUNCU)
+    s = _set_kur(db, u, uye)
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000"), BASKA: urun_sayfasi("100")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme", str(uye.id), str(tek.id),
+                          "--set", str(s.id), cekici=cekici)
+
+    assert kod == 0 and veri["taranan_urun"] == 2
+    assert sorted(cekici.cagrilar) == sorted([URL, BASKA])     # her ürün bir kez
+
+
+def test_tara_set_baskasinin_seti_ya_da_olmayan_set_cikis_1(fabrika, db, capsys):
+    kullanici(db, "a@x.com")
+    b = kullanici(db, "b@x.com")
+    s = _set_kur(db, b, _taranabilir(db, b))
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000")})
+
+    for set_id in (s.id, 999):
+        kod, veri = jcalistir(fabrika, capsys, "tara", "--set", str(set_id),
+                              "--eposta", "a@x.com", cekici=cekici)
+        assert kod == 1 and "hata" in veri
+    assert cekici.cagrilar == []
+
+
+def test_tara_izleme_duraklatilmis_izlemenin_urununu_okur_uyari_uretmez(
+        fabrika, db, capsys, telegram_yasak):
+    """Açık istek seçim süzgecinden geçmez; duraklatma yalnızca uyarıyı keser."""
+    u = kullanici(db)
+    w = _taranabilir(db, u)                             # hedef 60.000 > fiyat
+    w.aktif = False
+    db.commit()
+    cekici = KapanirSahteCekici({URL: urun_sayfasi("50000")})
+
+    kod, veri = jcalistir(fabrika, capsys, "tara", "--izleme", str(w.id), cekici=cekici)
+
+    assert kod == 0 and veri["taranan_urun"] == 1
+    assert cekici.cagrilar == [URL]
+    assert veri["uretilen_uyari"] == 0
+    assert db.query(Alert).count() == 0
+
+
+def test_duraklat_surdur_durumu_degistirir_json_ayni_anahtarlar(fabrika, db, capsys):
+    u = kullanici(db)
+    a, b = _taranabilir(db, u), _taranabilir(db, u, url=BASKA)
+
+    kod, duraklatilan = jcalistir(fabrika, capsys, "duraklat", str(a.id), str(b.id))
+    assert kod == 0
+    assert [(d["id"], d["aktif"]) for d in duraklatilan] == [(a.id, False), (b.id, False)]
+    db.expire_all()
+    assert not db.get(Watch, a.id).aktif and not db.get(Watch, b.id).aktif
+
+    # Zaten duraklatılmışı duraklatmak hata değil.
+    assert jcalistir(fabrika, capsys, "duraklat", str(a.id))[0] == 0
+
+    kod, surdurulen = jcalistir(fabrika, capsys, "surdur", str(a.id))
+    assert kod == 0 and [(d["id"], d["aktif"]) for d in surdurulen] == [(a.id, True)]
+    db.expire_all()
+    assert db.get(Watch, a.id).aktif and not db.get(Watch, b.id).aktif
+
+    # İki komut aynı gösterimi verir — `hedef` ile de aynı.
+    _, hedef = jcalistir(fabrika, capsys, "hedef", str(a.id), "50.000")
+    assert set(duraklatilan[0]) == set(surdurulen[0]) == set(hedef)
+
+
+def test_duraklat_duz_metin_not_ve_liste_isareti(fabrika, db, capsys):
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+
+    kod, out, _ = calistir(fabrika, capsys, "duraklat", str(w.id))
+    assert kod == 0
+    assert f"#{w.id} Test: duraklatıldı" in out and "taranmaz" in out
+
+    _, out, _ = calistir(fabrika, capsys, "liste")
+    assert "(duraklatıldı)" in out
+
+    kod, out, _ = calistir(fabrika, capsys, "surdur", str(w.id))
+    assert kod == 0 and f"#{w.id} Test: aktif" in out
+    _, out, _ = calistir(fabrika, capsys, "liste")
+    assert "duraklatıldı" not in out
+
+
+def test_duraklat_bilinmeyen_id_varken_hicbiri_degismez(fabrika, db, capsys):
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+    for komut in ("duraklat", "surdur"):
+        kod, veri = jcalistir(fabrika, capsys, komut, str(w.id), "999")
+        assert kod == 1 and "hata" in veri
+    db.expire_all()
+    assert db.get(Watch, w.id).aktif is True
+
+    w.aktif = False
+    db.commit()
+    kod, _ = jcalistir(fabrika, capsys, "surdur", str(w.id), "999")
+    assert kod == 1
+    db.expire_all()
+    assert db.get(Watch, w.id).aktif is False
+
+
+def test_duraklat_baskasinin_izlemesini_reddeder(fabrika, db, capsys):
+    a = kullanici(db, "a@x.com")
+    b = kullanici(db, "b@x.com")
+    kendi = _taranabilir(db, a)
+    baskasinin = _taranabilir(db, b, url=BASKA)
+
+    kod, veri = jcalistir(fabrika, capsys, "duraklat", str(kendi.id), str(baskasinin.id),
+                          "--eposta", "a@x.com")
+    assert kod == 1 and "hata" in veri
+    db.expire_all()
+    assert db.get(Watch, kendi.id).aktif is True
+    assert db.get(Watch, baskasinin.id).aktif is True
+
+
+def test_duraklat_ve_surdur_veri_yazan_komut_sayilir():
+    assert {"duraklat", "surdur"} <= cli.YAZAN_KOMUTLAR
+
+
+def test_duraklat_sonrasi_urun_taranacaklarda_yok(fabrika, db, capsys):
+    from keepmoney.worker import Tarayici
+
+    u = kullanici(db)
+    w = _taranabilir(db, u)
+    t = Tarayici(db, SahteCekici())
+    assert w.product_id in [p.id for p in t.taranacak_urunler()]
+
+    assert jcalistir(fabrika, capsys, "duraklat", str(w.id))[0] == 0
+    db.expire_all()
+    assert w.product_id not in [p.id for p in t.taranacak_urunler()]
+
+    assert jcalistir(fabrika, capsys, "surdur", str(w.id))[0] == 0
+    db.expire_all()
+    assert w.product_id in [p.id for p in t.taranacak_urunler()]

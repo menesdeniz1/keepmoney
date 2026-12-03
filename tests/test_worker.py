@@ -91,6 +91,23 @@ def kur(db, fiyat="50000", url="https://magaza.com/urun", hedef=None,
     return u, p, s, w, Tarayici(db, cekici, HostThrottle(min_gap=0))
 
 
+def _aktif_izle(db, *urunler, eposta="izleyici@x.com", **alanlar):
+    """Her ürüne AKTİF bir izleme ekler (hedefsiz, setsiz — odak değil).
+
+    Tarama seçimi yalnızca en az bir aktif izlemesi olan ürünü alır; sıra/kira
+    testleri izlemesiz `Product` satırlarıyla kurulmuştu, onlara bu eklenir.
+    Dönen izlemeler `urunler` sırasındadır."""
+    u = db.query(User).filter(User.email == eposta).one_or_none()
+    if u is None:
+        u = User(email=eposta, password_hash="x")
+        db.add(u)
+        db.commit()
+    izlemeler = [Watch(user_id=u.id, product_id=p.id, **alanlar) for p in urunler]
+    db.add_all(izlemeler)
+    db.commit()
+    return izlemeler
+
+
 # ---------- temel tarama ----------
 
 def test_tarama_fiyati_yazar_ve_gecmise_ekler(db):
@@ -580,6 +597,64 @@ def test_eksik_uyeli_set_uyari_uretmez(db):
     assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
 
 
+def _masa_seti_duraklatilmis_uyeyle(db, kilitli=False):
+    """"Masa" seti (bütçe 60.000): A aktif; B duraklatılmış, ürünü 20.000'de
+    DONMUŞ (artık taranmıyor — mağazada 30.000 olsa da bilmiyoruz)."""
+    u = User(email="a@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="Masa", hedef_butce=60000)
+    pa = Product(ad="Masa A", izleyen_sayisi=1)
+    pb = Product(ad="Masa B", izleyen_sayisi=1, guncel_fiyat=20000.0)
+    db.add_all([s, pa, pb])
+    db.commit()
+    db.add_all([
+        Source(product_id=pa.id, url="https://m.com/a", host="m.com"),
+        Source(product_id=pb.id, url="https://m.com/b", host="m.com",
+               durum="OK", son_fiyat=20000.0),
+    ])
+    wa = Watch(user_id=u.id, product_id=pa.id)
+    wb = Watch(user_id=u.id, product_id=pb.id, aktif=False, kilitli=kilitli,
+               kilitli_fiyat=20000.0 if kilitli else None)
+    db.add_all([wa, wb])
+    db.commit()
+    s.watches.extend([wa, wb])
+    db.commit()
+    assert len(s.watches) == 2                  # önkoşul: set boş değil
+    t = Tarayici(db, SahteCekici({"https://m.com/a": urun_sayfasi("39000")}),
+                 HostThrottle(min_gap=0))
+    return pa, wb, t
+
+
+def test_duraklatilmis_kilitsiz_uyeli_set_uyari_uretmez(db):
+    """Hesaplanan toplam 59.000 < 60.000 ama B'nin fiyatı donmuş: gerçek
+    toplam bilinmiyor — yanlış "Set hedefte" yerine sessizlik."""
+    pa, _, t = _masa_seti_duraklatilmis_uyeyle(db)
+    t.urun_tara(pa)
+    assert pa.guncel_fiyat == 39000.0           # A gerçekten okundu
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+
+def test_duraklatilmis_uye_kilitliyse_set_uyarisi_gider(db):
+    """Kilitli üye sabit fiyatla girer, taramaya bağlı değil."""
+    pa, _, t = _masa_seti_duraklatilmis_uyeyle(db, kilitli=True)
+    t.urun_tara(pa)
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert "59.000,00 TL" in uyari.mesaj
+
+
+def test_duraklatilmis_uye_surdurulunce_set_uyarisi_yeniden_uretilir(db):
+    pa, wb, t = _masa_seti_duraklatilmis_uyeyle(db)
+    t.urun_tara(pa)
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+    wb.aktif = True                             # fiyatı biliniyor (20.000)
+    db.commit()
+    t.urun_tara(pa)
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert "59.000,00 TL" in uyari.mesaj
+
+
 # ---------- sıra seçimi ve uyarlanabilir aralık ----------
 
 def test_hic_taranmamis_urun_siraya_girer(db):
@@ -617,9 +692,10 @@ def test_tarama_sonrasi_sira_zamani_yazilir(db):
 def test_secim_tum_tabloyu_belege_cekmez(db):
     """Süzme SQL'de olmalı. Python'da süzülürse limit'in bir anlamı kalmaz
     ve her tur tam tablo taraması olur."""
-    for n in range(30):
-        db.add(Product(ad=f"U{n}", izleyen_sayisi=1))
+    urunler = [Product(ad=f"U{n}", izleyen_sayisi=1) for n in range(30)]
+    db.add_all(urunler)
     db.commit()
+    _aktif_izle(db, *urunler)
     t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
 
     sorgular = []
@@ -644,6 +720,7 @@ def test_cok_izlenen_urun_once_taranir(db):
     cok = Product(ad="Çok izlenen", izleyen_sayisi=50)
     db.add_all([az, cok])
     db.commit()
+    _aktif_izle(db, az, cok)
     t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
     assert t.taranacak_urunler()[0].ad == "Çok izlenen"
 
@@ -1262,6 +1339,7 @@ def test_tur_flush_hatasinda_kalan_urunlerle_devam_eder(db_uretim):
         Source(product_id=saglam.id, url="https://magaza.com/s", host="magaza.com"),
     ])
     db.commit()
+    _aktif_izle(db, patlak, saglam)
     patlak_id, saglam_id = patlak.id, saglam.id
 
     t = Tarayici(db, SahteCekici({"https://patlak.com/u": urun_sayfasi("100"),
@@ -1437,12 +1515,14 @@ def test_hic_taranmamis_urun_cok_izlenen_vadesi_gelmisten_once_gelir(db):
     """Docstring "hiç taranmamışlar önce" diyordu ama sıra yalnızca
     `izleyen_sayisi`'ydi: yeni eklenen ürün, çok izlenen vadesi gelmiş
     ürünler kotayı doldurdukça bekliyordu."""
-    db.add_all([
+    urunler = [
         Product(ad="Çok izlenen", izleyen_sayisi=50,
                 sonraki_kontrol=utc_simdi() - timedelta(minutes=5)),
         Product(ad="Yeni", izleyen_sayisi=1),
-    ])
+    ]
+    db.add_all(urunler)
     db.commit()
+    _aktif_izle(db, *urunler)
     t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
     assert [u.ad for u in t.taranacak_urunler(limit=1)] == ["Yeni"]
 
@@ -1451,13 +1531,15 @@ def test_en_cok_geciken_urun_once_taranir(db):
     """Az izlenen ürün, çok izlenenler her tur vadesi gelerek kotayı
     doldurdukça süresiz aç kalıyordu. Gecikme önce gelir."""
     simdi = utc_simdi()
-    db.add_all([
+    urunler = [
         Product(ad="Çok izlenen", izleyen_sayisi=50,
                 sonraki_kontrol=simdi - timedelta(minutes=1)),
         Product(ad="Az izlenen", izleyen_sayisi=1,
                 sonraki_kontrol=simdi - timedelta(days=3)),
-    ])
+    ]
+    db.add_all(urunler)
     db.commit()
+    _aktif_izle(db, *urunler)
     t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
     assert [u.ad for u in t.taranacak_urunler()] == ["Az izlenen", "Çok izlenen"]
 
@@ -1466,12 +1548,16 @@ def test_esit_gecikmede_cok_izlenen_once_null_sayac_sifir_sayilir(db):
     """NULL `izleyen_sayisi` Postgres'te DESC sıralamada BAŞA, SQLite'ta
     SONA düşüyordu: iki motorda farklı sıra. NULL = 0 sayılır."""
     vade = utc_simdi() - timedelta(hours=1)
-    db.add_all([
+    urunler = [
         Product(ad="Sayaç NULL", izleyen_sayisi=None, sonraki_kontrol=vade),
         Product(ad="Sayaç 0", izleyen_sayisi=0, sonraki_kontrol=vade),
         Product(ad="Sayaç 3", izleyen_sayisi=3, sonraki_kontrol=vade),
-    ])
+    ]
+    db.add_all(urunler)
     db.commit()
+    # Sayaç bilerek sapık bırakılır (NULL/0 ama gerçekte izleniyor): seçim
+    # `watches` tablosuna bakar, sıralama sayacın NULL'unu 0 sayar.
+    _aktif_izle(db, *urunler)
     t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
     assert [u.ad for u in t.taranacak_urunler()] == ["Sayaç 3", "Sayaç NULL", "Sayaç 0"]
 
@@ -1905,6 +1991,7 @@ def test_durdurma_olayi_set_edilince_tur_kalan_urunleri_taramaz(db):
     db.add_all([Source(product_id=birinci.id, url="https://m.com/1", host="m.com"),
                 Source(product_id=ikinci.id, url="https://m.com/2", host="m.com")])
     db.commit()
+    _aktif_izle(db, birinci, ikinci)
 
     class DurduranCekici(SahteCekici):
         def cek(self, url, kural=None):
@@ -2007,6 +2094,7 @@ def _kiralik_urun(db, kira_bitis=None, url="https://m.com/k", fiyat="100"):
     db.commit()
     db.add(Source(product_id=p.id, url=url, host="m.com"))
     db.commit()
+    _aktif_izle(db, p)      # seçim yalnızca aktif izlemesi olan ürünü alır
     return p.id, SahteCekici({url: urun_sayfasi(fiyat)})
 
 
@@ -2205,3 +2293,111 @@ def test_kirala_ve_tara_kiradaysa_false_doner_hatada_true(db_uretim, motor):
     assert t.kirala_ve_tara(db.get(Product, urun_id), sonuc) is True
     assert sonuc.hatalar == ["Kiralık: RuntimeError: sahte arıza"]
     assert _kira(motor, urun_id) is None
+
+
+# ═══════════════ A2: odak taraması; duraklatma taramayı da durdurur ═══════════════
+
+def _secilen_idler(t):
+    return [u.id for u in t.taranacak_urunler()]
+
+
+def test_tum_izlemeleri_duraklatilmis_urun_secilmez_surdurulunce_secilir(db):
+    _, p, _, w, t = kur(db)
+    ikinci, = _aktif_izle(db, p, eposta="b@x.com")
+    w.aktif = False
+    ikinci.aktif = False
+    db.commit()
+    assert p.id not in _secilen_idler(t)
+
+    ikinci.aktif = True
+    db.commit()
+    assert p.id in _secilen_idler(t)
+
+
+def test_izleyeni_olmayan_urun_secilmez(db):
+    """Sayaç 1 dese bile: süzgeç `watches` tablosuna bakar, sayaca değil."""
+    _, izlenen, _, _, t = kur(db)
+    yetim = Product(ad="Yetim", izleyen_sayisi=1)
+    db.add(yetim)
+    db.commit()
+    assert _secilen_idler(t) == [izlenen.id]
+
+
+def test_birinin_duraklatmasi_urunu_secimden_cikarmaz_digerinin_uyarisini_etkilemez(db):
+    a, p, _, wa, t = kur(db, fiyat="45000", hedef=50000)
+    b = User(email="b@x.com", password_hash="x")
+    db.add(b)
+    db.commit()
+    db.add(Watch(user_id=b.id, product_id=p.id, hedef_fiyat=50000))
+    wa.aktif = False
+    db.commit()
+
+    assert p.id in _secilen_idler(t)
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 1
+    assert db.query(Alert).filter(Alert.user_id == b.id, Alert.tur == "HEDEF").count() == 1
+    assert db.query(Alert).filter(Alert.user_id == a.id).count() == 0
+
+
+def _ayni_gecikmede_urunler(db, *adlar):
+    vade = utc_simdi() - timedelta(hours=1)
+    urunler = [Product(ad=ad, izleyen_sayisi=1, sonraki_kontrol=vade) for ad in adlar]
+    db.add_all(urunler)
+    db.commit()
+    return urunler
+
+
+def test_hedefli_ve_set_uyesi_urun_ayni_gecikmedeki_siradan_urunden_once_gelir(db):
+    # id sırası bilerek ters: odak olmasa "Sıradan" önce gelirdi.
+    siradan, hedefli, setli = _ayni_gecikmede_urunler(db, "Sıradan", "Hedefli", "Setli")
+    _aktif_izle(db, siradan)
+    _aktif_izle(db, hedefli, hedef_fiyat=100)
+    w_set, = _aktif_izle(db, setli)
+    s = WatchSet(user_id=w_set.user_id, ad="Masa")
+    s.watches.append(w_set)
+    db.add(s)
+    db.commit()
+
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler()] == ["Hedefli", "Setli", "Sıradan"]
+
+
+def test_odak_urun_hic_taranmamis_siradan_urunden_de_once_gelir(db):
+    """Odak, sıranın İLK anahtarı: hiç taranmamış olmak bile onu geçemez."""
+    hedefli, = _ayni_gecikmede_urunler(db, "Hedefli")
+    yeni = Product(ad="Yeni", izleyen_sayisi=1)
+    db.add(yeni)
+    db.commit()
+    _aktif_izle(db, hedefli, hedef_fiyat=100)
+    _aktif_izle(db, yeni)
+
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler()] == ["Hedefli", "Yeni"]
+
+
+def test_duraklatilmis_izlemenin_hedefi_ve_set_uyeligi_oncelik_vermez(db):
+    siradan, pasif_hedefli, pasif_setli = _ayni_gecikmede_urunler(
+        db, "Sıradan", "Pasif hedefli", "Pasif setli")
+    _aktif_izle(db, siradan, pasif_hedefli, pasif_setli)          # aktif, hedefsiz
+    _aktif_izle(db, pasif_hedefli, eposta="b@x.com", hedef_fiyat=100, aktif=False)
+    w_set, = _aktif_izle(db, pasif_setli, eposta="b@x.com", aktif=False)
+    s = WatchSet(user_id=w_set.user_id, ad="Masa")
+    s.watches.append(w_set)
+    db.add(s)
+    db.commit()
+
+    t = Tarayici(db, SahteCekici(), HostThrottle(min_gap=0))
+    assert [u.ad for u in t.taranacak_urunler()] == ["Sıradan", "Pasif hedefli", "Pasif setli"]
+
+
+def test_tur_calistir_duraklatilmis_urunu_taramaz(db):
+    _, p, _, w, t = kur(db)
+    w.aktif = False
+    db.commit()
+
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 0
+    assert t.cekici.cagrilar == []
+    assert p.sonraki_kontrol is None

@@ -4,6 +4,9 @@
     python -m keepmoney.cli detay 3 --json
     python -m keepmoney.cli ekle https://magaza.com/urun --hedef 45000
     python -m keepmoney.cli tara --izleme 3
+    python -m keepmoney.cli tara --set 2
+    python -m keepmoney.cli duraklat 3 4
+    python -m keepmoney.cli surdur 3
 
 Her komut `--json` ile TEK bir JSON belgesi basar (kodlama asistanı ya da
 betik okusun diye); `--json` yoksa okunaklı Türkçe düz metin.
@@ -54,7 +57,7 @@ EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
 # Veri yazan komutlar: çalışmadan ÖNCE günün yedeği alınır (keepmoney/yedek.py).
 # Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
 YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
-                            "set-cikar", "set-sil", "tara"})
+                            "set-cikar", "set-sil", "tara", "duraklat", "surdur"})
 
 
 class CliHatasi(Exception):
@@ -103,7 +106,8 @@ def _hata_metni(e: Exception) -> str:
 def _izleme_satiri(d: dict) -> str:
     u = d["urun"]
     ucuz = d.get("en_ucuz_kaynak")
-    return (f"#{d['id']}  {u['ad']}\n"
+    durum = "" if d.get("aktif", True) else "  (duraklatıldı)"
+    return (f"#{d['id']}  {u['ad']}{durum}\n"
             f"    fiyat {tl(u['guncel_fiyat'])} · hedef {tl(d['hedef_fiyat'])}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
@@ -114,8 +118,13 @@ def _dt(iso: str | None) -> datetime | None:
     return datetime.fromisoformat(iso) if iso else None
 
 
+def _izleme_yaniti(w: Watch) -> dict:
+    """Tek izlemenin API gösterimi (`hedef`, `duraklat`, `surdur` aynı alanlar)."""
+    return _sema(semalar.IzlemeYaniti, w)
+
+
 def _izleme_ozeti(w: Watch) -> dict:
-    d = _sema(semalar.IzlemeYaniti, w)
+    d = _izleme_yaniti(w)
     ucuz = urun_svc.en_ucuz_kaynak(w.product)
     d["en_ucuz_kaynak"] = (_sema(semalar.KaynakYaniti, urun_svc._kaynak(ucuz))
                            if ucuz else None)
@@ -192,10 +201,39 @@ def k_hedef(db: Session, a) -> tuple[object, str]:
             raise CliHatasi(f"Fiyat anlaşılamadı: {a.fiyat!r} (örnek: 45000, 45.000,50 ya da 'yok')")
     istek = semalar.IzlemeGuncelleIstegi(hedef_fiyat=hedef)
     w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
-    veri = _sema(semalar.IzlemeYaniti, w)
+    veri = _izleme_yaniti(w)
     return veri, (f"#{veri['id']} hedef: {tl(veri['hedef_fiyat'])}"
                   if veri["hedef_fiyat"] is not None
                   else f"#{veri['id']} hedef temizlendi.")
+
+
+def _aktiflik_ayarla(db: Session, a, aktif: bool) -> list[dict]:
+    """Önce TÜM id'ler doğrulanır (sahiplik süzgeci serviste): biri yoksa
+    hiçbiri değişmez. Sonra her biri servis üzerinden güncellenir."""
+    k = _kullanici(db, a.eposta)
+    idler = list(dict.fromkeys(a.izleme_idler))     # tekrarları at, sırayı koru
+    for iid in idler:
+        izleme_svc.izleme_getir(db, k, iid)
+    return [_izleme_yaniti(izleme_svc.guncelle(db, k, iid, aktif=aktif))
+            for iid in idler]
+
+
+def _aktiflik_satiri(d: dict) -> str:
+    return (f"#{d['id']} {d['urun']['ad']}: "
+            f"{'aktif' if d['aktif'] else 'duraklatıldı'}")
+
+
+def k_duraklat(db: Session, a) -> tuple[object, str]:
+    veri = _aktiflik_ayarla(db, a, aktif=False)
+    return veri, "\n".join([
+        *(_aktiflik_satiri(d) for d in veri),
+        ("Not: duraklatılan izleme uyarı üretmez; ürünün başka aktif izlemesi "
+         "yoksa taranmaz da.")])
+
+
+def k_surdur(db: Session, a) -> tuple[object, str]:
+    veri = _aktiflik_ayarla(db, a, aktif=True)
+    return veri, "\n".join(_aktiflik_satiri(d) for d in veri)
 
 
 def k_sil(db: Session, a) -> tuple[object, str]:
@@ -321,13 +359,25 @@ def k_tara(db: Session, a) -> tuple[object, str]:
 
     urunler: list[Product] = []
     izleme_idleri: dict[int, list[int]] = {}        # ürün → onu isteyen izlemeler
-    if a.izleme:
+
+    def iste(w: Watch) -> None:
+        if w.product not in urunler:
+            urunler.append(w.product)
+        idler = izleme_idleri.setdefault(w.product.id, [])
+        if w.id not in idler:
+            idler.append(w.id)
+
+    # Açık istek: duraklatılmış izlemenin ürünü de taranır (tur seçimindeki
+    # "en az bir aktif izleme" süzgeci burada yok); uyarı yine üretilmez.
+    # --izleme ile --set birlikte verilirse birleşim: her ürün bir kez.
+    acik_istek = bool(a.izleme) or a.set is not None
+    if acik_istek:
         k = _kullanici(db, a.eposta)
-        for iid in a.izleme:                # sahiplik süzgeci servis katmanında
-            urun = izleme_svc.izleme_getir(db, k, iid).product
-            if urun not in urunler:
-                urunler.append(urun)
-            izleme_idleri.setdefault(urun.id, []).append(iid)
+        for iid in a.izleme or []:          # sahiplik süzgeci servis katmanında
+            iste(izleme_svc.izleme_getir(db, k, iid))
+        if a.set is not None:
+            for w in sorted(set_svc.getir(db, k, a.set).watches, key=lambda w: w.id):
+                iste(w)
 
     # Başka bir worker'ın o an taradığı (kirasını tuttuğu) ürünler. HATA
     # DEĞİL: ürün zaten taranıyor; çıkış kodu 0 kalır, kısmi başarı (bir ürün
@@ -337,11 +387,11 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     cekici = a.cekici_fabrikasi()
     try:
         tarayici = Tarayici(db, cekici)
-        if not a.izleme:
+        if not acik_istek:
             sonuc = tarayici.tur_calistir(a.limit)
         else:
             # `tur_calistir` ile AYNI yol: kirala → tara → bırak. Sıra şartı
-            # yok — kullanıcı ürünü ŞİMDİ taratmak istiyor.
+            # yok — kullanıcı ürünü ŞİMDİ taratmak istiyor (--izleme / --set).
             sonuc = TaramaSonucu()
             for urun in urunler[:a.limit]:
                 urun_id, urun_ad = urun.id, urun.ad
@@ -485,6 +535,11 @@ def ayristirici() -> argparse.ArgumentParser:
     sp = ekle("hedef", k_hedef, "hedef fiyatı ayarla ya da temizle ('yok')")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("fiyat", metavar="FIYAT|yok")
+    sp = ekle("duraklat", k_duraklat, "izlemeleri duraklat (uyarı üretmez; ürünün "
+              "başka aktif izlemesi yoksa taranmaz da)")
+    sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
+    sp = ekle("surdur", k_surdur, "duraklatılmış izlemeleri sürdür")
+    sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
     sp = ekle("sil", k_sil, "takipten çıkar")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("--evet", action="store_true", help="onay sorma")
@@ -507,8 +562,11 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("--okunmamis", action="store_true")
     sp.add_argument("--limit", type=_uyari_limiti, default=uyari_svc.VARSAYILAN_LIMIT)
     sp = ekle("tara", k_tara, "tek tarama turu çalıştır (Telegram'a gönderim yok); "
-              "--izleme verilmezse TÜM hesapların sırası gelen ürünleri taranır")
+              "--izleme/--set verilmezse TÜM hesapların sırası gelen ve en az bir "
+              "aktif izlemesi olan ürünleri taranır; --izleme/--set duraklatılmış "
+              "izlemenin ürününü de tarar")
     sp.add_argument("--izleme", type=int, nargs="+", metavar="ID")
+    sp.add_argument("--set", type=int, metavar="SET_ID", help="setin üyelerini tara")
     sp.add_argument("--limit", type=_pozitif, default=100)
     ekle("durum", k_durum, "sistem özeti")
     return p

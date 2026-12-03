@@ -122,6 +122,8 @@ Bu yüzden `dogrula()` üç durum döner: `temiz` / `beklemede` / `bozuk` — so
 
 **Karar:** Her ürünün kendi `kontrol_araligi_dk` değeri var, her taramadan sonra yeniden hesaplanıyor: hedefe %10'dan yakınsa 30 dk, bir haftadır %1'den az oynadıysa 24 saat, aksi halde 3 saat. Sıra `izleyen_sayisi`'na göre — çok izlenen ürün önce.
 
+**Güncelleme (Aralık 2026):** Tarama turu yalnızca en az bir **aktif** izlemesi olan ürünü seçer; duraklatma uyarıyla birlikte taramayı da durdurur (açık `tara --izleme/--set` isteği hariç). Sıranın ilk anahtarı artık odak: aktif izlemesi hedef fiyat taşıyan ya da bir sete üye olan ürün önce gelir; ardından hiç taranmamış, en çok gecikmiş, çok izlenen (`worker.py::taranacak_urunler`). Süzgeç `izleyen_sayisi` sayacıyla değil `watches` tablosu üzerinden `EXISTS` ile yazılır.
+
 **Neden:** Ölçeklenmenin tek gerçek kaldıracı bu. Her ürünü saatte bir taramak 500 kullanıcıda imkânsız; ama izlenen ürünlerin çoğu aylarca kıpırdamıyor. Bütçe yetmediğinde en çok kişiyi etkileyen ürünün güncel kalması, herkesin eşit derecede bayat kalmasından iyidir.
 
 ---

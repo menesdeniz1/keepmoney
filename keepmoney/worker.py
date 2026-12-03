@@ -18,13 +18,13 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 
-from sqlalchemy import case, func, literal_column, update
+from sqlalchemy import case, exists, func, literal_column, update
 from sqlalchemy.orm import Session
 
 from . import analiz, ayikla, karar, olcumler, siteler
 from .cekici import Cekici
 from .fiyat import kisa_tl, tl
-from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch
+from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, set_uyeleri
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
 from .throttle import HostThrottle
@@ -131,25 +131,38 @@ class Tarayici:
 
     def taranacak_urunler(self, limit: int = 100,
                           simdi: datetime | None = None) -> list[Product]:
-        """Sırası gelen ürünler: hiç taranmamışlar önce, sonra vakti gelenler.
+        """Sırası gelen ürünler: odak ürünler önce, sonra hiç taranmamışlar,
+        sonra vakti gelenler.
 
         Süzme VERİTABANINDA yapılır. Eskiden tüm ürün tablosu belleğe çekilip
         Python'da süzülüyordu: her turda (dakikada bir) tam tablo taraması ve
         tüm satırların ORM nesnesine dönüştürülmesi. 50 üründe fark edilmez,
         50.000 üründe tarayıcıyı tek başına dize getirir.
 
-        Sıra: (1) hiç taranmamış (`sonraki_kontrol IS NULL`) — yeni eklenen
-        ürün ilk turda okunsun; (2) en çok GECİKMİŞ olan — yalnızca
+        YALNIZCA en az bir AKTİF izlemesi olan ürün seçilir (`EXISTS`, uyarı
+        döngüsüyle aynı `Watch.aktif IS TRUE` koşulu). Tüm izlemeleri
+        duraklatılmış ya da izleyeni kalmamış ürün taranmaz: okuması kimseye
+        uyarı üretmeyecek bir ürün için mağazaya istek atmak boşa yük ve IP
+        riski. Duraklatma böylece uyarıyla birlikte taramayı da durdurur;
+        sürdürülen izlemenin ürünü bir sonraki turda yeniden seçilir. Açık
+        istek (CLI `tara --izleme/--set`) bu süzgeçten geçmez, `kirala_ve_tara`yı
+        doğrudan çağırır. Süzgeç `izleyen_sayisi` sayacıyla YAZILMAZ: sayaç
+        duraklatılmış izlemeleri de sayıyor, eski satırlarda NULL olabiliyor
+        ve atomik güncellemeden önceki dönemden sapmış olabilir — yanlış bir
+        0, izlenen ürünün sessizce hiç taranmaması demek. Gerçek kaynak
+        `watches` tablosunun kendisi.
+
+        Sıra: (0) ODAK ürün — aktif bir izlemesi hedef fiyat taşıyan ya da
+        bir sete üye olan; kullanıcının asıl ilgilendiği ürünler kota dolarken
+        geride kalmasın (ayrı işaret/sütun yok, mevcut alanlardan türetilir;
+        duraklatılmış izlemenin hedefi ya da set üyeliği öncelik vermez);
+        (1) hiç taranmamış (`sonraki_kontrol IS NULL`) — yeni eklenen ürün
+        ilk turda okunsun; (2) en çok GECİKMİŞ olan — yalnızca
         `izleyen_sayisi`'na göre sıralanınca çok izlenen ürünler her tur
         kotayı doldurup az izlenenleri süresiz aç bırakıyordu; (3) eşit
         gecikmede çok izlenen; (4) id. NULL'lar açıkça ele alınır (CASE /
         COALESCE): `NULLS FIRST/LAST` varsayılanı Postgres ile SQLite'ta
         TERS, iki motorda aynı sıra çıkmalı.
-
-        İzleyeni kalmamış ürünler burada SÜZÜLMÜYOR: `izleyen_sayisi`
-        duraklatılmış izlemeleri de sayıyor, eski satırlarda NULL olabiliyor
-        ve atomik güncellemeden önceki dönemden sapmış olabilir — yanlış bir 0,
-        izlenen ürünün sessizce hiç taranmaması demek.
 
         Kirası süren ürün (başka bir worker şu an tarıyor) seçilmez. Bu süzgeç
         yalnızca boşa kiralama denemesini azaltır; ÇİFT TARAMAYI ÖNLEYEN asıl
@@ -157,10 +170,16 @@ class Tarayici:
         başka bir worker ürünü alabilir.
         """
         simdi = simdi or utc_simdi()
+        aktif_izleme = (Watch.product_id == Product.id, Watch.aktif.is_(True))
+        izleniyor = exists().where(*aktif_izleme)
+        hedefli = exists().where(*aktif_izleme, Watch.hedef_fiyat.isnot(None))
+        sette = exists().where(*aktif_izleme, set_uyeleri.c.watch_id == Watch.id)
+        odak = case((hedefli | sette, 0), else_=1)
         hic_taranmamis = case((Product.sonraki_kontrol.is_(None), 0), else_=1)
         return (self.db.query(Product)
-                .filter(self._sirasi_gelmis(simdi), self._kirasiz(simdi))
-                .order_by(hic_taranmamis,
+                .filter(izleniyor, self._sirasi_gelmis(simdi), self._kirasiz(simdi))
+                .order_by(odak,
+                          hic_taranmamis,
                           Product.sonraki_kontrol,
                           func.coalesce(Product.izleyen_sayisi, 0).desc(),
                           Product.id)
@@ -192,7 +211,7 @@ class Tarayici:
         UPDATE'i kirasız bir satır görür — sıra şartı olmasa ürün aynı turda
         İKİNCİ kez taranırdı. A taramayı bitirince `sonraki_kontrol` ileri
         alındığı için B'nin koşulu artık tutmaz. `sira_sarti=False` yalnızca
-        isteğe bağlı tek ürün taraması için (CLI `tara --izleme`): kullanıcı
+        isteğe bağlı tek ürün taraması için (CLI `tara --izleme/--set`): kullanıcı
         sırası gelmemiş ürünü de ŞİMDİ taratmak istiyor; kira şartı yine var.
 
         Kira HEMEN commit edilir: tarama dakikalar sürebilir ve kira o süre
@@ -748,7 +767,7 @@ class Tarayici:
         """Kirala → tara → kirayı bırak. Kira alınamadıysa False (ürün başka
         bir worker'da; taranmadı), alındıysa True — tarama hatalı bitse bile.
 
-        Tek ürün taramasının TEK yolu: `tur_calistir` ve CLI `tara --izleme`
+        Tek ürün taramasının TEK yolu: `tur_calistir` ve CLI `tara --izleme/--set`
         ikisi de bunu çağırır, kira kuralı iki yerde ayrı ayrı yazılmasın.
         Hatalı ürün geri alınır, `sonuc.hatalar`a yazılır ve ertelenir; hata
         dışarı sızmaz. `sira_sarti` için bkz. `_kirala`.
@@ -982,8 +1001,9 @@ class Tarayici:
     def _tek_set_uyarisi(self, w: Watch, s, simdi: datetime) -> int:
         """Tek bir set için: toplam bütçenin altında mı, uyarı gitmeli mi?
 
-        Tüm üyelerin fiyatı bilinmiyorsa toplam eksik olacağı için sessiz
-        kalınır — yanlış "hedefte!" demektense.
+        Tüm üyelerin fiyatı bilinmiyorsa ya da sette duraklatılmış KİLİTSİZ
+        bir üye varsa toplam eksik/güvenilmez olacağı için sessiz kalınır —
+        yanlış "hedefte!" demektense.
         """
         if not s.hedef_butce:
             return 0
@@ -993,6 +1013,12 @@ class Tarayici:
 
         toplam = 0.0
         for uye in s.watches:
+            # Duraklatılmış, kilitsiz üye = eksik üye: başka aktif izlemesi
+            # yoksa ürünü artık taranmıyor (bkz. `taranacak_urunler`), fiyatı
+            # ve kaynak durumu donmuş olabilir. Kilitli üye sabit
+            # `kilitli_fiyat` ile girer, taramaya bağlı değil — engellemez.
+            if uye.aktif is not True and not uye.kilitli:
+                return 0
             # Üye fiyatı kuralı `setler.ozet` ile ORTAK (tek yerde): şu an
             # satın alınamayan üye de "eksik" sayılır.
             f = set_svc.uye_fiyati(uye)
