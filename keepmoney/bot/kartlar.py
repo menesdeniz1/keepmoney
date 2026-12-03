@@ -227,6 +227,27 @@ def urun_klavyesi(izleme_id: int, aktif: bool) -> list[list[dict]]:
     ]
 
 
+def uyari_klavyesi(izleme_id: int, magaza_url: str | None) -> list[list[dict]]:
+    """Telegram uyarısının altındaki düğmeler (D3).
+
+    Uyarıdan mağazaya tek dokunuşla gidilsin; hedefi değiştirmek ya da
+    susturmak için ürünü ayrıca aramak gerekmesin. Hedef ve sustur düğmeleri
+    ürün kartındakilerle AYNI geri çağrı kodlarını kullanır (`hd:`, `ss:`) —
+    mevcut işleyiciler çalışır, yeni kod açılmaz.
+
+    "Mağazaya git" bir BAĞLANTI düğmesidir (`url`): bota geri çağrı gitmez,
+    64 bayt sınırı da yoktur. Adres yoksa düğme hiç çıkmaz.
+    """
+    satirlar: list[list[dict]] = []
+    if magaza_url:
+        satirlar.append([{"text": "🛒 Mağazaya git", "url": magaza_url}])
+    satirlar.append([
+        {"text": "🎯 Hedefi değiştir", "callback_data": f"hd:{izleme_id}"},
+        {"text": "🔕 1 hafta sustur", "callback_data": f"ss:{izleme_id}:7"},
+    ])
+    return satirlar
+
+
 def hedef_secim_klavyesi(izleme_id: int, guncel_fiyat: float | None) -> list[list[dict]]:
     """Yüzdelik kısayollar — kullanıcı rakam yazmak zorunda kalmasın."""
     if not guncel_fiyat:

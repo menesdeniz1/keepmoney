@@ -59,8 +59,19 @@ def _uyari(a: Alert) -> dict:
     return {
         "id": a.id, "tur": a.tur, "baslik": a.baslik, "mesaj": a.mesaj,
         "okundu": a.okundu, "created_at": a.created_at, "watch_id": a.watch_id,
-        "magaza_url": urun_svc.en_ucuz_magaza_url(a.watch.product) if a.watch else None,
+        "magaza_url": magaza_url(a),
     }
+
+
+def magaza_url(a: Alert) -> str | None:
+    """Uyarının "Mağazaya git" adresi: izlenen ürünün o an en ucuz
+    kaynağının çıkış linki. İzleme silinmişse ya da uyarı bir izlemeye bağlı
+    değilse (set uyarısı) None.
+
+    Web/CLI yanıtı (`_uyari`) ve Telegram uyarı düğmesi (D3) AYNI yerden
+    okur: iki yüz farklı mağazaya göndermesin.
+    """
+    return urun_svc.en_ucuz_magaza_url(a.watch.product) if a.watch else None
 
 
 def okunmamis_sayisi(db: Session, kullanici: User) -> int:

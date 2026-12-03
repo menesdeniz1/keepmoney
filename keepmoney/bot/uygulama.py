@@ -57,9 +57,13 @@ GECERSIZ_DEGER = "Geçersiz değer"
 
 
 def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
-    """Saf sözlükleri aiogram nesnesine çevirir — dönüşüm TEK yerde."""
+    """Saf sözlükleri aiogram nesnesine çevirir — dönüşüm TEK yerde.
+
+    Düğme ya geri çağrı (`callback_data`) ya bağlantı (`url`) taşır;
+    olmayan alan None geçer ve aiogram onu göndermez."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=d["text"], callback_data=d["callback_data"])
+        [InlineKeyboardButton(text=d["text"], callback_data=d.get("callback_data"),
+                              url=d.get("url"))
          for d in satir]
         for satir in satirlar
     ])
@@ -473,9 +477,13 @@ class AiogramPostaci:
     def __init__(self, bot: Bot):
         self.bot = bot
 
-    async def gonder(self, chat_id: str, metin: str) -> bool:
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
+        # Klavyesiz çağrı eskisiyle BİREBİR aynı kalır (`reply_markup`
+        # hiç geçilmez); düğmeler yalnızca klavye verildiyse eklenir.
+        ek = {"reply_markup": _klavye(klavye)} if klavye else {}
         try:
-            await self.bot.send_message(chat_id, metin, parse_mode="Markdown")
+            await self.bot.send_message(chat_id, metin, parse_mode="Markdown", **ek)
             return True
         except TelegramRetryAfter as e:
             # 429 kalıcı hata DEĞİL: deneme sayacı yanmasın, tur dursun.

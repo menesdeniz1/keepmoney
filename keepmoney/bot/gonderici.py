@@ -27,8 +27,9 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..models import Alert, User
+from ..servisler import uyari as uyari_svc
 from ..zaman import utc_simdi
-from .kartlar import uyari_mesaji
+from .kartlar import uyari_klavyesi, uyari_mesaji
 
 log = logging.getLogger("keepmoney.bot.gonderici")
 
@@ -79,9 +80,31 @@ class Postaci(Protocol):
 
     `True` = gönderildi, `False` = gönderilemedi (deneme sayılır).
     Hız sınırında `SonraDene` yükseltilebilir: deneme SAYILMAZ, tur durur.
+
+    `klavye` (D3) isteğe bağlı: `kartlar` biçiminde satır içi düğmeler.
+    Gönderici onu YALNIZCA düğme varken geçirir — klavyesiz uyarıda çağrı
+    `gonder(chat_id, metin)` olarak kalır, eski postacılar aynen çalışır.
     """
 
-    async def gonder(self, chat_id: str, metin: str) -> bool: ...
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool: ...
+
+
+def _uyari_klavyesi(uyari: Alert) -> list[list[dict]] | None:
+    """Uyarının düğmeleri; izlemesi yoksa (silinmiş ya da set uyarısı) None.
+
+    Düğmeler süs, uyarının kendisi değil: klavye kurulurken bir hata çıkarsa
+    uyarı düğmesiz düz metin olarak gider — deneme sayacı yanmaz, kira
+    asılı kalmaz.
+    """
+    if uyari.watch_id is None or uyari.watch is None:
+        return None
+    try:
+        return uyari_klavyesi(uyari.watch_id, uyari_svc.magaza_url(uyari))
+    except Exception as e:                        # düğme yüzünden uyarı düşmesin
+        log.warning("Uyarı %s klavyesi kurulamadı, düz metin gidiyor: %s",
+                    uyari.id, e)
+        return None
 
 
 def _kirasiz(simdi: datetime):
@@ -161,9 +184,13 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
         if not _sahiplen(db, uyari.id):
             continue
 
+        klavye = _uyari_klavyesi(uyari)
         try:
-            basarili = await postaci.gonder(
-                chat_id, uyari_mesaji(uyari, simdi=utc_simdi()))
+            metin = uyari_mesaji(uyari, simdi=utc_simdi())
+            if klavye:
+                basarili = await postaci.gonder(chat_id, metin, klavye=klavye)
+            else:
+                basarili = await postaci.gonder(chat_id, metin)
         except SonraDene as e:
             # Hız sınırı: bu uyarı da kalanlar da sonraki tura. Sayaç
             # ARTMAZ — uyarıda kusur yok; devam etmek yalnızca sınırı uzatır.
