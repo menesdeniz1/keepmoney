@@ -102,6 +102,10 @@ def telegram_dogrula(db: Session, token: str, chat_id: str) -> User | None:
     None döner = token geçersiz/süresi dolmuş. Token TEK KULLANIMLIKTIR;
     doğrulandığı anda silinir.
     """
+    if not token:
+        # `telegram_token == None` token'sız TÜM kullanıcılarla eşleşirdi
+        # (MultipleResultsFound); boş token zaten hiçbir hesaba ait değil.
+        return None
     k = db.query(User).filter(User.telegram_token == token).one_or_none()
     if k is None or not k.telegram_token_biter:
         return None
@@ -115,6 +119,12 @@ def telegram_dogrula(db: Session, token: str, chat_id: str) -> User | None:
         User.telegram_chat_id == str(chat_id), User.id != k.id).all()
     for o in onceki:
         o.telegram_chat_id = None
+    # ÖNCE eski sahibin bağı veritabanına yazılır: SQLAlchemy UPDATE'leri
+    # birincil anahtar sırasıyla gönderir, eski sahibin id'si yenisininkinden
+    # büyükse yeni bağ önce yazılıp `telegram_chat_id` tekilliğine
+    # takılıyordu (IntegrityError).
+    if onceki:
+        db.flush()
 
     k.telegram_chat_id = str(chat_id)
     k.telegram_token = None
@@ -249,10 +259,13 @@ def kisisel_verileri_disa_aktar(db: Session, kullanici: User) -> dict:
     kimlik doğrulama sırrıdır. Dışa aktarıma koymak, indirilen dosyayı
     hesap devralma aracına çevirirdi.
     """
-    from ..models import Alert, Watch
+    from ..models import Alert, Product, Watch
 
     izlemeler = (db.query(Watch)
-                 .options(selectinload(Watch.product), selectinload(Watch.setler))
+                 # Ürünün kaynakları da (`urun_linkleri`) toplu yüklenir: aksi
+                 # hâlde her izleme için ayrı bir SELECT (N+1).
+                 .options(selectinload(Watch.product).selectinload(Product.sources),
+                          selectinload(Watch.setler))
                  .filter(Watch.user_id == kullanici.id)
                  .order_by(Watch.id)
                  .all())
@@ -280,6 +293,11 @@ def kisisel_verileri_disa_aktar(db: Session, kullanici: User) -> dict:
                 "dusus_yuzdesi": w.dusus_yuzdesi,
                 "yeniden_kur_gun": w.yeniden_kur_gun,
                 "aktif": bool(w.aktif),
+                "kilitli": bool(w.kilitli),
+                "kilitli_fiyat": w.kilitli_fiyat,
+                "kilit_ts": zaman(w.kilit_ts),
+                "ek_maliyet": w.ek_maliyet,
+                "sustur_bitis": zaman(w.sustur_bitis),
                 "setler": [s.ad for s in w.setler],
                 "eklenme": zaman(w.created_at),
             }

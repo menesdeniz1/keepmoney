@@ -5,16 +5,18 @@ bütçe yakalanınca haber verilir. Rakiplerde karşılığı yok.
 """
 from __future__ import annotations
 
-from datetime import date
+from collections.abc import Iterable
+from datetime import date, timedelta
 
 from sqlalchemy.orm import Session, selectinload
 
 from .. import analiz
 from ..fiyat import ek_maliyetle
 from ..models import PriceReading, Product, User, Watch, WatchSet
+from ..zaman import utc_simdi
 from . import izleme as izleme_svc
 from . import urun as urun_svc
-from .ortak import alanlari_uygula
+from .ortak import alanlari_uygula, bilinmeyen_alanlari_denetle, para_sorunu
 
 # PATCH ile değiştirilebilecek alanlar; gerekçe için bkz. `ortak`.
 GUNCELLENEBILIR = frozenset({"ad", "hedef_butce", "sablon"})
@@ -25,6 +27,60 @@ TEMIZLENEBILIR = frozenset({"hedef_butce", "sablon"})
 
 class SetHatasi(Exception):
     pass
+
+
+# Set adı üst sınırı: `semalar.SetIstegi.ad` (`max_length=60`) ile AYNI —
+# bot ve CLI şemadan geçmeden servisi çağırıyor. Eşitlik testle korunur.
+AD_EN_COK = 60
+
+# `gecmis()` grafiğe en çok bu kadar gün geriye bakar. Ürün grafiğinin en
+# geniş sabit aralığı da 1 yıl (arayuz `GRAFIK_ARALIK_SECENEKLERI`: 1y); set
+# grafiğinde aralık düğmesi yok, sınırsız sorgu ise yıllar sonra tüm üye
+# geçmişini belleğe çekerdi.
+GECMIS_GUN = 365
+
+
+def kurus(tutar: float) -> int:
+    """TL tutarın TAMSAYI kuruş karşılığı (en yakına yuvarlanır)."""
+    return round(tutar * 100)
+
+
+def kurusla_topla(tutarlar: Iterable[float]) -> float:
+    """Tutarları TAMSAYI kuruş olarak toplar, 2 ondalıklı TL döner.
+
+    Float toplam artık bırakır (1299,9 × 3 = 3899.7000000000003) ve bütçeye
+    TAM eşit set "bütçeyi aştı" sayılıyordu. Set toplamı ve bütçe
+    karşılaştırması (`ozet`, worker'ın SET_HEDEF uyarısı) TEK bu yardımcıdan
+    geçer."""
+    return sum(kurus(t) for t in tutarlar) / 100
+
+
+def butce_icinde_mi(toplam: float, butce: float) -> bool:
+    """`toplam` ≤ `butce`, kuruş düzeyinde (aralarındaki float artığı
+    sonucu değiştirmez)."""
+    return kurus(toplam) <= kurus(butce)
+
+
+def _ad_dogrula(ad: str) -> str:
+    """Kırpılmış ad; boşsa ya da çok uzunsa `SetHatasi`."""
+    if not isinstance(ad, str):
+        raise SetHatasi("Set adı metin olmalı")
+    ad = ad.strip()
+    if not ad:
+        raise SetHatasi("Set adı boş olamaz")
+    if len(ad) > AD_EN_COK:
+        raise SetHatasi(f"Set adı en fazla {AD_EN_COK} karakter olabilir")
+    return ad
+
+
+def _butce_dogrula(butce: float | None) -> None:
+    """Bütçe yoksa (None) geçerli; varsa sonlu, ≥ 1 kuruş ve üst sınırın
+    altında (tek kural: `ortak.para_sorunu`)."""
+    if butce is None:
+        return
+    sorun = para_sorunu(butce)
+    if sorun is not None:
+        raise SetHatasi(f"Geçersiz hedef_butce: {sorun}")
 
 
 # Üyeler, ürünleri ve ürünlerin kaynakları birlikte yüklenir: `ozet()` her
@@ -60,7 +116,9 @@ def getir(db: Session, kullanici: User, set_id: int) -> WatchSet:
 def olustur(db: Session, kullanici: User, ad: str,
             hedef_butce: float | None = None,
             sablon: str | None = None) -> WatchSet:
-    s = WatchSet(user_id=kullanici.id, ad=ad.strip(),
+    ad = _ad_dogrula(ad)
+    _butce_dogrula(hedef_butce)
+    s = WatchSet(user_id=kullanici.id, ad=ad,
                  hedef_butce=hedef_butce, sablon=sablon)
     db.add(s)
     db.commit()
@@ -70,9 +128,13 @@ def olustur(db: Session, kullanici: User, ad: str,
 
 def guncelle(db: Session, kullanici: User, set_id: int, **alanlar) -> WatchSet:
     s = getir(db, kullanici, set_id)
+    # Doğrulama YAZMADAN önce: reddedilen istek oturumda yarım değişiklik
+    # bırakmasın (bkz. `izleme.guncelle`).
+    bilinmeyen_alanlari_denetle(alanlar, GUNCELLENEBILIR, SetHatasi)
+    if alanlar.get("ad") is not None:
+        alanlar["ad"] = _ad_dogrula(alanlar["ad"])
+    _butce_dogrula(alanlar.get("hedef_butce"))
     alanlari_uygula(s, alanlar, GUNCELLENEBILIR, TEMIZLENEBILIR, SetHatasi)
-    if s.ad is not None:
-        s.ad = s.ad.strip()
     db.commit()
     db.refresh(s)
     return s
@@ -166,7 +228,7 @@ def ozet(db: Session, s: WatchSet) -> dict:
     altında olmak bir başarı değil, yalnızca boş bir listedir; rozet burada
     ölçtüğü şeyi yanlış bildiriyordu.
     """
-    toplam = 0.0
+    fiyatlar: list[float] = []
     eksik = 0
     uyeler = list(s.watches)
     # F3 — `uye_fiyati` fiyat yaşını ister. Yaşı henüz işlenmemiş ürünler
@@ -180,18 +242,19 @@ def ozet(db: Session, s: WatchSet) -> dict:
         if fiyat is None:
             eksik += 1
         else:
-            toplam += fiyat
+            fiyatlar.append(fiyat)
+    toplam = kurusla_topla(fiyatlar)
 
     return {
         "id": s.id,
         "ad": s.ad,
         "hedef_butce": s.hedef_butce,
         "sablon": s.sablon,
-        "toplam": round(toplam, 2),
+        "toplam": toplam,
         "eksik_uye": eksik,
         "uye_sayisi": len(uyeler),
         "hedefte": bool(s.hedef_butce and uyeler and eksik == 0
-                        and toplam <= s.hedef_butce),
+                        and butce_icinde_mi(toplam, s.hedef_butce)),
         "uyeler": [
             {
                 "izleme_id": w.id,
@@ -355,8 +418,17 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
     "eksik üyeyle hedefte deme" ilkesiyle aynı gerekçe.
 
     EK MALİYET (F5): kilitsiz üyenin günlük fiyatına bugünkü ek maliyeti
-    eklenir (ek maliyet tarihçesi yok — geçmiş günlere sabit uygulanır; son
-    nokta `ozet` toplamını tutar). Kilitli üyeye eklenmez.
+    eklenir (ek maliyet tarihçesi yok — geçmiş günlere sabit uygulanır).
+    Kilitli üyeye eklenmez.
+
+    SON NOKTA `ozet()` TOPLAMINA EŞİT OLMAK ZORUNDA DEĞİL: bu bir GÜNLÜK
+    MİNİMUM serisidir, son nokta bugünün en düşük okumasıdır; `ozet()` ise
+    ürünün GÜNCEL fiyatını toplar ve satın alınamayan/eski fiyatlı üyeyi
+    "eksik" sayar. Gün içinde fiyat yükselmişse ikisi farklıdır. Eşitlik
+    yalnızca bugünün en düşük okuması güncel fiyatsa ve üyelerin hepsi
+    satın alınabilir/taze ise geçerlidir.
+
+    PENCERE: son `GECMIS_GUN` gün; daha eski okumalar sorguya girmez.
 
     CANLI HESAPLANIR, hiçbir yerde saklanmaz: üye eklenip çıkarılınca
     (`s.watches` değişince) bir sonraki çağrıda otomatik yeniden hesaplanır
@@ -371,9 +443,11 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
 
     # `izleme.py::kivilcimlar` ile AYNI desen: N üye için N ayrı sorgu
     # açmak yerine TEK JOIN'li sorgu, sonra bellekte gün gün ayrıştırma.
+    sinir = utc_simdi() - timedelta(days=GECMIS_GUN)
     satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat)
                 .join(PriceReading, PriceReading.product_id == Watch.product_id)
-                .filter(Watch.id.in_([w.id for w in uyeler]))
+                .filter(Watch.id.in_([w.id for w in uyeler]),
+                        PriceReading.ts >= sinir)
                 .all())
 
     ham: dict[int, list[analiz.Okuma]] = {}
