@@ -37,3 +37,7 @@ extend-immutable-calls = ["fastapi.Query"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# anyio'nun pytest eklentisi kendiliğinden yükleniyor ama testler onu
+# kullanmıyor (asenkron testler pytest-asyncio ile koşar). Eklenti her koşuda
+# "CallSpec2 pytest 10'da kalkacak" uyarısı basıyordu; yüklenmesin.
+addopts = "-p no:anyio"
