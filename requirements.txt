@@ -44,7 +44,6 @@ requests>=2.31
 # çalışmaya devam etti ve hiçbir üründen fiyat gelmedi. `zamanlayici`
 # açılışta `tarayici_motoru_yok` uyarısını tam da bunun için basıyor.
 #
-#   cloudscraper>=1.2.71   (Cloudflare atlatma denemesi — gerçekten opsiyonel)
 
 # Gözlemlenebilirlik
 structlog>=24.4

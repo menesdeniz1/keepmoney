@@ -118,8 +118,8 @@ def ara(cekici: Cekici, sorgu: str, limit: int = 3) -> list[Oneri]:
         _ARAMA_SLOTU.release()
 
     # Gövde yok (ağ hatası, boş yanıt) YA DA gövde bir bot duvarı (403/429,
-    # captcha sayfası). `cek` zinciri cloudscraper ve tarayıcıyı da denedikten
-    # sonra buraya düşüyor. Duvar gövdesinde ürün bağlantısı olmadığı için
+    # captcha sayfası). `cek` zinciri engelde durur (M2, karar S1); duvar
+    # gövdesi buraya o hâliyle gelir. Duvar gövdesinde ürün bağlantısı olmadığı için
     # ayrıştırılsa "sonuç yok" ([]) çıkardı — tam da `ErisimHatasi`nın
     # kapattığı yanlış teşhis.
     if not cekim.html or cekim.engellendi or guclu_engel_mi(cekim.html):

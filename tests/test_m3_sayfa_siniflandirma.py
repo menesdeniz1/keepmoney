@@ -268,8 +268,6 @@ def test_zincir_5xx_davranisi_degismedi(monkeypatch):
     monkeypatch.setattr(h, "_requests", lambda url: (
         cagrilar.append("requests"),
         Cekim(html=HATA_GOVDESI, http_kodu=503, yontem="requests"))[1])
-    monkeypatch.setattr(h, "_cloudscraper_cek", lambda url: (
-        cagrilar.append("cloudscraper"), Cekim(yontem="cloudscraper"))[1])
     monkeypatch.setattr(h, "_playwright", lambda url, kural: (
         cagrilar.append("playwright"), Cekim(yontem="playwright"))[1])
     sonuc = h.cek(URL, {})

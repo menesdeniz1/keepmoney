@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 
 @dataclass
@@ -387,3 +388,34 @@ def baslik_izle(referans: str | None, yeni: str | None,
 def urun_degismis_olabilir(farkli_seri: int) -> bool:
     """Başlık art arda `BASLIK_DEGISIM_ESIGI` okumadır referanstan farklı mı?"""
     return farkli_seri >= BASLIK_DEGISIM_ESIGI
+
+
+# ── engelli kaynak beklemesi (M2) ────────────────────────────────
+
+ENGEL_BEKLEME_ESIGI = 3        # bu seriden itibaren kalıcı bekleme
+ENGEL_BEKLEME_TAVAN_GUN = 7
+
+
+def engel_beklemesi(hata_serisi: int | None) -> timedelta | None:
+    """ENGELLI kaynağın bir sonraki denemeye kadar beklemesi.
+
+    `min(2^(hata_serisi−3) gün, 7 gün)`: seri 3 → 1 gün, 4 → 2, 5 → 4,
+    6 ve üstü → 7. Seri 3'ün altında bekleme yok (None). Süreç içi host
+    cezası (throttle) her `tara` çağrısında sıfırlanıyordu; bu bekleme
+    veritabanındaki alanlardan hesaplandığı için her süreçte aynıdır.
+    """
+    seri = hata_serisi or 0
+    if seri < ENGEL_BEKLEME_ESIGI:
+        return None
+    # Üs sınırlanır: çok büyük seride 2**n hesaplanmasın.
+    us = min(seri - ENGEL_BEKLEME_ESIGI, 3)
+    return timedelta(days=min(2 ** us, ENGEL_BEKLEME_TAVAN_GUN))
+
+
+def engel_beklemesi_bitisi(son_kontrol: datetime | None,
+                           hata_serisi: int | None) -> datetime | None:
+    """Beklemenin bittiği an (`son_kontrol + engel_beklemesi`); yoksa None."""
+    bekleme = engel_beklemesi(hata_serisi)
+    if bekleme is None or son_kontrol is None:
+        return None
+    return son_kontrol + bekleme
