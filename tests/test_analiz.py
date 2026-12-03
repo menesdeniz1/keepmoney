@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from keepmoney.analiz import (
     MIN_GUN,
+    ZINCIR_BOSLUK_GUN,
     Okuma,
     dip_kirildi_mi,
     en_dusuk_sure,
@@ -366,3 +367,77 @@ def test_dip_kirildi_pencere_tam_n_gun():
     assert kirildi is True
     assert onceki_dip == 1000
     assert gun == 29
+
+
+# ---------- boşluklu geçmiş (D1) ----------
+
+def okumalar_gunlerde(gun_fiyat):
+    """{bugünden kaç gün önce: fiyat} → o günlerde birer okuma."""
+    return [Okuma(datetime(g.year, g.month, g.day, 10), f)
+            for g, f in ((BUGUN - timedelta(days=d), f) for d, f in gun_fiyat.items())]
+
+
+def test_bosluklu_80_gunluk_5_okuma_ay_rekoru_demez():
+    """80 güne yayılı 5 okuma (araları 20 gün): aradaki kampanyalar hiç
+    görülmemiş olabilir. "2 ayın en düşüğü" yerine okunan günü sayar."""
+    o = okumalar_gunlerde({80: 1000, 60: 1050, 40: 1100, 20: 1000, 0: 900})
+    b = fiyat_baglami(o, 900, BUGUN)
+    assert b.seyrek is True
+    assert b.en_dusuk_gun == 0
+    metin = yorum(b, 900)
+    assert "ayın en düşüğü" not in metin
+    assert "okuma yapılan 5 günün" in metin
+
+
+def test_kesintisiz_30_gunde_yorum_degismez():
+    """Boşluksuz veride cümle D1 öncesiyle harfi harfine aynı (beklenen
+    metinler değişiklikten önceki koddan üretildi)."""
+    fs = [1000 + (i % 5) * 20 for i in range(29)] + [900]
+    b = fiyat_baglami(seri(fs), 900, BUGUN)
+    assert b.seyrek is False
+    assert yorum(b, 900) == ("🟢 Son 29 günün en düşüğü · son 30 günün "
+                             "%100'inden ucuz. Tarihsel olarak iyi bir alım noktası.")
+    b2 = fiyat_baglami(seri([1000, 1050, 950, 1100, 980] * 6), 980, BUGUN)
+    assert yorum(b2, 980) == ("🟡 Ortalamanın altında · son 30 günün %80'inden "
+                              "ucuz · tüm zamanlar dibi 950 TL.")
+
+
+def test_en_dusuk_sure_tam_14_gunluk_bosluk_zinciri_kesmez():
+    assert ZINCIR_BOSLUK_GUN == 14
+    o = okumalar_gunlerde({30: 1000, 16: 1000, 2: 1000, 0: 900})
+    assert en_dusuk_sure(o, 900, BUGUN) == 30
+
+
+def test_en_dusuk_sure_15_gunluk_bosluk_zinciri_keser():
+    """2 → 17 arası 15 gün: 17 ve 30 gün önceki okumalar süreye katılmaz."""
+    o = okumalar_gunlerde({30: 1000, 17: 1000, 2: 1000, 0: 900})
+    assert en_dusuk_sure(o, 900, BUGUN) == 2
+
+
+def test_en_dusuk_sure_bugune_15_gunluk_bosluk_sifir():
+    """Bugünden önceki en yeni okuma 15 gün önce: zincir hiç kurulmaz."""
+    o = okumalar_gunlerde({20: 1000, 15: 1000, 0: 900})
+    assert en_dusuk_sure(o, 900, BUGUN) == 0
+    o14 = okumalar_gunlerde({20: 1000, 14: 1000, 0: 900})
+    assert en_dusuk_sure(o14, 900, BUGUN) == 20
+
+
+def test_seyrek_bayragi_bosluk_sinirlari():
+    """Tam 14 gün boşluk değil, 15 gün boşluk; en yeni okuma ile bugün
+    arası da sayılır."""
+    tam = okumalar_gunlerde({56: 1000, 42: 1000, 28: 1000, 14: 1000, 0: 900})
+    assert fiyat_baglami(tam, 900, BUGUN).seyrek is False
+    assert "son 5 günün" in yorum(fiyat_baglami(tam, 900, BUGUN), 900)
+    fazla = okumalar_gunlerde({58: 1000, 44: 1000, 29: 1000, 15: 1000, 1: 900})
+    assert fiyat_baglami(fazla, 900, BUGUN).seyrek is True    # 44 → 29: 15 gün
+    bugune = okumalar_gunlerde({40: 1000, 30: 1000, 25: 1000, 20: 1000, 16: 950})
+    assert fiyat_baglami(bugune, 900, BUGUN).seyrek is True    # 16 → bugün
+
+
+def test_seyrek_pencere_basi_bosluk_sayilmaz():
+    """Veri 10 gün önce başladıysa pencerenin ilk 80 günü boşluk değildir;
+    pencere dışındaki eski okumalarla aradaki boşluk da sayılmaz."""
+    o = seri([1000] * 10 + [900])
+    assert fiyat_baglami(o, 900, BUGUN).seyrek is False
+    eski = okumalar_gunlerde({200: 1000, 150: 1000})
+    assert fiyat_baglami(eski + o, 900, BUGUN).seyrek is False
