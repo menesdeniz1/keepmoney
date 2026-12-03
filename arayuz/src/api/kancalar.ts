@@ -231,15 +231,22 @@ export function useIzlemeSil() {
 /**
  * Toplayıcıda aynı ürünü satan başka mağazaları arar.
  *
- * `enabled: false` ile başlar — arama YAVAŞ (~1-8 sn, gerekirse gerçek
+ * Kapalı başlar (`etkin: false`) — arama YAVAŞ (~1-8 sn, gerekirse gerçek
  * tarayıcı açılıyor) ve dış siteye yük bindiriyor. Sayfa her açıldığında
  * kendiliğinden çalışması kabul edilemez; kullanıcı açıkça istemeli.
+ * Varsayılan (`sorgu: null`) anahtar `KaynakTablosu`nun `refetch()`iyle
+ * paylaşılır; F1'in elle sorgusu ayrı anahtardır (`anahtar.kaynakOnerileri`).
  */
-export function useKaynakOnerileri(id: number) {
+export function useKaynakOnerileri(
+  id: number,
+  { sorgu = null, etkin = false }: { sorgu?: string | null; etkin?: boolean } = {},
+) {
   return useQuery({
-    queryKey: ['kaynak-onerileri', id] as const,
-    queryFn: () => api.kaynakOnerileri(id),
-    enabled: false,
+    queryKey: anahtar.kaynakOnerileri(id, sorgu),
+    queryFn: () => api.kaynakOnerileri(id, sorgu),
+    // F1 — `etkin` yalnızca kullanıcı bir aramayı tetikleyince doğru olur
+    // (bkz. KaynakOnerileri.tsx); sayfa açılışında istek gitmez.
+    enabled: etkin,
     // Aday listesi kısa ömürlü olmalı: fiyatlar ve listeler değişiyor.
     staleTime: 5 * 60 * 1000,
     retry: false,

@@ -110,8 +110,14 @@ def sil(izleme_id: int, k: Kullanici, db: DB):
 
 @router.get("/{izleme_id}/kaynak-onerileri",
             response_model=list[semalar.KaynakOnerisi])
-def kaynak_onerileri(izleme_id: int, k: Kullanici, db: DB):
+def kaynak_onerileri(izleme_id: int, k: Kullanici, db: DB,
+                     q: str | None = Query(None, description=(
+                         "Elle arama metni (kırpılmış 2–120 karakter). "
+                         "Verilirse ürün adı yerine bununla aranır."))):
     """Bu ürünü satan başka mağazalar için toplayıcıda arar.
+
+    Ne aranacağını servis seçer (`servisler/izleme.py::arama_sorgusu`):
+    elle `q` → okunmuş ürün adı → linkten türetme. Hiçbiri yoksa 409.
 
     YAVAŞ UÇ (~1-8 sn): dış siteye çıkıyor ve gerekirse gerçek tarayıcı
     açılıyor. Kullanıcının açıkça tetiklediği bir işlem olduğu için kabul
@@ -132,15 +138,21 @@ def kaynak_onerileri(izleme_id: int, k: Kullanici, db: DB):
     # çalışmadığını sanır. Gerçek bir denemede tam olarak bu oldu: link
     # eklendi, hemen arandı, akakçe "B0BSLHZKB6" için hiçbir şey döndürmedi.
     # Boş liste yerine SEBEBİ söylüyoruz; toplayıcıya da gereksiz istek gitmez.
-    if w.product.ad_gecici:
+    # F1: ürün HİÇ okunamıyorsa ad hiç gelmez — bu yüzden "bekle" değil,
+    # "ne arayacağını yaz" deniyor (arayüz bu durumda elle arama kutusunu açar).
+    try:
+        sorgu = svc.urun_arama_sorgusu(w.product, q)
+    except svc.GecersizDeger as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    if sorgu is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Ürün adı henüz okunmadı — arama için önce ilk tarama gerekiyor. "
-            "Birkaç dakika sonra tekrar dene.")
+            "Ürün adı henüz okunmadı ve linkten arama metni çıkarılamadı — "
+            "ne arayacağını yaz (ör. marka ve model).")
 
     cekici = HttpCekici()
     try:
-        return toplayici.ara(cekici, w.product.ad)
+        return toplayici.ara(cekici, sorgu)
     except toplayici.ErisimHatasi as e:
         # Kalıcı bir arıza değil; kullanıcı biraz sonra tekrar deneyebilir ya
         # da mağaza linkini elle ekleyebilir. Arayüz bunu böyle anlatıyor.

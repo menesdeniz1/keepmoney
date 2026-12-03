@@ -141,4 +141,18 @@ describe('istek biçimi', () => {
     await api.kivilcimlar(30)
     expect(f.mock.calls[0]?.[0]).toBe('/api/izlemeler/kivilcimlar?gun=30')
   })
+
+  it('kaynakOnerileri() sorgusuz çağrıda q parametresi yok', async () => {
+    const f = yanitVer(200, [])
+    await api.kaynakOnerileri(3)
+    expect(f.mock.calls[0]?.[0]).toBe('/api/izlemeler/3/kaynak-onerileri')
+  })
+
+  it('kaynakOnerileri(id, sorgu) F1 elle sorguyu kodlanmış q olarak gönderir', async () => {
+    const f = yanitVer(200, [])
+    await api.kaynakOnerileri(3, 'MX Master & 3S ğü')
+    const url = new URL(f.mock.calls[0]?.[0] as string, 'http://x')
+    expect(url.pathname).toBe('/api/izlemeler/3/kaynak-onerileri')
+    expect(url.searchParams.get('q')).toBe('MX Master & 3S ğü')
+  })
 })

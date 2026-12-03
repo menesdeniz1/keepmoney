@@ -2078,6 +2078,45 @@ def test_ad_okunmadan_arayinca_sebep_gosterilir(sayfa, sunucu):
     sayfa.wait_for_selector("text=Ürün adı henüz okunmadı", timeout=15000)
 
 
+def test_ad_bilinmezken_elle_sorguyla_aranir_ve_secilen_eklenir(sayfa, sunucu):
+    """F1: sunucu ne arayacağını bilemeyince (409) kutu açılır; yazılan
+    sorgu `q` ile gider, aday yine KULLANICI seçince eklenir. Toplayıcı
+    araması sahte (dış siteye çıkılmaz), ekleme gerçek."""
+    import re
+    from urllib.parse import parse_qs, urlparse
+
+    gelen_q: list[str | None] = []
+
+    def yanitla(rota):
+        q = parse_qs(urlparse(rota.request.url).query).get("q", [None])[0]
+        gelen_q.append(q)
+        if q is None:
+            rota.fulfill(status=409, content_type="application/json",
+                         body='{"detail":"Ürün adı henüz okunmadı ve linkten arama '
+                              'metni çıkarılamadı — ne arayacağını yaz."}')
+        else:
+            rota.fulfill(status=200, content_type="application/json",
+                         body='[{"ad":"Elle bulunan aday",'
+                              '"url":"https://www.akakce.com/e-fiyati,7654321.html"}]')
+
+    sayfa.route(re.compile(r"/kaynak-onerileri(\?|$)"), yanitla)
+    _detaya_git(sayfa, sunucu)
+
+    sayfa.get_by_role("button", name="Başka mağazalarda ara").click()
+    kutu = sayfa.get_by_label("Toplayıcıda aranacak metin")
+    expect(kutu).to_be_visible(timeout=15000)
+    expect(sayfa.get_by_text("ne arayacağını yaz")).to_be_visible()
+
+    kutu.fill("Logitech MX Master 3S")
+    sayfa.get_by_role("button", name="Ara", exact=True).click()
+    sayfa.wait_for_selector("text=Elle bulunan aday", timeout=15000)
+    assert gelen_q == [None, "Logitech MX Master 3S"]
+
+    sayfa.get_by_role("button", name="Elle bulunan aday kaynağını ekle").click()
+    # Önerinin kendi bağlantısı + kaynak tablosundaki yeni satır.
+    expect(sayfa.locator("a[href*='akakce.com']")).to_have_count(2, timeout=15000)
+
+
 # ── Pazar derinliği gösterimi ────────────────────────────────────
 # Koruma katmanının kullandığı sinyal kullanıcıya da gösteriliyor; amaç
 # kararın DENETLENEBİLİR olması. Burada API yanıtı değiştirilerek gerçek

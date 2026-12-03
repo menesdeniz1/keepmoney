@@ -186,8 +186,13 @@ export const api = {
   // ── Çoklu kaynak ──────────────────────────────────────────────
   // Arama YAVAŞTIR (~1-8 sn): dış siteye çıkıyor, gerekirse gerçek tarayıcı
   // açılıyor. Arayüz bekleme durumu göstermeli.
-  kaynakOnerileri: (id: number) =>
-    istek<KaynakOnerisi[]>(`/izlemeler/${id}/kaynak-onerileri`),
+  /** F1 — `sorgu` verilirse sunucu ürün adı yerine onunla arar (elle
+   *  arama); `null` = sunucu seçsin (okunmuş ad ya da linkten türetme). */
+  kaynakOnerileri: (id: number, sorgu: string | null = null) =>
+    istek<KaynakOnerisi[]>(
+      `/izlemeler/${id}/kaynak-onerileri` +
+        (sorgu !== null ? `?${new URLSearchParams({ q: sorgu })}` : ''),
+    ),
 
   // Öneri TEK BAŞINA hiçbir şey değiştirmez; kaynak ancak kullanıcı bir
   // adayı seçince eklenir.

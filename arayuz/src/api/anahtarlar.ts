@@ -16,6 +16,10 @@ export const anahtar = {
   sistemOzeti: ['sistem-ozeti'] as const,
   izlemeler: ['izlemeler'] as const,
   izleme: (id: number) => ['izleme', id] as const,
+  /** F1 — elle sorgu ANAHTARIN PARÇASI: aynı sorgu yinelenince önbellekten
+   *  gelir, yeni istek atılmaz. `null` = sunucunun seçtiği sorgu. */
+  kaynakOnerileri: (id: number, sorgu: string | null) =>
+    ['kaynak-onerileri', id, sorgu] as const,
   kivilcimlar: ['kivilcimlar'] as const,
   kivilcimlarGunle: (gun: number) => ['kivilcimlar', gun] as const,
   firsatlar: ['firsatlar'] as const,

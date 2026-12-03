@@ -2674,11 +2674,171 @@ def test_ad_okunmadan_arama_sebebiyle_reddedilir(istemci, db, monkeypatch):
 
     monkeypatch.setattr(toplayici, "ara", cagrilmamali)
 
-    basliklar, izleme_id = _izleme_kur(istemci)      # ad_gecici = True
+    # F1'den sonra: linkte anlamlı ad varsa ondan aranır; burada link
+    # yalnızca kimlik, türetilecek bir şey yok.
+    basliklar, izleme_id = _izleme_kur(
+        istemci, url="https://magaza.com/dp/B0BSLHZKB6")  # ad_gecici = True
     y = istemci.get(f"/api/izlemeler/{izleme_id}/kaynak-onerileri",
                     headers=basliklar)
     assert y.status_code == 409
     assert "henüz okunmadı" in y.json()["detail"]
+    assert "ne arayacağını yaz" in y.json()["detail"]
+
+
+# ─────────────── F1: adı okunamamış üründe arama ───────────────
+
+@pytest.fixture
+def ara_kaydi(monkeypatch):
+    """`toplayici.ara`yı sahteler ve hangi sorguyla çağrıldığını kaydeder
+    (gerçek toplayıcıya istek gitmez)."""
+    from keepmoney import toplayici
+    cagrilar: list[str] = []
+
+    def sahte(cekici, sorgu, limit=3):
+        cagrilar.append(sorgu)
+        return [toplayici.Oneri(ad="Aday", url="https://www.akakce.com/a-fiyati,1.html")]
+
+    monkeypatch.setattr(toplayici, "ara", sahte)
+    return cagrilar
+
+
+def _oneriler(istemci, basliklar, izleme_id, **params):
+    return istemci.get(f"/api/izlemeler/{izleme_id}/kaynak-onerileri",
+                       headers=basliklar, params=params)
+
+
+def test_ad_geciciyken_elle_sorguyla_aranir(istemci, ara_kaydi):
+    basliklar, izleme_id = _izleme_kur(istemci, url="https://magaza.com/dp/B0BSLHZKB6")
+    y = _oneriler(istemci, basliklar, izleme_id, q="  Logitech MX Master 3S  ")
+    assert y.status_code == 200
+    assert ara_kaydi == ["Logitech MX Master 3S"]
+
+
+def test_ad_geciciyken_linkteki_slugdan_aranir(istemci, ara_kaydi):
+    basliklar, izleme_id = _izleme_kur(
+        istemci, url="https://magaza.com/urun/logitech-mx_master-3s.html")
+    y = _oneriler(istemci, basliklar, izleme_id)
+    assert y.status_code == 200
+    assert ara_kaydi == ["logitech mx master 3s"]
+
+
+@pytest.mark.parametrize("url", [
+    "https://magaza.com/urun/p-123456",
+    "https://magaza.com/urun/p-HBCV00000ABC",
+    "https://magaza.com/urun/SKU-12345-TR",
+    "https://magaza.com/urun/a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6",
+])
+def test_ad_geciciyken_link_yalnizca_kimlikse_409_ve_toplayici_cagrilmaz(
+        istemci, ara_kaydi, url):
+    basliklar, izleme_id = _izleme_kur(istemci, url=url)
+    y = _oneriler(istemci, basliklar, izleme_id)
+    assert y.status_code == 409
+    assert ara_kaydi == []
+
+
+def test_adi_bilinen_urunde_ad_ile_q_verilince_q_ile_aranir(istemci, db, ara_kaydi):
+    basliklar, izleme_id = _izleme_kur(istemci)
+    w = db.query(Watch).filter(Watch.id == izleme_id).one()
+    w.product.ad = "Asus RTX 5070 Ti Prime"
+    w.product.ad_gecici = False
+    db.commit()
+
+    assert _oneriler(istemci, basliklar, izleme_id).status_code == 200
+    assert _oneriler(istemci, basliklar, izleme_id, q="RTX 5070 Ti OC").status_code == 200
+    assert ara_kaydi == ["Asus RTX 5070 Ti Prime", "RTX 5070 Ti OC"]
+
+
+@pytest.mark.parametrize("q", ["a", "  a  ", "     ", "", "x" * 121])
+def test_gecersiz_elle_sorgu_422(istemci, ara_kaydi, q):
+    basliklar, izleme_id = _izleme_kur(istemci)
+    y = _oneriler(istemci, basliklar, izleme_id, q=q)
+    assert y.status_code == 422
+    assert ara_kaydi == []
+
+
+def test_elle_sorgu_sinirda_kabul_edilir(istemci, ara_kaydi):
+    basliklar, izleme_id = _izleme_kur(istemci)
+    assert _oneriler(istemci, basliklar, izleme_id, q="ab").status_code == 200
+    assert _oneriler(istemci, basliklar, izleme_id, q="x" * 120).status_code == 200
+    assert ara_kaydi == ["ab", "x" * 120]
+
+
+@pytest.mark.parametrize("url, beklenen", [
+    ("https://m.com/kategori/logitech-mx-master-3s", "logitech mx master 3s"),
+    ("https://m.com/logitech_mx_master.html?renk=siyah#yorum", "logitech mx master"),
+    ("https://m.com/Urun-Adi.PHP", "Urun Adi"),
+    ("https://m.com/logitech-mx-master/", "logitech mx master"),
+    ("https://m.com/kablosuz-kulakl%C4%B1k-g%C3%BCr%C3%BClt%C3%BC",
+     "kablosuz kulaklık gürültü"),
+    ("https://m.com/çay-makinesi-ışıklı", "çay makinesi ışıklı"),
+    ("https://m.com/dp/B0BSLHZKB6", None),
+    ("https://m.com/urun/p-123456", None),
+    ("https://m.com/123-456789.html", None),
+    ("https://m.com/", None),
+    ("https://m.com", None),
+    # Yalnızca son parçaya bakılır: üstteki kategori adıyla aranmaz.
+    ("https://m.com/bilgisayar-bilesenleri/HBC00004", None),
+    # F1 incelemesi: kimlik gibi parçalar sorguya taşınmaz.
+    ("https://m.com/urun/p-HBCV00000ABC", None),
+    ("https://m.com/urun/SKU-12345-TR", None),
+    ("https://m.com/urun/sku_AB12-CD34", None),
+    ("https://m.com/urun/a1b2c3d4-e5f6-7a8b-9c0d-e1f2a3b4c5d6", None),
+    ("https://m.com/dp/B0BSLHZKB6/ref=nav_logo_x", None),
+    ("https://m.com/product_detail.php", None),
+    ("https://m.com/logitech-mx-master-3s-p-123456", "logitech mx master 3s"),
+    ("https://m.com/logitech-mx-master-3s-p-HBCV00000ABC", "logitech mx master 3s"),
+    ("https://m.com/logitech-mx-master-3s-123456789", "logitech mx master 3s"),
+    ("https://m.com/en-ucuz-logitech-mx-master-3s-fiyati,1234567.html",
+     "en ucuz logitech mx master 3s fiyati"),
+    ("https://m.com/iphone-15-128gb", "iphone 15 128gb"),
+    # 4 haneli model numarası kimlik sayılmaz.
+    ("https://m.com/asus-rtx-5070-ti-prime-oc", "asus rtx 5070 ti prime oc"),
+    # Bitişik model kodu mağaza kimliği sayılmaz; sondan en çok BİR kimlik
+    # atılır, bağlaç ancak ardından kimlik gelirse gider.
+    ("https://m.com/asus-tuf-gaming-vg27aq1a", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/msi-geforce-rtx5070ti", "msi geforce rtx5070ti"),
+    ("https://m.com/sony-wh1000xm5", "sony wh1000xm5"),
+    ("https://m.com/asus-tuf-gaming-vg27aq1a-p-HBCV00000ABC", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/asus-tuf-gaming-vg27aq1a-p-123456", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/samsung-odyssey-g5-ls27dg502euxuf-123456789",
+     "samsung odyssey g5 ls27dg502euxuf"),
+    ("https://m.com/hdmi-kablo-dp", "hdmi kablo dp"),
+])
+def test_linkten_arama_sorgusu(url, beklenen):
+    from keepmoney.servisler.izleme import linkten_arama_sorgusu
+    assert linkten_arama_sorgusu(url) == beklenen
+
+
+def test_linkten_arama_sorgusu_uzun_slug_kelime_sinirinda_kesilir():
+    from keepmoney.servisler.izleme import ARAMA_SORGU_EN_COK, linkten_arama_sorgusu
+    s = linkten_arama_sorgusu("https://m.com/" + "-".join(["kelime"] * 40))
+    assert s is not None and len(s) <= ARAMA_SORGU_EN_COK
+    assert s.split() == ["kelime"] * len(s.split())
+
+
+def test_arama_sorgusu_secim_sirasi():
+    from keepmoney.servisler.izleme import GecersizDeger, arama_sorgusu
+    slug = "https://m.com/logitech-mx-master"
+    kimlik = "https://m.com/dp/B0BSLHZKB6"
+    # q her şeyden önce gelir (ad bilinse bile)
+    assert arama_sorgusu(" MX 3S ", ad="Ad", ad_gecici=False, kaynak_url=slug) == "MX 3S"
+    # q yoksa okunmuş ad; link bakılmaz
+    assert arama_sorgusu(None, ad="Ad", ad_gecici=False, kaynak_url=slug) == "Ad"
+    # ad geçiciyse linkten
+    assert arama_sorgusu(None, ad="x", ad_gecici=True, kaynak_url=slug) == "logitech mx master"
+    # türetilemiyorsa / kaynak yoksa None
+    assert arama_sorgusu(None, ad="B0BSLHZKB6", ad_gecici=True, kaynak_url=kimlik) is None
+    assert arama_sorgusu(None, ad="x", ad_gecici=True, kaynak_url=None) is None
+    with pytest.raises(GecersizDeger):
+        arama_sorgusu(" a ", ad="Ad", ad_gecici=False, kaynak_url=slug)
+
+
+def test_elle_sorguyla_baskasinin_izlemesi_404_toplayici_cagrilmaz(istemci, ara_kaydi):
+    _, izleme_id = _izleme_kur(istemci)
+    baskasi = kayit_ol(istemci, "b@ornek.com")
+    y = _oneriler(istemci, baskasi, izleme_id, q="Logitech MX")
+    assert y.status_code == 404
+    assert ara_kaydi == []
 
 
 def test_toplayiciya_ulasilamazsa_503_doner(istemci, db, monkeypatch):
