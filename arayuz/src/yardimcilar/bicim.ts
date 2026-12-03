@@ -34,6 +34,20 @@ export function tarih(iso: string | null | undefined): string {
   })
 }
 
+/** Tam tarih ve saat (Türkiye) — `title` gibi ayrıntı yerleri için. */
+export function tarihSaat(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  return d.toLocaleString('tr-TR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Istanbul',
+  })
+}
+
 export function goreliZaman(iso: string | null | undefined): string {
   if (!iso) return 'hiç'
   const d = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)

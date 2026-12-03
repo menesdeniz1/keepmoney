@@ -30,6 +30,17 @@ export interface SistemYapilandirmasi {
   eposta_gonderimi: boolean
 }
 
+/** `/api/sistem/ozet` — tarama kapsamı ve fiyat tazeliği (B1). */
+export interface SistemOzeti {
+  toplam_urun: number
+  /** Son 24 saatte başarılı okuması olmayan ürün (kurulum geneli). */
+  bayat_urun: number
+  /** Kurulumdaki fiyatlı son okumanın zamanı (naive UTC); hiç yoksa null. */
+  son_basarili_okuma: string | null
+  /** Kullanıcının fiyatı olan ürünlerinden fiyatı 7 günden eski olanlar. */
+  fiyati_eski_urun: number
+}
+
 export interface SetGuncelleGirdi {
   ad?: string
   hedef_butce?: number | null
@@ -117,6 +128,17 @@ export interface UrunOzet {
   medyan90: number | null
   yuzdelik: number | null
   gecmis_gun: number | null
+  /**
+   * B1 — fiyatın GERÇEK yaşı: fiyatlı son okumanın zamanı (naive UTC).
+   * `son_kontrol` fiyat okunmasa da yenilenir; bu alan yenilenmez.
+   */
+  fiyat_ts: string | null
+  /**
+   * "N gün önceki fiyat" metnindeki N. Sunucu yalnızca fiyat son kontrolden
+   * daha eski bir Türkiye gününe aitse doldurur; arayüz kuralı yeniden
+   * HESAPLAMAZ, yalnızca doluysa metni gösterir.
+   */
+  fiyat_bayat_gun: number | null
 }
 
 /** BACKLOG B2 — geçmişin kaynak bazında bölünmüş hâli. Tek kaynaklı

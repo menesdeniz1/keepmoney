@@ -15,6 +15,7 @@ import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
 import ListeKontrol from '../bilesenler/ListeKontrol'
 import SorguHatasi from '../bilesenler/SorguHatasi'
+import TazelikSatiri from '../bilesenler/TazelikSatiri'
 import UstKutucuklar from '../bilesenler/UstKutucuklar'
 import { useGenisEkran } from '../yardimcilar/genisEkran'
 import { efektifGorunum, gorunumBaslangici, GORUNUM_ANAHTARI, type GorunumTercihi } from '../yardimcilar/gorunum'
@@ -156,6 +157,10 @@ export default function Panel() {
 
   return (
     <div className="space-y-6">
+      {/* B1 — son başarılı okuma ve fiyatı eski ürün sayısı; uç okunamazsa
+          satır hiç çizilmez. */}
+      <TazelikSatiri />
+
       <section className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Takip listem</h1>

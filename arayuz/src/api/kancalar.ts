@@ -34,6 +34,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SistemOzeti,
   SistemYapilandirmasi,
   UyariTuru,
 } from './tipler'
@@ -73,6 +74,19 @@ export function useYapilandirma(): UseQueryResult<SistemYapilandirmasi> {
     queryKey: anahtar.yapilandirma,
     queryFn: api.yapilandirma,
     staleTime: Infinity,
+  })
+}
+
+/**
+ * B1 — panelin üstündeki tazelik satırı. Hata yeniden DENENMEZ: satır
+ * yardımcı bilgi, uç okunamazsa hiç görünmez (panel bozulmaz).
+ */
+export function useSistemOzeti(): UseQueryResult<SistemOzeti> {
+  return useQuery({
+    queryKey: anahtar.sistemOzeti,
+    queryFn: api.sistemOzeti,
+    retry: false,
+    staleTime: 60_000,
   })
 }
 

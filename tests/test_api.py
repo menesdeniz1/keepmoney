@@ -1395,8 +1395,9 @@ def test_izleme_listesi_n_arti_bir_sorgu_yapmaz(istemci, db):
 
     assert len(y.json()) == 12
     secmeler = [s for s in sorgular if s.lstrip().upper().startswith("SELECT")]
-    # kullanıcı + izlemeler + ürünler = 3; N+1 olsaydı 14+ olurdu
-    assert len(secmeler) <= 4, f"{len(secmeler)} SELECT: {secmeler}"
+    # kullanıcı + izlemeler + ürünler + setler = 4, B1'in fiyat yaşı
+    # (tek gruplu sorgu) ile 5; N+1 olsaydı 14+ olurdu
+    assert len(secmeler) <= 5, f"{len(secmeler)} SELECT: {secmeler}"
 
 
 # ─────────────────── kıvılcım ucu (BACKLOG A5) ───────────────────
@@ -1659,9 +1660,10 @@ def test_firsatlar_ek_sorgu_acmaz(istemci, db):
 
     assert len(y.json()) == 10
     secmeler = [s for s in sorgular if s.lstrip().upper().startswith("SELECT")]
-    # kullanıcı + izlemeler+ürün JOIN'i + setler = 3; ürün sayısıyla artan
-    # bir sorgu olsaydı (N+1) 13+ olurdu.
-    assert len(secmeler) <= 4, f"{len(secmeler)} SELECT: {secmeler}"
+    # kullanıcı + izlemeler+ürün JOIN'i + ürünler + setler = 4, B1'in fiyat
+    # yaşı (tek gruplu sorgu) ile 5; ürün sayısıyla artan bir sorgu olsaydı
+    # (N+1) 13+ olurdu.
+    assert len(secmeler) <= 5, f"{len(secmeler)} SELECT: {secmeler}"
 
 
 # ─────────────────── izleyen sayacı ───────────────────
@@ -2831,3 +2833,217 @@ def test_servis_tasan_fiyati_reddeder_bot_yolu(istemci, db):
                 svc.guncelle(db, k, i, **{alan: deger})
     with pytest.raises(svc.GecersizDeger, match="en fazla"):
         svc.ekle(db, k, "https://magaza.com/urun-b", hedef_fiyat=TASAN)
+
+
+# ─────────────────── fiyatın yaşı (B1) ───────────────────
+
+def _fiyat_yasi_kur(istemci, db, b, yol, *, okumalar, son_kontrol,
+                    guncel_fiyat=1000.0):
+    """İzleme ekler; ürüne `son_kontrol`/`guncel_fiyat` ve
+    `[(fiyat | None, ts), ...]` okumalarını elle yazar. İzleme id'si döner."""
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": f"https://magaza.com/{yol}"}).json()["id"]
+    w = db.query(Watch).filter(Watch.id == i).one()
+    kaynak = db.query(Source).filter(Source.product_id == w.product_id).one()
+    for fiyat, ts in okumalar:
+        db.add(PriceReading(product_id=w.product_id, source_id=kaynak.id,
+                            fiyat=fiyat, ts=ts,
+                            stokta_var=fiyat is not None))
+    w.product.son_kontrol = son_kontrol
+    w.product.guncel_fiyat = guncel_fiyat
+    db.commit()
+    return i
+
+
+def test_fiyat_bayat_gun_kurali_turkiye_gunune_gore():
+    """Saf kural: Türkiye günü belirleyici, UTC günü değil; N bugüne göre."""
+    from datetime import date, datetime
+
+    from keepmoney.servisler.urun import fiyat_bayat_gun
+
+    bugun = date(2026, 12, 3)
+    # 20:59 UTC = 23:59 TR (1 Aralık); 21:01 UTC = 00:01 TR (2 Aralık).
+    # UTC'de aynı gün, Türkiye'de farklı gün → dolu.
+    assert fiyat_bayat_gun(datetime(2026, 12, 1, 20, 59),
+                           datetime(2026, 12, 1, 21, 1), bugun) == 2
+    # UTC'de farklı gün, Türkiye'de aynı gün (2 Aralık) → None.
+    assert fiyat_bayat_gun(datetime(2026, 12, 1, 21, 1),
+                           datetime(2026, 12, 2, 20, 0), bugun) is None
+    # Fiyat dün, kontrol bugün → en az 1.
+    assert fiyat_bayat_gun(datetime(2026, 12, 2, 9, 0),
+                           datetime(2026, 12, 3, 9, 0), bugun) == 1
+    assert fiyat_bayat_gun(None, datetime(2026, 12, 3, 9, 0), bugun) is None
+    assert fiyat_bayat_gun(datetime(2026, 12, 2, 9, 0), None, bugun) is None
+
+
+def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
+    """Dört durum, üç uçta aynı sonuç:
+    • fiyat eski günden, `son_kontrol` yeni (stokta-yok yanıtı) → dolu ve doğru,
+    • bugün okunan → None,
+    • `fiyat_ts` ile `son_kontrol` aynı (eski) günde → None,
+    • hiç fiyatlı okuma yok → ikisi de None."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    eski = simdi - timedelta(days=10)
+    bes_gun = simdi - timedelta(days=5)
+
+    bayat = _fiyat_yasi_kur(istemci, db, b, "bayat",
+                            okumalar=[(900.0, eski - timedelta(days=1)),
+                                      (1000.0, eski), (None, simdi)],
+                            son_kontrol=simdi)
+    taze = _fiyat_yasi_kur(istemci, db, b, "taze",
+                           okumalar=[(1000.0, simdi)], son_kontrol=simdi)
+    ayni_gun = _fiyat_yasi_kur(istemci, db, b, "ayni-gun",
+                               okumalar=[(1000.0, bes_gun)],
+                               son_kontrol=bes_gun)
+    fiyatsiz = _fiyat_yasi_kur(istemci, db, b, "fiyatsiz",
+                               okumalar=[(None, simdi)], son_kontrol=simdi,
+                               guncel_fiyat=None)
+    for i in (bayat, taze, ayni_gun, fiyatsiz):
+        _urun_kur(db, i, sinyal="dip", yuzdelik=50, gecmis_gun=10)
+
+    beklenen_n = (tr_bugun() - tr_gun(eski)).days
+    beklenen = {
+        bayat: (eski, beklenen_n),
+        taze: (simdi, None),
+        ayni_gun: (bes_gun, None),
+        fiyatsiz: (None, None),
+    }
+
+    def dogrula(urun, izleme_id):
+        ts, n = beklenen[izleme_id]
+        assert urun["fiyat_bayat_gun"] == n, (izleme_id, urun)
+        if ts is None:
+            assert urun["fiyat_ts"] is None
+        else:
+            assert urun["fiyat_ts"] == ts.isoformat()
+
+    liste = istemci.get("/api/izlemeler", headers=b).json()
+    assert len(liste) == 4
+    for kayit in liste:
+        dogrula(kayit["urun"], kayit["id"])
+    firsatlar = istemci.get("/api/firsatlar", headers=b).json()
+    assert len(firsatlar) == 4
+    for kayit in firsatlar:
+        dogrula(kayit["urun"], kayit["id"])
+    for i in beklenen:
+        dogrula(istemci.get(f"/api/izlemeler/{i}", headers=b).json()["urun"], i)
+    assert beklenen_n >= 10
+
+
+def test_fiyat_yasi_patch_yanitinda_da_dolu(istemci, db):
+    """PATCH de `IzlemeYaniti` döner: alan orada da tutarlı dolmalı."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    i = _fiyat_yasi_kur(istemci, db, b, "patch",
+                        okumalar=[(1000.0, simdi - timedelta(days=4))],
+                        son_kontrol=simdi)
+    y = istemci.patch(f"/api/izlemeler/{i}", headers=b,
+                      json={"hedef_fiyat": 500}).json()
+    assert y["urun"]["fiyat_bayat_gun"] is not None
+    assert y["urun"]["fiyat_ts"] is not None
+
+
+def test_fiyat_yasi_liste_sorgu_sayisi_urun_sayisindan_bagimsiz(istemci, db):
+    """Fiyat yaşı TEK gruplu sorguyla gelir: ürün sayısı 2'den 8'e çıkınca
+    liste ucunun SELECT sayısı değişmez; B1 öncesine göre en çok +1."""
+    from datetime import timedelta
+
+    from sqlalchemy import event
+
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+
+    def say() -> int:
+        sorgular: list[str] = []
+        motor = db.get_bind()
+
+        def yakala(conn, cursor, ifade, *a, **kw):
+            if ifade.lstrip().upper().startswith("SELECT"):
+                sorgular.append(ifade)
+
+        event.listen(motor, "before_cursor_execute", yakala)
+        try:
+            assert istemci.get("/api/izlemeler", headers=b).status_code == 200
+        finally:
+            event.remove(motor, "before_cursor_execute", yakala)
+        return len(sorgular)
+
+    for n in range(2):
+        _fiyat_yasi_kur(istemci, db, b, f"az-{n}",
+                        okumalar=[(1000.0, simdi - timedelta(days=3))],
+                        son_kontrol=simdi)
+    iki = say()
+    for n in range(6):
+        _fiyat_yasi_kur(istemci, db, b, f"cok-{n}",
+                        okumalar=[(1000.0, simdi - timedelta(days=3))],
+                        son_kontrol=simdi)
+    sekiz = say()
+    assert iki == sekiz
+    # kullanıcı + izlemeler + ürünler + setler = 4 (B1 öncesi), + fiyat yaşı
+    assert sekiz <= 5
+
+
+def test_sistem_ozeti_tazelik_worker_iki_gundur_kapali(istemci, db):
+    """Worker iki gündür kapalı: son başarılı okuma 2 gün önce. Fiyatı 7
+    günden eski ürün sayısı YALNIZCA istekte bulunanın izlediği, fiyatı olan
+    ürünleri sayar; fiyatsız okuma "başarılı okuma" sayılmaz."""
+    from datetime import datetime, timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    a = kayit_ol(istemci, eposta="a@ornek.com")
+    c = kayit_ol(istemci, eposta="c@ornek.com")
+    simdi = utc_simdi()
+    iki_gun = simdi - timedelta(days=2)
+
+    # A: eski (10 gün) → sayılır; yeni (2 gün) → sayılmaz; guncel_fiyat
+    # yok ama 9 günlük okuma → sayılmaz; hiç fiyatlı okuma yok → sayılmaz.
+    _fiyat_yasi_kur(istemci, db, a, "a-eski",
+                    okumalar=[(1000.0, simdi - timedelta(days=10))],
+                    son_kontrol=iki_gun)
+    _fiyat_yasi_kur(istemci, db, a, "a-yeni",
+                    okumalar=[(1000.0, iki_gun)], son_kontrol=iki_gun)
+    _fiyat_yasi_kur(istemci, db, a, "a-fiyatsiz-guncel",
+                    okumalar=[(1000.0, simdi - timedelta(days=9))],
+                    son_kontrol=iki_gun, guncel_fiyat=None)
+    # Fiyatsız okuma (stokta yok) en yeni satır ama "başarılı" değil.
+    _fiyat_yasi_kur(istemci, db, a, "a-hic",
+                    okumalar=[(None, simdi - timedelta(days=1))],
+                    son_kontrol=simdi - timedelta(days=1), guncel_fiyat=None)
+    # C: iki eski ürün — A'nın sayımına GİRMEMELİ.
+    for n in range(2):
+        _fiyat_yasi_kur(istemci, db, c, f"c-eski-{n}",
+                        okumalar=[(1000.0, simdi - timedelta(days=30))],
+                        son_kontrol=iki_gun)
+
+    y = istemci.get("/api/sistem/ozet", headers=a)
+    assert y.status_code == 200
+    veri = y.json()
+    assert datetime.fromisoformat(veri["son_basarili_okuma"]) == iki_gun
+    assert veri["fiyati_eski_urun"] == 1
+    # Mevcut alanlar korunuyor.
+    assert {"toplam_urun", "bayat_urun"} <= set(veri)
+
+    assert istemci.get("/api/sistem/ozet", headers=c).json()["fiyati_eski_urun"] == 2
+
+
+def test_sistem_ozeti_hic_okuma_yokken(istemci):
+    b = kayit_ol(istemci)
+    veri = istemci.get("/api/sistem/ozet", headers=b).json()
+    assert veri["son_basarili_okuma"] is None
+    assert veri["fiyati_eski_urun"] == 0
+
+
+def test_sistem_ozeti_kimlik_ister(istemci):
+    assert istemci.get("/api/sistem/ozet").status_code == 401

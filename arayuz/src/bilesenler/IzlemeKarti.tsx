@@ -3,6 +3,7 @@ import { BellOff, Clock, Lock, PauseCircle } from 'lucide-react'
 
 import { useKivilcimlar } from '../api/kancalar'
 import type { Izleme } from '../api/tipler'
+import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
 import { goreliZaman, hedefeKalan, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
@@ -85,6 +86,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
           <div className="font-mono text-lg font-semibold">
             {tl(urun.guncel_fiyat)}
           </div>
+          <FiyatYasi urun={urun} className="block" />
           {durum && (
             <div
               className={`text-xs font-medium ${

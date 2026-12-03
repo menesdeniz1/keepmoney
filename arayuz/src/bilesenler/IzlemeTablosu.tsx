@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { Izleme } from '../api/tipler'
 import { goreliZaman, hedefeKalan, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
 import type { SiralamaSecenegi } from '../yardimcilar/siralama'
+import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
 
@@ -119,6 +120,7 @@ export default function IzlemeTablosu({
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {tl(urun.guncel_fiyat)}
+                  <FiyatYasi urun={urun} className="block font-sans" />
                 </td>
                 <td
                   className={`px-3 py-2 text-right tabular-nums ${

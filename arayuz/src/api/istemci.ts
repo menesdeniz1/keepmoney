@@ -19,6 +19,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SistemOzeti,
   SistemYapilandirmasi,
   Uyari,
   UyariTuru,
@@ -136,6 +137,9 @@ export const api = {
 
   // Kimliksiz: giriş ekranındaki "parolamı unuttum" akışı da okuyor.
   yapilandirma: () => istek<SistemYapilandirmasi>('/sistem/yapilandirma'),
+
+  /** B1 — panelin üstündeki tazelik satırı. Oturum ister. */
+  sistemOzeti: () => istek<SistemOzeti>('/sistem/ozet'),
 
   // ── İzleme ────────────────────────────────────────────────────
   izlemeler: () => istek<Izleme[]>('/izlemeler'),

@@ -26,6 +26,8 @@ function urun(parcaGirdi: Partial<UrunOzet> & { id: number; ad: string }): UrunO
     medyan90: null,
     yuzdelik: null,
     gecmis_gun: null,
+    fiyat_ts: null,
+    fiyat_bayat_gun: null,
     ...parcaGirdi,
   }
 }
