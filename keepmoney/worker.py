@@ -86,8 +86,8 @@ KAYNAK_TAZELIK_SAAT = 24
 # ── Fiyat geçmişi penceresi ──────────────────────────────────────
 # Analizin geriye baktığı en uzun SABİT pencere 90 gün (`analiz._pencere`).
 # +1 gün pay: tur sırasında Türkiye gece yarısı geçerse pencere kaymasın.
-# Daha eski geçmiş (tüm zamanların dibi, "son N günün en düşüğü", gün sayısı,
-# seyrek veride trend) ham satır olarak değil GÜNLÜK MİNİMUM olarak çekilir —
+# Daha eski geçmiş (tüm zamanların dibi, "son N günün en düşüğü", seyrek
+# veride trend) ham satır olarak değil GÜNLÜK MİNİMUM olarak çekilir —
 # analiz zaten yalnızca günlük minimumlara bakıyor, sonuç birebir aynı.
 GECMIS_PENCERE_GUN = 91
 
@@ -642,17 +642,20 @@ class Tarayici:
         # dokunulmaz — eski değer olduğu gibi durur.
         #
         # `gecmis_gun`, baglam'ın MIN_GUN (5) eşiğinden BAĞIMSIZ yazılır:
-        # A7'nin "3/7 gün — geçmiş biriktiriliyor" göstergesi tam da bu ham
-        # gün sayısına ihtiyaç duyuyor; sinyal daha hesaplanamıyor olsa bile
-        # ilerlemeyi göstermek gerekiyor.
+        # A7'nin "3/7 gün — geçmiş biriktiriliyor" göstergesi sinyal daha
+        # hesaplanamıyor olsa bile ilerlemeyi gösterir. Sayı, sinyal kapısının
+        # baktığı 90 günlük penceredeki okuma günüdür (tüm zamanlar değil):
+        # gösterge "7/7" dediğinde kapı da 7 görür.
+        #
+        # Fiyat okunduğu halde bağlam yoksa (pencere boşaldı / MIN_GUN altına
+        # düştü) dört sinyal sütunu boşaltılır: eski rozet kalmasın.
         if fiyat_okundu_bu_tur:
-            urun.gecmis_gun = len(analiz.gunluk_minimumlar(gecmis))
+            urun.gecmis_gun = analiz.pencere_gun_sayisi(gecmis)
             urun.baglam_ts = utc_simdi()
-            if baglam is not None:
-                urun.sinyal = baglam.sinyal
-                urun.dip90 = baglam.dip90
-                urun.medyan90 = baglam.medyan90
-                urun.yuzdelik = baglam.yuzdelik
+            urun.sinyal = baglam.sinyal if baglam else None
+            urun.dip90 = baglam.dip90 if baglam else None
+            urun.medyan90 = baglam.medyan90 if baglam else None
+            urun.yuzdelik = baglam.yuzdelik if baglam else None
 
         # Fiyata dayalı uyarılar (HEDEF/acil, YÜZDE, DIP, SAHTE_İNDİRİM)
         # YALNIZCA bu tur fiyat gerçekten okunduysa üretilir. Okunamayan turda
@@ -1137,8 +1140,7 @@ class Tarayici:
         (sık taranan ürün yılda ~17.000 satır). 90 günlük hesaplar (dip90,
         medyan, yüzdelik, sahte indirim, dip kırılması, oynaklık) pencereden
         çıkar. Pencere dışını isteyenler — tüm zamanların dibi ve tarihi,
-        "son N gündür en düşük", toplam gün sayısı (`gecmis_gun`), seyrek
-        veride trendin son 7 günü — yalnızca GÜNLÜK MİNİMUMLARA bakıyor
+        "son N gündür en düşük", seyrek veride trendin son 7 günü — yalnızca GÜNLÜK MİNİMUMLARA bakıyor
         (`analiz.gunluk_minimumlar`); eski kısım veritabanında güne göre
         gruplanıp gün başına tek satır gelir. Sonuç tam geçmişle birebir aynı.
         """

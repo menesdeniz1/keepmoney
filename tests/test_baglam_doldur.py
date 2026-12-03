@@ -77,8 +77,9 @@ def gecici_veritabani(tmp_path, monkeypatch):
     gecici_motor.dispose()
 
 
-def _urun_ve_gecmis_ekle(yol, urun_id, ad, guncel_fiyat, gun_sayisi):
-    """`gun_sayisi` FARKLI güne yayılan okuma ekler."""
+def _urun_ve_gecmis_ekle(yol, urun_id, ad, guncel_fiyat, gun_sayisi, once=0):
+    """`gun_sayisi` FARKLI güne yayılan okuma ekler; en yenisi bugünden
+    `once + 1` gün önce."""
     from keepmoney.zaman import utc_simdi
 
     simdi = utc_simdi()
@@ -100,7 +101,7 @@ def _urun_ve_gecmis_ekle(yol, urun_id, ad, guncel_fiyat, gun_sayisi):
                 "INSERT INTO price_readings (source_id, product_id, fiyat, ts) "
                 "VALUES (:sid, :pid, :f, :ts)"),
                 {"sid": urun_id, "pid": urun_id, "f": guncel_fiyat + gun,
-                 "ts": (simdi - timedelta(days=gun)).isoformat()})
+                 "ts": (simdi - timedelta(days=gun + once)).isoformat()})
     motor.dispose()
 
 
@@ -194,3 +195,25 @@ def test_gecmisi_olmayan_urun_atlanir(gecici_veritabani):
     satir = _urunu_oku(yol, 1)
     assert satir["sinyal"] is None
     assert satir["baglam_ts"] is None
+
+
+def test_penceresi_bosalan_urunde_eski_rozet_silinir(gecici_veritabani):
+    """D2: geçmişi yalnızca 100+ gün önce olan ürün. gecmis_gun worker'la
+    aynı tanımla (90 günlük pencere) 0 yazılır; önceden yazılmış sinyal ve
+    istatistikler boşaltılır."""
+    yol = gecici_veritabani
+    _urun_ve_gecmis_ekle(yol, urun_id=1, ad="Eski Ürün",
+                         guncel_fiyat=1000, gun_sayisi=6, once=99)
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE products SET sinyal='dip', dip90=900, medyan90=1000, "
+            "yuzdelik=95, gecmis_gun=6 WHERE id=1"))
+    motor.dispose()
+
+    bd.main([])
+
+    satir = _urunu_oku(yol, 1)
+    assert satir["gecmis_gun"] == 0
+    assert satir["sinyal"] is None
+    assert (satir["dip90"], satir["medyan90"], satir["yuzdelik"]) == (None, None, None)

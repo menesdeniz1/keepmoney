@@ -36,6 +36,11 @@ MIN_GUN = 5
 # %2'lik pay bilinçli: kuruş farkıyla dibi ıskalayan fiyat pratikte diptir.
 DIP_TOLERANS = 1.02
 
+# Sinyal penceresi: dip90/medyan90/yüzdelik ve "N/7 gün" göstergesi bugün
+# DAHİL son bu kadar takvim gününe bakar. Kapı (fiyat_baglami) ile gösterge
+# (pencere_gun_sayisi) aynı sayıyı buradan alır.
+PENCERE_GUN = 90
+
 # Sahte indirim eşiği: medyandan bu kadar pahalıysa "indirim" gerçek değildir.
 SAHTE_INDIRIM_ESIGI = 1.10
 
@@ -124,6 +129,15 @@ def _pencere(gunluk: dict[date, float], gun: int, bugun: date) -> list[float]:
     return [v for g, v in gunluk.items() if sinir < g <= bugun]
 
 
+def pencere_gun_sayisi(okumalar: list[Okuma], bugun: date | None = None) -> int:
+    """Sinyal penceresindeki (son PENCERE_GUN gün, bugün dahil) okuma günü
+    sayısı — `fiyat_baglami`'nin MIN_GUN kapısının ve `gun_sayisi`'nin
+    baktığı sayının AYNISI. `urun.gecmis_gun` göstergesi bunu yazar; tüm
+    zamanların gün sayısını yazsaydı arayüz "7/7 gün" derken worker susardı."""
+    bugun = bugun or tr_bugun()
+    return len(_pencere(gunluk_minimumlar(okumalar), PENCERE_GUN, bugun))
+
+
 def _uzun_bosluk_var_mi(gunler: list[date], bugun: date) -> bool:
     """Okuma günleri arasında ya da en yeni okuma günü ile bugün arasında
     ZINCIR_BOSLUK_GUN'den uzun aralık var mı? İlk okuma gününden önceki
@@ -184,7 +198,7 @@ def sahte_indirim_mi(guncel: float, gunluk: dict[date, float],
     yanlış pozitif üretiyor.
     """
     bugun = bugun or tr_bugun()
-    doksan = _pencere(gunluk, 90, bugun)
+    doksan = _pencere(gunluk, PENCERE_GUN, bugun)
     if len(doksan) < MIN_GUN or guncel <= 0:
         return False
 
@@ -315,7 +329,7 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
 
     bugun = bugun or tr_bugun()
     gunluk = gunluk_minimumlar(okumalar)
-    doksan = _pencere(gunluk, 90, bugun)
+    doksan = _pencere(gunluk, PENCERE_GUN, bugun)
     if len(doksan) < MIN_GUN:
         return None
 
@@ -361,7 +375,8 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
         trend_gucu=guc,
         en_dusuk_gun=en_dusuk_sure(okumalar, guncel, bugun),
         seyrek=_uzun_bosluk_var_mi(
-            [g for g in gunluk if bugun - timedelta(days=90) < g], bugun),
+            [g for g in gunluk if bugun - timedelta(days=PENCERE_GUN) < g],
+            bugun),
     )
 
 

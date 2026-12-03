@@ -9,7 +9,8 @@ zaten duran fiyat geçmişinden aynı hesabı yapıp sütunları doldurur —
 worker'ın yapacağı işin görünür kısmını, taramayı beklemeden önden bitirir.
 
 GÜVENLE TEKRAR ÇALIŞTIRILABİLİR: girdi (fiyat geçmişi) değişmediği sürece
-sinyal/dip90/medyan90/yüzdelik/gecmis_gun için aynı sonucu üretir. Yalnızca
+sinyal/dip90/medyan90/yüzdelik/gecmis_gun için aynı sonucu üretir
+(gecmis_gun = son 90 günün okuma günü; günler geçtikçe pencere kayar). Yalnızca
 `baglam_ts` her çalıştırmada güncellenir — bu satırın "en son ne zaman
 hesaplandığı" anlamına geldiği, `worker.py`deki A2 mantığıyla aynı.
 
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
                 veri_yok += 1
                 continue
 
-            gecmis_gun = len(analiz.gunluk_minimumlar(gecmis))
+            gecmis_gun = analiz.pencere_gun_sayisi(gecmis)
             baglam = analiz.fiyat_baglami(gecmis, urun.guncel_fiyat)
 
             if secim.deneme:
@@ -77,17 +78,18 @@ def main(argv: list[str] | None = None) -> int:
                     biriktiriyor += 1
                 continue
 
-            # A2'deki YAZMA KURALIYLA BİREBİR AYNI: gecmis_gun/baglam_ts
-            # MIN_GUN eşiğinden bağımsız güncellenir (A7'nin "N/7 gün"
-            # göstergesi buna dayanıyor); sinyal ancak baglam hesaplanabildiyse
-            # yazılır.
+            # Worker'ın fiyat okunan turdaki YAZMA KURALIYLA BİREBİR AYNI:
+            # gecmis_gun/baglam_ts MIN_GUN eşiğinden bağımsız güncellenir
+            # (A7'nin "N/7 gün" göstergesi buna dayanıyor). gecmis_gun, sinyal
+            # kapısının 90 günlük penceresindeki okuma günüdür. Bağlam
+            # hesaplanamazsa dört sinyal sütunu boşaltılır (eski rozet kalmaz).
             urun.gecmis_gun = gecmis_gun
             urun.baglam_ts = utc_simdi()
+            urun.sinyal = baglam.sinyal if baglam else None
+            urun.dip90 = baglam.dip90 if baglam else None
+            urun.medyan90 = baglam.medyan90 if baglam else None
+            urun.yuzdelik = baglam.yuzdelik if baglam else None
             if baglam is not None:
-                urun.sinyal = baglam.sinyal
-                urun.dip90 = baglam.dip90
-                urun.medyan90 = baglam.medyan90
-                urun.yuzdelik = baglam.yuzdelik
                 sinyalli += 1
             else:
                 biriktiriyor += 1

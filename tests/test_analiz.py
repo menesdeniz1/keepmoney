@@ -3,12 +3,14 @@ from datetime import date, datetime, timedelta
 
 from keepmoney.analiz import (
     MIN_GUN,
+    PENCERE_GUN,
     ZINCIR_BOSLUK_GUN,
     Okuma,
     dip_kirildi_mi,
     en_dusuk_sure,
     fiyat_baglami,
     gunluk_minimumlar,
+    pencere_gun_sayisi,
     sahte_indirim_mi,
     trend,
     yorum,
@@ -441,3 +443,23 @@ def test_seyrek_pencere_basi_bosluk_sayilmaz():
     assert fiyat_baglami(o, 900, BUGUN).seyrek is False
     eski = okumalar_gunlerde({200: 1000, 150: 1000})
     assert fiyat_baglami(eski + o, 900, BUGUN).seyrek is False
+
+
+# ---------- gösterge penceresi (D2) ----------
+
+def test_pencere_gun_sayisi_sinyal_kapisiyla_ayni():
+    """Gösterge, fiyat_baglami'nin gun_sayisi'yla aynı sayıyı verir; 90
+    günden eski ve ileri tarihli günler sayılmaz."""
+    assert PENCERE_GUN == 90
+    o = seri([1000] * 95) + [Okuma(datetime(2026, 8, 16), 10)]
+    assert pencere_gun_sayisi(o, BUGUN) == 90
+    assert fiyat_baglami(o, 1000, BUGUN).gun_sayisi == 90
+
+
+def test_pencere_gun_sayisi_eski_veriyi_saymaz():
+    """100+ gün önce 6 okuma günü + bugün: gösterge 1, bağlam yok."""
+    eski = seri([1000] * 6, bitis=BUGUN - timedelta(days=100))
+    o = eski + seri([900])
+    assert pencere_gun_sayisi(o, BUGUN) == 1
+    assert fiyat_baglami(o, 900, BUGUN) is None
+    assert pencere_gun_sayisi([], BUGUN) == 0
