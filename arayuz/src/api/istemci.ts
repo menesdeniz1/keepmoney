@@ -19,6 +19,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SetKarsilastirma,
   SistemOzeti,
   SistemYapilandirmasi,
   Uyari,
@@ -218,6 +219,10 @@ export const api = {
 
   setGecmis: (setId: number) =>
     istek<SetGecmisNoktasi[]>(`/setler/${setId}/gecmis`),
+
+  /** B3 — adaylar yan yana, fiyata göre sıralı (salt-okur). */
+  setKarsilastir: (setId: number) =>
+    istek<SetKarsilastirma>(`/setler/${setId}/karsilastir`),
 
   // ── Uyarı ─────────────────────────────────────────────────────
   // BACKLOG G2 — `tur` tekrarlanan parametre olarak gönderilir

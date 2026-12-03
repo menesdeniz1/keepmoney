@@ -1,6 +1,8 @@
 import { Suspense, lazy, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, LineChart, Pencil, Plus, Trash2, X } from 'lucide-react'
+import {
+  ChevronDown, ChevronRight, LineChart, Pencil, Plus, Table2, Trash2, X,
+} from 'lucide-react'
 
 import {
   useSetGuncelle, useSetOlustur, useSetSil, useSetUyeCikar, useSetler,
@@ -9,6 +11,7 @@ import Onay from '../bilesenler/Onay'
 // Recharts ~400 KB (bkz. IzlemeDetay.tsx aynı gerekçe) — Setler sayfası
 // her açılışta indirmesin diye yalnızca "Geçmiş" tıklanınca yüklenir.
 const SetGecmisBolumu = lazy(() => import('../bilesenler/SetGecmisBolumu'))
+import SetKarsilastirmaBolumu from '../bilesenler/SetKarsilastirmaBolumu'
 import SetUyeSecici from '../bilesenler/SetUyeSecici'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
 import SorguHatasi from '../bilesenler/SorguHatasi'
@@ -34,6 +37,8 @@ export default function Setler() {
   const [eklenenSet, setEklenenSet] = useState<number | null>(null)
   // BACKLOG F2 — geçmiş grafiği yalnızca açıldığında sorgulanır.
   const [gecmisAcikSet, setGecmisAcikSet] = useState<number | null>(null)
+  // B3 — karşılaştırma tablosu da yalnızca açıldığında sorgulanır.
+  const [karsilastirmaAcikSet, setKarsilastirmaAcikSet] = useState<number | null>(null)
   const uyeCikar = useSetUyeCikar()
 
   return (
@@ -121,6 +126,7 @@ export default function Setler() {
           const acik = acikSet === s.id
           const eklemeAcik = eklenenSet === s.id
           const gecmisAcik = gecmisAcikSet === s.id
+          const karsilastirmaAcik = karsilastirmaAcikSet === s.id
           return (
             <div key={s.id}
                  className="rounded-lg border border-slate-200 bg-white p-4
@@ -276,6 +282,14 @@ export default function Setler() {
                     <LineChart size={13} /> Geçmiş
                   </button>
                   <button
+                    onClick={() => setKarsilastirmaAcikSet(karsilastirmaAcik ? null : s.id)}
+                    aria-expanded={karsilastirmaAcik}
+                    className="inline-flex items-center gap-1 text-xs text-slate-500
+                               hover:underline"
+                  >
+                    <Table2 size={13} /> Karşılaştır
+                  </button>
+                  <button
                     onClick={() => setSilinecek({ id: s.id, ad: s.ad })}
                     className="inline-flex items-center gap-1 text-xs text-red-600
                                hover:underline"
@@ -295,6 +309,8 @@ export default function Setler() {
                   <SetGecmisBolumu setId={s.id} hedefButce={s.hedef_butce} />
                 </Suspense>
               )}
+
+              {karsilastirmaAcik && <SetKarsilastirmaBolumu setId={s.id} />}
 
               {acik && s.uyeler.length > 0 && (
                 <ul className="mt-3 divide-y divide-slate-100 border-t

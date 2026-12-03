@@ -924,6 +924,55 @@ def test_set_gecmis_uye_cikarilinca_ucu_yeniden_hesaplanmis_veri_dondurur(sayfa,
     assert kalan_toplamlar in ([900.0, 1000.0], [2000.0, 2200.0])
 
 
+def test_set_karsilastirma_tablosu_masaustunde_gorunur_dar_ekranda_tasmaz(sayfa, sunucu):
+    """B3 bitti ölçütü: "tablo masaüstünde ve 390 px genişlikte taşmadan
+    görünüyor". Ölçüm `test_besinci_sekme_mobilde_tasmiyor`daki ilkeyle
+    BELGE genişliği: tablonun kendi kabı kayabilir (bilinçli), ama sayfanın
+    kendisi yatay kaymamalı — kabın iç taşmasına bakmak asıl kusuru
+    (kabı sığdıran ebeveynin genişlemesi) yakalamazdı. Tabloyu zorlamak için
+    bir üyeye uzun ad, hedef ve pazar bilgisi yazılır; öbürü fiyatsız kalır.
+    """
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+
+    from keepmoney.models import Source, Watch
+
+    _set_id, w_a_id, _w_c_id = _iki_uyeli_set_gecmisiyle_kur(
+        sayfa, sunucu, "Karşılaştırma seti", 5000)
+
+    motor = sa.create_engine(f"sqlite:///{sunucu.db_yolu}")
+    db = Session(motor)
+    w = db.get(Watch, w_a_id)
+    w.hedef_fiyat = 1200
+    w.product.guncel_fiyat = 1000
+    w.product.ad = ("Çok uzun adlı bir monitör 27 inç 165 Hz IPS QHD "
+                    "yükseklik ayarlı pivot destekli hoparlörlü model")
+    k = db.query(Source).filter(Source.product_id == w.product_id).one()
+    k.satici_sayisi, k.son_fiyat, k.ikinci_fiyat = 4, 1000, 1180
+    db.commit()
+    db.close()
+    motor.dispose()
+
+    sayfa.reload(wait_until="networkidle")
+    sayfa.get_by_role("button", name="Karşılaştır").click()
+    tablo = sayfa.get_by_test_id("karsilastirma-tablosu")
+    expect(tablo).to_be_visible(timeout=15000)
+    expect(tablo.locator("tbody tr")).to_have_count(2)
+    expect(tablo.get_by_text("2. satıcı %18 pahalı")).to_be_visible()
+    expect(tablo.get_by_text("hedefte")).to_be_visible()
+    # Fiyatsız üye sonda, fiyat yerine sebebiyle (hiç taranmamış → bekliyor).
+    expect(tablo.locator("tbody tr").last.get_by_text("bekliyor")).to_be_visible()
+
+    sayfa.set_viewport_size({"width": 390, "height": 844})
+    sayfa.wait_for_timeout(400)
+    tasma = sayfa.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert tasma <= 1, f"sayfa {tasma}px taşıyor"
+    expect(tablo).to_be_visible()
+    kutu = tablo.bounding_box()
+    assert kutu is not None and kutu["x"] >= 0 and kutu["x"] + kutu["width"] <= 390
+
+
 def test_sablonlu_sette_eksik_parcalar_listelenir(sayfa, sunucu):
     """BACKLOG F4: şablon kurarken seçilir, kontrol listesi hangi parçanın
     eksik olduğunu gösterir. `kategori` mağazadan otomatik çıkarılan serbest

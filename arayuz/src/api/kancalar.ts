@@ -34,6 +34,7 @@ import type {
   Kullanici,
   SetGecmisNoktasi,
   SetGuncelleGirdi,
+  SetKarsilastirma,
   SistemOzeti,
   SistemYapilandirmasi,
   UyariTuru,
@@ -150,6 +151,16 @@ export function useSetGecmis(id: number): UseQueryResult<SetGecmisNoktasi[]> {
   return useQuery({
     queryKey: anahtar.setGecmis(id),
     queryFn: () => api.setGecmis(id),
+    enabled: Number.isFinite(id),
+  })
+}
+
+/** B3 — karşılaştırma tablosu. Yalnızca bölüm açılınca monte edilen
+ *  `SetKarsilastirmaBolumu` çağırır: kapalı kartlar istek atmaz. */
+export function useSetKarsilastirma(id: number): UseQueryResult<SetKarsilastirma> {
+  return useQuery({
+    queryKey: anahtar.setKarsilastirma(id),
+    queryFn: () => api.setKarsilastir(id),
     enabled: Number.isFinite(id),
   })
 }

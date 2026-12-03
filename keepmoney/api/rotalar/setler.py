@@ -56,6 +56,16 @@ def gecmis(set_id: int, k: Kullanici, db: DB):
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 
 
+@router.get("/{set_id}/karsilastir", response_model=semalar.KarsilastirmaYaniti)
+def karsilastir(set_id: int, k: Kullanici, db: DB):
+    """Adaylar yan yana (B3) — bkz. `servisler/setler.py::karsilastir`.
+    Salt-okur; sahiplik `getir` içinde denetlenir."""
+    try:
+        return svc.karsilastir(db, svc.getir(db, k, set_id))
+    except svc.SetHatasi as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
+
+
 @router.post("/{set_id}/uyeler", response_model=semalar.UyelikSonucu)
 def uyeleri_ekle(set_id: int, istek: semalar.UyelikIstegi,
                  k: Kullanici, db: DB):

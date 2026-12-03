@@ -23,6 +23,13 @@ export const anahtar = {
   setGecmis: (id: number) => ['set-gecmis', id] as const,
   /** Önek: TÜM setlerin geçmiş sorguları (TanStack Query önek eşleşmesi). */
   setGecmisHepsi: ['set-gecmis'] as const,
+  /**
+   * B3 — `setler` ÖNEKİNİN ALTINDA, bilinçli: tablo üyelik, hedef ve fiyat
+   * değişince bayatlar; bunların hepsi zaten `anahtar.setler`i geçersiz
+   * kılıyor (bkz. `gecersizKilma.ts`, set mutasyonları). Önek eşleşmesi
+   * sayesinde ayrı bir geçersiz kılma listesi tutmak gerekmez.
+   */
+  setKarsilastirma: (id: number) => ['setler', 'karsilastir', id] as const,
   // BACKLOG G2 — `tur`/`watchId` de anahtara girer: aksi hâlde süzgeç
   // değişince önbellek eskisini gösterir (bu dosyanın kendi kuralı, üstteki
   // yorum).
