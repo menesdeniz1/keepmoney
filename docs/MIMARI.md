@@ -1175,3 +1175,165 @@ ertelemesi en fazla ~8 saattir, öneki tetiklemez.
 **Reddedilen:** "Sabah taraması tetikler" varsayımını korumak — worker'ın
 sabah açık olmasına ve olayın sabaha kadar sürmesine bağlıydı; ikisi de
 garanti değil.
+
+---
+
+## K70 — Seyrek geçmişte cümle okunan günü sayar, takvimi iddia etmez
+
+**Sorun:** Worker elle açıldığı için okuma günleri aylara dağılıyor. Analiz üç
+yerde takvim günüyle konuşuyordu. 80 güne yayılmış 5 okuma "Son 2 ayın en
+düşüğü · tarihsel olarak iyi bir alım noktası" diyordu; aradaki kampanyalar hiç
+görülmemiş olabilir. Arayüzdeki "N/7 gün" göstergesi tüm zamanların okuma
+gününü sayıyordu, sinyal kapısı ise son 90 günü. Gösterge yüzde uyarısını
+açtırıp worker hiç çalmayabiliyordu.
+
+**Karar (yol haritası D1, D2, F4):**
+
+- "Kaç gündür en düşük" zinciri, okuma olmayan 14 günden uzun boşlukta kesilir
+  (`analiz.ZINCIR_BOSLUK_GUN`). Pencerede böyle bir boşluk varsa cümle "son N
+  günün" yerine "okuma yapılan N günün" der (`Baglam.seyrek`).
+- Kapsama = okuma günü / ilk okumadan bugüne takvim günü. 1/3'ün altında
+  (`DUSUK_KAPSAMA_ESIGI`) "tarihsel olarak iyi bir alım noktası" yazılmaz,
+  yerine "Geçmiş seyrek okundu (81 günün 5'inde); arada kaçan fiyat olabilir."
+  gelir. Telegram, web ve CLI aynı `yorum()` çıktısını kullandığı için cümle
+  her yüzde aynıdır.
+- Pencere tek sabittir (`analiz.PENCERE_GUN = 90`). Gösterge, sinyal kapısı ve
+  sahte indirim denetimi aynı sayıyı kullanır. Bağlam hesaplanamayan turda
+  saklanan sinyal sütunları boşaltılır, eski rozet kalmaz.
+
+Sinyal eşikleri, `MIN_GUN` ve uyarı üretimi değişmedi. Boşluksuz seride çıktı
+birebir aynı (40.000 rastgele seride eski ve yeni kod karşılaştırıldı).
+
+**Reddedilen:** Boş günleri tahminle doldurmak ya da eşikleri düşürmek (yol
+haritası §8 "Asla"). Düşük kapsamada DIP uyarısını bastırmak ayrı bir karar;
+yalnızca metne çekince eklendi.
+
+---
+
+## K71 — Bayat fiyat "hedefte" sayılmaz; kararı tek kural verir
+
+**Sorun:** Fiyatı haftalardır okunamayan ürün (engel, kırık seçici) son bilinen
+fiyatıyla "hedefte" sayılıyor, fırsat listesine giriyor, set toplamına
+katılıyordu. "Hedefte" kararını sekiz yüz kendisi veriyordu (fiyat ≤ hedef).
+Bot günler sonra açılınca 11 gün önceki "hedefte" uyarısını iletiyordu.
+
+**Karar (yol haritası F3):**
+
+- Tek yaş tanımı: son fiyatlı okuma `FIYAT_ESKI_GUN` (7) günden eskiyse fiyat
+  eskidir (`servisler/urun.py::fiyat_eski_mi`). Yaş hesaplanmadan sorulursa
+  `FiyatYasiBilinmiyor` yükselir. Bu kapıyı unutan yeni bir yol fiyatı
+  sessizce taze saymaz.
+- Tek hedef kuralı: `servisler/izleme.py::hedef_durumu` → yok / uzak / eski /
+  hedefte. Her yüz kararı servisten ya da API alanından okur.
+  `IzlemeYaniti.hedefte` alanının varsayılanı yok; doldurulmadan dönen yanıt
+  doğrulamada düşer.
+- Eski fiyatlı ürün fırsat listesinden çıkar. Kilitsiz set üyesinin fiyatı
+  eskiyse toplam eksik sayılır ve "bütçeye girdi" denmez. Kilitli üye ödenen
+  fiyatla girer.
+- Gönderici 7 günden eski uyarıyı iletmez ve ona dokunmaz (bayrak, sayaç,
+  kira). Eleme sorguda yapılır, `limit`li kuyruğun başını tıkamaz. Uyarı web'de
+  ve CLI'da görünmeye devam eder.
+
+**Reddedilen:** Eski fiyatı silmek (geçmiş kaybolur) ya da "hedefte" deyip
+yanına uyarı koymak. Yol haritası §8: bayat ya da eksik fiyatla "hedefte /
+bütçeye girdi" denmez.
+
+---
+
+## K72 — "Aldım" fiyat uyarısını susturur; alım sonrası tek uyarı
+
+**Sorun:** `kilitli` / `kilitli_fiyat` set toplamında çalışıyordu ama hiçbir
+yüzden ayarlanamıyordu. Worker kilide bakmıyordu: alınan ürüne hedef ve dip
+uyarısı gitmeye devam ediyordu. Alım tarihi tutulmuyordu ve sonradan
+kurulamaz.
+
+**Karar (yol haritası E1):**
+
+- `watches.kilit_ts` kilitlenme anında yazılır, kilit açılınca silinir, zaten
+  kilitliyken değişmez. Kural tek yerde: `servisler/izleme.py::guncelle`.
+  `aldim` fiyat verilmezse güncel fiyatı kullanır; `vazgec` üçünü birden
+  temizler.
+- Kilitli izlemeye fiyat uyarısı (hedef/acil, yüzde, dip, sahte indirim)
+  üretilmez. Set uyarısı sürer; üye sete ödenen fiyatla girer.
+- Tek istisna `ALIM_SONRASI`: alımdan sonraki 14 günde (14. gün dahil, Türkiye
+  takvim günü) fiyat ödenenin altına inerse bir kez. "Bir kez" yeni sütunla
+  değil, `Alert` tablosundan sorulur. `vazgec` + yeniden `aldim` yeni pencere
+  açar. Pencerenin bitişi tek fonksiyondan gelir
+  (`izleme.alim_sonrasi_bitisi`); web ve CLI "şu tarihe kadar" notunu
+  oradan yazar.
+- Kapatma yolu duraklatmaktır; yeni ayar eklenmedi.
+
+**Reddedilen:** Kilitli izlemeye uyarıları sürdürmek (alınmış ürün için
+gürültü). İade edilemeyen ürün için ayrı ayar eklenmedi; var olan duraklatma
+aynı işi görüyor.
+
+---
+
+## K73 — Kural sağlığı işarettir, uyarı değil
+
+**Sorun:** Site sayfasını değiştirince fiyat çoğu zaman tümden kaybolmuyor.
+JSON-LD gidiyor ama seçici ya da sayfa metni (regex) aynı sayıyı daha zayıf
+bir yöntemle bulmaya devam ediyor. Ya da link başka bir ürüne yönleniyor
+(varyant, kaldırılmış ilan) ve yeni fiyat koruma katmanından geçecek kadar
+yakın. İkisi de sessizdi: `son_guven` yazılıyor ama hiçbir yüzde
+görünmüyordu, sayfadaki ad hiç karşılaştırılmıyordu.
+
+**Karar (yol haritası F7):**
+
+- Kaynak başına referans ve seri tutulur (`sources`'ta 5 sütun). Okuma yöntemi
+  (json-ld > seçici > meta > regex) art arda 2 okuma referansın altında
+  kalırsa "okuma yöntemi zayıfladı" işareti konur. Sayfadaki ad art arda
+  2 okuma referanstan belirgin farklıysa "ürün değişmiş olabilir" işareti
+  konur. Kurallar `karar.py`'de, saftır.
+- Referans kendiliğinden alçalmaz ve kaymaz. Küçük adımlarla değişen başlık da
+  ilk referansa göre ölçülür. Yöntem referansı yalnızca art arda iki daha
+  güçlü okumayla yükselir.
+- **Yalnızca işaret.** Okuma reddedilmez, yeni uyarı türü ya da yolu yok.
+  Fiyat uyarılarının gövdesine tek bir `⚠️` satırı eklenir. Kullanıcı zaten
+  gelen uyarıda görür; ayrı bir "ürün değişti" uyarısı gürültü ve yeni fren
+  mantığı demekti.
+- İşareti kullanıcı kaldırır (`kaynak-onayla`, API, web düğmesi). Şimdiki ad
+  ve yöntem yeni referans olur. Regex'in "düşük güven" notu onayla kalkmaz:
+  sayfa metninden okunan sayı taksit ya da kargo tutarı olabilir.
+
+**Bilinen sınırlar:** Eşikler (2 okuma, %50 ortak belirteç) ölçülmemiş
+başlangıç değerleridir. Engel algılamasından kaçan bir ara sayfa iki tur
+üst üste gelirse yanlış "ürün değişmiş olabilir" işareti çıkar. `sources`
+satırı küresel olduğundan onay, aynı linki izleyen öbür hesapları da etkiler.
+
+**Neden red değil:** eşikler ölçülmemişken başlığı değişen okumayı reddetmek,
+yanlış alarmda doğru ürünün geçmişinde boşluk bırakırdı. İşaret ise yalnızca
+dikkat ister.
+
+---
+
+## K74 — Ek maliyet hedefle kıyasa girer, fiyat serisine girmez
+
+**Sorun:** Hedef yalnızca mağaza fiyatıyla karşılaştırılıyordu. Kargo ya da
+montaj ücreti olan üründe gerçek ödeme hedefin üstündeyken "hedefte"
+deniyordu. Set bütçesi bu tutarları hiç saymıyordu.
+
+**Karar (yol haritası F5):**
+
+- `watches.ek_maliyet` izleme başınadır, kişiseldir; > 0 ya da boş.
+- Etkin fiyat = güncel fiyat + ek (`fiyat.ek_maliyetle`; kural
+  `servisler/izleme.etkin_fiyat`). Hiçbir yere yazılmaz.
+- **Hedefle yapılan her kıyas etkin fiyatla:** hedef ve acil kararı, set
+  toplamı ve bütçesi, set karşılaştırması, ALIM_SONRASI, tarama aralığındaki
+  hedefe yakınlık. Hedefin anlamı "ödemeye razı olunan toplam".
+- **Ürünün ortak serisinin özellikleri ham kalır:** sinyal, dip, medyan,
+  yüzdelik, YUZDE, DIP, sahte indirim, fırsatlar, koruma katmanı. Bunlar
+  kullanıcılar arasında ortak ürüne aittir; kişisel bir tutar onları
+  değiştiremez.
+- `kilitli_fiyat` ödenen toplamdır; kilitli üyeye ek bir daha eklenmez.
+- Ek değişikliği bildirim frenini sıfırlamaz, tek başına uyarı üretmez.
+- Manşet fiyat mağaza fiyatıdır; ek varsa etiketli ikinci satır eklenir. Ek
+  girilmemiş izlemede hiçbir sayı ve metin değişmez.
+
+**Reddedilen:**
+
+- **Kaynak ya da satıcı başına ek maliyet:** kaynak kullanıcılar arasında
+  ortaktır; en ucuz kaynak seçimi ve geçmişin anlamı değişirdi.
+- **Kargoyu otomatik okumak:** yol haritası §7. Satıcıya ve adrese göre
+  değişiyor, doğrulanmadı.
+- **Ek maliyet tarihçesi:** set geçmişine bugünkü ek sabit uygulanır.
