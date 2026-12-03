@@ -30,6 +30,12 @@ class Ayarlar(BaseSettings):
     # ── Veritabanı ────────────────────────────────────────────────
     veritabani_url: str = "sqlite:///./data/keepmoney.sqlite"
 
+    # Günlük otomatik yedeğin (keepmoney/yedek.py) İKİNCİ hedefi. Asıl kopya
+    # her zaman veritabanının yanındaki `yedekler/` klasörüne yazılır; aynı
+    # diskteki yedek disk arızasında yedek değildir, bu yüzden başka bir disk
+    # ya da eşitlenen bir klasör (Drive/OneDrive) verilebilir. Boş = kapalı.
+    yedek_ek_dizini: str = ""
+
     # ── Kimlik ────────────────────────────────────────────────────
     # Üretimde ZORUNLU. Geliştirmede boşsa süreç başına rastgele üretilir —
     # repoya sabit bir secret gömmektense her restart'ta oturum düşsün.

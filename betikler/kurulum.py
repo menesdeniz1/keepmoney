@@ -792,6 +792,14 @@ def komut_kur(kok: pathlib.Path = KOK) -> int:
     print(f"   {env_hazirla(kok)}")
 
     _adim(6, toplam, "veritabanı şeması")
+    # Göç tabloyu yeniden kurabilir (SQLite `batch_alter_table`); önce
+    # doğrulanmış yedek. İlk kurulumda veritabanı yoktur → modül "atlandi"
+    # der ve 0 döner. Yedek ALINAMAZSA göç ÇALIŞTIRILMAZ (_komut durdurur).
+    _komut([py, "-m", "keepmoney.yedek", "--zorunlu"], ad="yedek",
+           cozum="Asıl sebep yukarıdaki 'yedek: hata — …' satırında yazıyor. "
+                 "Veritabanının yedeği alınamadı; göç bu yüzden ÇALIŞTIRILMADI. "
+                 "Diskte yer ve data/yedekler/ klasörüne yazma izni olduğunu "
+                 "kontrol et, sonra kur.bat'ı tekrar çalıştır.")
     _komut([py, "-m", "alembic", "upgrade", "head"], ad="alembic")
 
     _adim(7, toplam, "arayüz derlemesi")
@@ -861,6 +869,14 @@ def komut_basla(kok: pathlib.Path = KOK) -> int:
         return 1
 
     py = venv_python(kok)
+    # Günlük yedek, süreçler veritabanına yazmaya başlamadan ÖNCE. Paket
+    # import edilmez (bu dosya stdlib dışını modül düzeyinde import etmez);
+    # sanal ortamın Python'uyla alt süreç. Hata başlatmayı ENGELLEMEZ.
+    print("\nGünlük yedek:")
+    try:
+        _komut([py, "-m", "keepmoney.yedek"], cwd=kok, ad="yedek")
+    except (KurulumHatasi, OSError) as e:
+        print(f"   UYARI: yedek alınamadı ({e}); başlatmaya devam ediliyor.")
     surecler = [
         ("api", [str(py), "-m", "uvicorn", "keepmoney.api.app:app",
                  "--host", dinleme_adresi(kok), "--port", str(API_PORT)]),
