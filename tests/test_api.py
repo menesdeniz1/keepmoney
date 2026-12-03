@@ -2793,6 +2793,16 @@ def test_elle_sorgu_sinirda_kabul_edilir(istemci, ara_kaydi):
     ("https://m.com/iphone-15-128gb", "iphone 15 128gb"),
     # 4 haneli model numarası kimlik sayılmaz.
     ("https://m.com/asus-rtx-5070-ti-prime-oc", "asus rtx 5070 ti prime oc"),
+    # Bitişik model kodu mağaza kimliği sayılmaz; sondan en çok BİR kimlik
+    # atılır, bağlaç ancak ardından kimlik gelirse gider.
+    ("https://m.com/asus-tuf-gaming-vg27aq1a", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/msi-geforce-rtx5070ti", "msi geforce rtx5070ti"),
+    ("https://m.com/sony-wh1000xm5", "sony wh1000xm5"),
+    ("https://m.com/asus-tuf-gaming-vg27aq1a-p-HBCV00000ABC", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/asus-tuf-gaming-vg27aq1a-p-123456", "asus tuf gaming vg27aq1a"),
+    ("https://m.com/samsung-odyssey-g5-ls27dg502euxuf-123456789",
+     "samsung odyssey g5 ls27dg502euxuf"),
+    ("https://m.com/hdmi-kablo-dp", "hdmi kablo dp"),
 ])
 def test_linkten_arama_sorgusu(url, beklenen):
     from keepmoney.servisler.izleme import linkten_arama_sorgusu

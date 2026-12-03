@@ -215,15 +215,25 @@ _GENEL_SOZCUK = {"urun", "ürün", "product", "products", "detail", "detay",
                  "item", "index", "page", "sku", "ref", "id"}
 
 
-def _kimlik_gibi(kelime: str) -> bool:
-    """Yalnızca rakam ve en az 5 hane (`123456`) ya da hem harf hem rakam
-    içeren en az 8 karakter (`B0BSLHZKB6`, `HBCV00000ABC`). Model adları
-    (`5070`, `128gb`, `3s`) bu eşiklerin altında kalır."""
-    if kelime.isdigit():
-        return len(kelime) >= 5
-    harf = any(c.isalpha() for c in kelime)
-    rakam = any(c.isdigit() for c in kelime)
-    return harf and rakam and len(kelime) >= 8
+def _sondaki_kimlik_sayisi(kelimeler: list[str]) -> int:
+    """Sondaki mağaza kimliği kaç kelime tutuyor (0, 1 ya da 2).
+
+    EN ÇOK BİR kimlik atılır, döngü yok. Kimlik: (a) yalnızca rakam ve en
+    az 5 hane (`123456789`), önünde bağlaç varsa o da gider; ya da (b) önünde
+    bağlaç (`p`, `pm`, `dp`, `pd`) olan harf+rakam karışık kelime
+    (`p-HBCV00000ABC`), bağlaçla birlikte. Bağlaçsız harf+rakam karışık son
+    kelime MODEL KODUDUR ve kalır (`vg27aq1a`, `wh1000xm5`): izlenen
+    ürünlerin çoğu monitör ve aramanın asıl anahtarı o. Ardından kimlik
+    gelmeyen bağlaç atılmaz (`hdmi-kablo-dp`).
+    """
+    if not kelimeler:
+        return 0
+    son = kelimeler[-1]
+    bagliy = len(kelimeler) >= 2 and kelimeler[-2].casefold() in _KIMLIK_BAGLACI
+    if son.isdigit() and len(son) >= 5:
+        return 2 if bagliy else 1
+    karisik = any(c.isalpha() for c in son) and any(c.isdigit() for c in son)
+    return 2 if karisik and bagliy else 0
 
 
 def _anlamli(kelime: str) -> bool:
@@ -235,10 +245,10 @@ def linkten_arama_sorgusu(url: str) -> str | None:
     """URL yolunun son parçasından arama metni; kimlik gibi görünüyorsa None.
 
     Kural (saf): parçada `=` varsa (Amazon `ref=…` izi) None. Uzantı ve
-    sondaki `,rakamlar` eki atılır, `-`/`_` boşluğa çevrilir. Sondan başlayarak
-    kimlik gibi kelimeler (`_kimlik_gibi`) ve onlardan önceki tek bağlaç
-    (`p`, `pm`, `dp`) atılır: `logitech-mx-master-3s-p-HBCV00000ABC` →
-    "logitech mx master 3s". Kalan metinde en az bir anlamlı kelime (tamamı
+    sondaki `,rakamlar` eki atılır, `-`/`_` boşluğa çevrilir. Sondaki EN ÇOK
+    BİR mağaza kimliği bağlacıyla atılır (`_sondaki_kimlik_sayisi`):
+    `logitech-mx-master-3s-p-HBCV00000ABC` → "logitech mx master 3s", ama
+    model kodu kalır: `asus-tuf-gaming-vg27aq1a` olduğu gibi. Kalan metinde en az bir anlamlı kelime (tamamı
     harf, ≥ 3 karakter, genel yol sözcüğü değil) ve harf içeren en az iki
     kelime yoksa sorgu TÜRETİLMEZ: kimlikle (`SKU-12345-TR`, UUID) arama her
     zaman boş döner ve "eşleşme yok" yanılgısı yaratırdı; None ise arayüz
@@ -254,9 +264,9 @@ def linkten_arama_sorgusu(url: str) -> str | None:
         return None
     ham = _SLUG_SAYI_EKI.sub("", _SLUG_UZANTI.sub("", parcalar[-1]))
     kelimeler = ham.replace("-", " ").replace("_", " ").split()
-    while kelimeler and (_kimlik_gibi(kelimeler[-1])
-                         or kelimeler[-1].casefold() in _KIMLIK_BAGLACI):
-        kelimeler.pop()
+    atilacak = _sondaki_kimlik_sayisi(kelimeler)
+    if atilacak:
+        kelimeler = kelimeler[:-atilacak]
     if not any(_anlamli(k) for k in kelimeler):
         return None
     if sum(1 for k in kelimeler if any(c.isalpha() for c in k)) < 2:
