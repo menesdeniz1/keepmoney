@@ -2,6 +2,11 @@ name: CI
 
 # PR dalında her iş İKİ kez koşuyordu (push + pull_request). Artık PR'da bir
 # kez; push yalnızca main'de. Elle tetikleme: Actions sekmesi → "Run workflow".
+#
+# PR'da beş iş koşar (test, windows, tarayici-motoru, uctan-uca, arayuz).
+# postgres, imaj ve yigin yalnızca main'e push'ta ve elle tetiklemede koşar.
+# Göç ya da Docker dosyası değiştiren PR'da birleştirmeden ÖNCE elle tetikle:
+#   gh workflow run CI --ref <dal>
 on:
   pull_request:
   push:
@@ -78,6 +83,9 @@ jobs:
   # tipleri, boolean dönüşümü, `CASE`/`GREATEST` gibi ifade farkları,
   # kilitleme davranışı. Aynı paket gerçek Postgres'e karşı da koşuyor.
   postgres:
+    # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
+    # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     services:
       veritabani:
@@ -208,6 +216,9 @@ jobs:
   # İmaj yalnızca DERLENMİYOR, ayağa da kaldırılıyor: derlenen ama açılmayan
   # bir imaj "yeşil" görünürdü.
   imaj:
+    # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
+    # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -260,6 +271,9 @@ jobs:
   # Postgres sürücüsünü, Caddyfile'ı ve port eşlemelerini HİÇBİR iş denemiyordu.
   # Bunların hepsi yalnızca gerçek dağıtım anında sınanıyordu.
   yigin:
+    # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
+    # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       POSTGRES_PAROLA: yalnizca-ci-denemesi
