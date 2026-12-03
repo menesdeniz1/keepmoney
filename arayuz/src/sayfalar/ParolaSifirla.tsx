@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { ApiHatasi, api } from '../api/istemci'
+import { api, parolaBaytSorunu } from '../api/istemci'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 
 /**
  * Parola sıfırlama — e-postadaki bağlantının açtığı sayfa.
@@ -29,13 +30,19 @@ export default function ParolaSifirla() {
       setHata('Parolalar aynı değil')
       return
     }
+    // Sunucu BAYT sınırı uygular (72); `maxLength` karakter sayar.
+    const sorun = parolaBaytSorunu(parola)
+    if (sorun) {
+      setHata(sorun)
+      return
+    }
     setBekliyor(true)
     try {
       await api.parolaSifirla(token, parola)
       await qc.invalidateQueries()
-      navigate('/', { replace: true })
+      void navigate('/', { replace: true })
     } catch (e) {
-      setHata(e instanceof ApiHatasi ? e.message : 'Beklenmeyen bir hata oldu')
+      setHata(hataMesaji(e))
     } finally {
       setBekliyor(false)
     }
@@ -73,7 +80,7 @@ export default function ParolaSifirla() {
                      dark:border-slate-700 dark:bg-slate-950"
         />
         {hata && (
-          <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
+          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                         dark:bg-red-950/50 dark:text-red-300">{hata}</p>
         )}
         <button

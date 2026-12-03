@@ -8,7 +8,9 @@
 // Kurallar dar tutuldu: tip kontrolünü `tsc` zaten yapıyor. Buradaki değer,
 // tip sisteminin YAKALAYAMADIĞI hatalarda:
 //   • react-hooks — bağımlılık dizisi hataları (bayat closure, sonsuz döngü)
-//   • no-floating-promises — beklenmeyen async hata yutulması
+//   • no-floating-promises — beklenmeyen async hata yutulması (tip bilgili:
+//     `parserOptions.projectService` ile tsconfig'i okur; `void`la bilinçli
+//     bırakılmayan söz hata verir)
 import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
@@ -23,6 +25,8 @@ export default tseslint.config(
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.browser,
+      // Tip bilgili kurallar (no-floating-promises) için.
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
     plugins: {
       'react-hooks': reactHooks,
@@ -34,6 +38,9 @@ export default tseslint.config(
         'warn',
         { allowConstantExport: true },
       ],
+      // Beklenmeyen async hata yutulmasın: `void` ile bilinçli bırakılmayan
+      // her söz (Promise) hata verir.
+      '@typescript-eslint/no-floating-promises': 'error',
       // Kullanılmayan değişken: `_` önekli olanlar bilinçli atılmış sayılır.
       '@typescript-eslint/no-unused-vars': [
         'error',

@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { ApiHatasi, api } from '../api/istemci'
+import { api, parolaBaytSorunu } from '../api/istemci'
 import { anahtar, useYapilandirma } from '../api/kancalar'
 import EpostaKapaliNotu from '../bilesenler/EpostaKapaliNotu'
-import { girisSonrasiAdres } from '../yardimcilar/hataDurumu'
+import { girisSonrasiAdres, hataMesaji } from '../yardimcilar/hataDurumu'
 
 type Kip = 'giris' | 'kayit' | 'unuttum'
 
@@ -47,6 +47,16 @@ export default function Giris() {
     setHata(null)
     setBilgi(null)
     setSifirlamaIstendi(false)
+    // Sunucu parolayı BAYT olarak sınırlar, `maxLength` karakter sayar
+    // (40 "ş" = 80 bayt): istek atmadan, sunucunun mesajıyla uyumlu uyar.
+    // Yalnızca kayıtta: girişte eski, uzun parola zaten var olamaz.
+    if (kayitMi) {
+      const sorun = parolaBaytSorunu(parola)
+      if (sorun) {
+        setHata(sorun)
+        return
+      }
+    }
     setBekliyor(true)
     try {
       if (unuttumMu) {
@@ -76,9 +86,9 @@ export default function Giris() {
       // Token'a dokunmuyoruz — sunucu httpOnly çerezi kurdu.
       await qc.invalidateQueries({ queryKey: anahtar.ben })
       // Girişsiz açılan korumalı adres (ör. /izleme/5) varsa oraya dön.
-      navigate(girisSonrasiAdres(location.state), { replace: true })
+      void navigate(girisSonrasiAdres(location.state), { replace: true })
     } catch (e) {
-      setHata(e instanceof ApiHatasi ? e.message : 'Beklenmeyen bir hata oldu')
+      setHata(hataMesaji(e))
     } finally {
       setBekliyor(false)
     }
@@ -146,13 +156,13 @@ export default function Giris() {
             </label>
           )}
           {hata && (
-            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
+            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                           dark:bg-red-950/50 dark:text-red-300">{hata}</p>
           )}
           {/* Gönderim kapalıysa "gönderildi" mesajı YANLIŞ olur — yerine not. */}
           {sifirlamaNotu && <EpostaKapaliNotu tur="sifirlama" />}
           {bilgi && !sifirlamaNotu && (
-            <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800
+            <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800
                           dark:bg-emerald-950/50 dark:text-emerald-300">{bilgi}</p>
           )}
           <button

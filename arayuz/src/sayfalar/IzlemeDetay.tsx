@@ -20,7 +20,7 @@ import {
   EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, grafikHedefi,
   hedefRozeti, kisaTl, tl,
 } from '../yardimcilar/bicim'
-import { bulunamadiMi } from '../yardimcilar/hataDurumu'
+import { bulunamadiMi, hataMesaji } from '../yardimcilar/hataDurumu'
 import { ondalik } from '../yardimcilar/karsilastirma'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
 
@@ -284,7 +284,7 @@ export default function IzlemeDetay() {
       {guncelle.isError && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                       dark:bg-red-950/50 dark:text-red-300">
-          {guncelle.error.message}
+          {hataMesaji(guncelle.error)}
         </p>
       )}
 
@@ -387,7 +387,7 @@ export default function IzlemeDetay() {
       {sil.isError && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                       dark:bg-red-950/50 dark:text-red-300">
-          {sil.error.message}
+          {hataMesaji(sil.error)}
         </p>
       )}
     </div>

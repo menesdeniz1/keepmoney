@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-import { useHepsiOkundu, useUyarilar } from '../api/kancalar'
+import { useHepsiOkundu, useOkunmamisSayisi, useUyarilar } from '../api/kancalar'
 import SorguHatasi from '../bilesenler/SorguHatasi'
 import UyariKarti from '../bilesenler/UyariKarti'
 import { GRUP_BASLIGI, uyarilariGrupla } from '../yardimcilar/uyariGruplama'
@@ -36,6 +36,7 @@ export default function Uyarilar() {
     isFetchNextPageError,
   } = useUyarilar({ sadeceOkunmamis, tur, watchId })
   const hepsi = useHepsiOkundu()
+  const { data: sayi } = useOkunmamisSayisi()
   const uyarilar = data ? uyariSayfalariniBirlestir(data.pages) : undefined
   const bolumler = uyarilariGrupla(uyarilar ?? [])
   const suzgecAktif = suzgec !== 'tumu' || watchId != null
@@ -43,6 +44,12 @@ export default function Uyarilar() {
   // (uç parametre almıyor). Tür/ürün süzgeci açıkken düğme, ekranda
   // görünmeyen bildirimleri de okundu yapardı — o durumda gizlenir.
   const hepsiDugmesiGorunur = !suzgecDaraltiyorMu(tur, watchId)
+  // Pasiflik OKUNMAMIŞ SAYISINA bağlı: yalnızca yüklenen sayfalara bakmak,
+  // ilk sayfadakiler okunmuşken daha eskilerdeki okunmamışları görmezden
+  // geliyordu. Sayı henüz gelmediyse (ya da sorgusu düştüyse) yüklenen
+  // sayfalardaki okunmamışlar da düğmeyi açar.
+  const okunmamisVar =
+    (sayi?.okunmamis ?? 0) > 0 || (uyarilar?.some((u) => !u.okundu) ?? false)
 
   return (
     <div className="space-y-4">
@@ -51,7 +58,7 @@ export default function Uyarilar() {
         {hepsiDugmesiGorunur && (
           <button
             onClick={() => hepsi.mutate()}
-            disabled={hepsi.isPending || !uyarilar?.some((u) => !u.okundu)}
+            disabled={hepsi.isPending || !okunmamisVar}
             className="text-sm text-slate-500 hover:underline
                        disabled:cursor-not-allowed disabled:opacity-40"
           >

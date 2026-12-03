@@ -18,6 +18,7 @@ import SorguHatasi from '../bilesenler/SorguHatasi'
 import TazelikSatiri from '../bilesenler/TazelikSatiri'
 import UstKutucuklar from '../bilesenler/UstKutucuklar'
 import { useGenisEkran } from '../yardimcilar/genisEkran'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 import { efektifGorunum, gorunumBaslangici, GORUNUM_ANAHTARI, type GorunumTercihi } from '../yardimcilar/gorunum'
 import {
   baslangicSiralamasi,
@@ -227,9 +228,9 @@ export default function Panel() {
       </form>
 
       {ekle.isError && (
-        <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
+        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                       dark:bg-red-950/50 dark:text-red-300">
-          {ekle.error.message}
+          {hataMesaji(ekle.error)}
         </p>
       )}
 

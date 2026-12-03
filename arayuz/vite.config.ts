@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite'
+// `vitest/config`: `defineConfig` aynı, ama `test:` anahtarını da tanır
+// (vite'ınki tanımadığı için tip hatası veriyordu).
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -45,7 +47,10 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // Satıcı kodu ayrı parçada: uygulama kodu her deploy'da değişir ama
-        // React/Recharts değişmez — kullanıcı onları yeniden indirmesin.
+        // React ve TanStack Query değişmez — kullanıcı onları yeniden
+        // indirmesin. Recharts burada YOK: yalnızca grafik sayfaları
+        // açılınca `lazy` ile ayrı parça olarak yüklenir (bkz.
+        // IzlemeDetay.tsx, Setler.tsx).
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
           sorgu: ['@tanstack/react-query'],

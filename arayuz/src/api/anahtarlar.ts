@@ -16,6 +16,9 @@ export const anahtar = {
   sistemOzeti: ['sistem-ozeti'] as const,
   izlemeler: ['izlemeler'] as const,
   izleme: (id: number) => ['izleme', id] as const,
+  /** Önek: TÜM ürün detay sorguları. `izlemeler` (liste) ile KARIŞMAZ:
+   *  TanStack önek eşleşmesi dizi ELEMANI bazlıdır, dizge öneki değil. */
+  izlemeHepsi: ['izleme'] as const,
   /** F1 — elle sorgu ANAHTARIN PARÇASI: aynı sorgu yinelenince önbellekten
    *  gelir, yeni istek atılmaz. `null` = sunucunun seçtiği sorgu. */
   kaynakOnerileri: (id: number, sorgu: string | null) =>

@@ -33,10 +33,25 @@ describe('hata çevirisi', () => {
     await expect(api.izlemeler()).rejects.toThrow('Bu ürünü zaten izliyorsun')
   })
 
-  it('doğrulama hatası dizisini okunur mesaja çevirir', async () => {
-    // FastAPI 422'de {detail: [{loc, msg, type}, ...]} döner; bunu ham
-    // göstermek kullanıcıya hiçbir şey ifade etmez.
+  it('doğrulama hatası dizisinden ilk msg alanını gösterir', async () => {
+    // FastAPI 422'de {detail: [{loc, msg, type}, ...]} döner; ham diziyi
+    // göstermek anlamsız, ama sunucunun asıl mesajı (ör. parola sınırı)
+    // atılırsa kullanıcı neyi düzeltmesi gerektiğini bilemez.
     yanitVer(422, { detail: [{ loc: ['body', 'url'], msg: 'invalid' }] })
+    await expect(api.izlemeler()).rejects.toThrow('invalid')
+  })
+
+  it('pydantic "Value error, " önekini atar', async () => {
+    yanitVer(422, {
+      detail: [{ loc: ['body', 'parola'], msg: 'Value error, Parola en fazla 72 bayt olabilir' }],
+    })
+    await expect(api.izlemeler()).rejects.toThrow(/^Parola en fazla 72 bayt olabilir$/)
+  })
+
+  it('msg alanı olmayan dizide genel mesaja düşer', async () => {
+    yanitVer(422, { detail: [{ loc: ['body'] }] })
+    await expect(api.izlemeler()).rejects.toThrow('Girdi geçersiz')
+    yanitVer(422, { detail: [] })
     await expect(api.izlemeler()).rejects.toThrow('Girdi geçersiz')
   })
 

@@ -22,6 +22,11 @@ import {
   izlemeSilAnahtarlari,
   kaynakEkleAnahtarlari,
   kaynakSaglikOnaylaAnahtarlari,
+  setGuncelleAnahtarlari,
+  setOlusturAnahtarlari,
+  setSilAnahtarlari,
+  setUyeCikarAnahtarlari,
+  setUyeEkleAnahtarlari,
 } from '../yardimcilar/gecersizKilma'
 import { benYenidenDenensinMi } from '../yardimcilar/hataDurumu'
 import { anahtar, type SorguAnahtari } from './anahtarlar'
@@ -313,7 +318,7 @@ export function useSetOlustur() {
   return useMutation({
     mutationFn: ({ ad, butce, sablon }: { ad: string; butce?: number | null; sablon?: string | null }) =>
       api.setOlustur(ad, butce, sablon),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: anahtar.setler }),
+    onSuccess: () => gecersizKil(qc, setOlusturAnahtarlari()),
   })
 }
 
@@ -322,7 +327,7 @@ export function useSetGuncelle() {
   return useMutation({
     mutationFn: ({ id, girdi }: { id: number; girdi: SetGuncelleGirdi }) =>
       api.setGuncelle(id, girdi),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: anahtar.setler }),
+    onSuccess: () => gecersizKil(qc, setGuncelleAnahtarlari()),
   })
 }
 
@@ -330,10 +335,7 @@ export function useSetSil() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => api.setSil(id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-    },
+    onSuccess: () => gecersizKil(qc, setSilAnahtarlari()),
   })
 }
 
@@ -342,13 +344,7 @@ export function useSetUyeEkle() {
   return useMutation({
     mutationFn: ({ setId, idler }: { setId: number; idler: number[] }) =>
       api.setUyeEkle(setId, idler),
-    onSuccess: (_veri, { setId }) => {
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-      // İzleme listesi de tazelenir: kartlarda üyelik rozeti gösteriliyor.
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-      // BACKLOG F2: üye eklenince geçmiş grafiği de yeniden hesaplanmalı.
-      void qc.invalidateQueries({ queryKey: anahtar.setGecmis(setId) })
-    },
+    onSuccess: (_veri, { setId }) => gecersizKil(qc, setUyeEkleAnahtarlari(setId)),
   })
 }
 
@@ -357,11 +353,7 @@ export function useSetUyeCikar() {
   return useMutation({
     mutationFn: ({ setId, izlemeId }: { setId: number; izlemeId: number }) =>
       api.setUyeCikar(setId, izlemeId),
-    onSuccess: (_veri, { setId }) => {
-      void qc.invalidateQueries({ queryKey: anahtar.setler })
-      void qc.invalidateQueries({ queryKey: anahtar.izlemeler })
-      void qc.invalidateQueries({ queryKey: anahtar.setGecmis(setId) })
-    },
+    onSuccess: (_veri, { setId }) => gecersizKil(qc, setUyeCikarAnahtarlari(setId)),
   })
 }
 

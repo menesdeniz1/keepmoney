@@ -12,6 +12,9 @@ import {
   izlemeSilAnahtarlari,
   kaynakEkleAnahtarlari,
   kaynakSaglikOnaylaAnahtarlari,
+  setSilAnahtarlari,
+  setUyeCikarAnahtarlari,
+  setUyeEkleAnahtarlari,
 } from '../yardimcilar/gecersizKilma'
 
 describe('izlemeEkleAnahtarlari', () => {
@@ -84,5 +87,40 @@ describe('kaynakEkleAnahtarlari', () => {
 describe('kaynakSaglikOnaylaAnahtarlari (F7)', () => {
   it('yalnızca detay tazelenir — fiyat ve liste değişmez', () => {
     expect(kaynakSaglikOnaylaAnahtarlari(3)).toEqual([anahtar.izleme(3)])
+  })
+})
+
+// Set üyeliği değişince ürün DETAY sayfasının `set_idler` alanı da eskir;
+// tazelenmezse çıkarılan üyelik detaydaki onay kutusundan geri eklenebiliyordu.
+describe('set mutasyonları — ürün detayı dahil', () => {
+  it('izleme öneki, tekil detay anahtarının ÖNEKİ ve listeyle karışmaz', () => {
+    expect(anahtar.izleme(7).slice(0, anahtar.izlemeHepsi.length)).toEqual([
+      ...anahtar.izlemeHepsi,
+    ])
+    expect(anahtar.izlemeler[0]).not.toBe(anahtar.izlemeHepsi[0])
+  })
+
+  it('setSilAnahtarlari: setler, liste, TÜM detaylar ve geçmişler', () => {
+    const k = setSilAnahtarlari()
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.izlemeHepsi)
+    expect(k).toContainEqual(anahtar.setGecmisHepsi)
+  })
+
+  it('setUyeEkleAnahtarlari: setler, liste, TÜM detaylar ve o setin geçmişi', () => {
+    const k = setUyeEkleAnahtarlari(4)
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.izlemeHepsi)
+    expect(k).toContainEqual(anahtar.setGecmis(4))
+  })
+
+  it('setUyeCikarAnahtarlari: setler, liste, TÜM detaylar ve o setin geçmişi', () => {
+    const k = setUyeCikarAnahtarlari(4)
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.izlemeHepsi)
+    expect(k).toContainEqual(anahtar.setGecmis(4))
   })
 })
