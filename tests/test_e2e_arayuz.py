@@ -245,7 +245,9 @@ def test_kayit_ve_panel(sayfa, sunucu):
     # O kısa satır KALDIRILMADI: rehber bir kez bittiğinde (ürün eklenip
     # sonra hepsi silindiğinde) geri geliyor — bkz.
     # `test_takipten_cikarma_onay_ister`, o test hâlâ o metni bekliyor.
-    assert "Üç adımda başla" in sayfa.content()          # boş durum
+    # BEKLENİR, anında sorulmaz: başlık liste sorgusundan önce çiziliyor;
+    # sorgu dönmeden bakılırsa rehber henüz DOM'da yok (CI'da bir kez kırıldı).
+    sayfa.wait_for_selector("text=Üç adımda başla", timeout=15000)  # boş durum
 
 
 def test_cikis_oturumu_gercekten_kapatir(sayfa, sunucu):
