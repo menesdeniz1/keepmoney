@@ -1380,7 +1380,10 @@ def test_firsatlar_satirina_tiklayinca_detaya_gidiyor(sayfa, sunucu):
 def test_firsatlar_hic_urun_yokken_panele_yonlendirir(sayfa, sunucu):
     _kayit_ol(sayfa, sunucu)
     sayfa.get_by_role("link", name="Fırsatlar").click()
-    sayfa.wait_for_selector("text=Önce", timeout=15000)
+    # Tam cümle beklenir: `text=` büyük/küçük harf ayırmaz ve parça eşler,
+    # yalnız "Önce" panelin tazelik satırındaki ("… 3 dk önce") metne de
+    # uyuyor ve içerik Fırsatlar çizilmeden okunuyordu (B1).
+    sayfa.wait_for_selector("text=Önce panelden", timeout=15000)
     icerik = sayfa.content()
     assert "panelden" in icerik
     assert "geçmiş biriktiriliyor" not in icerik
