@@ -60,14 +60,18 @@ export class ApiHatasi extends Error {
   }
 }
 
-/** 422 `detail` dizisindeki ilk kullanılabilir `msg`. Pydantic, özel
- *  doğrulayıcı hatalarına "Value error, " öneki koyar — kullanıcıya
- *  gösterilmez. Hiç `msg` yoksa `null` (çağıran genel mesaja düşer). */
+/** 422 `detail` dizisinden kullanıcıya gösterilebilir mesaj. Yalnızca
+ *  projenin KENDİ (Türkçe) doğrulayıcılarının mesajı gösterilir: pydantic
+ *  bunlara "Value error, " öneki koyar, önek atılır. Pydantic'in kendi alan
+ *  kısıtı ve EmailStr mesajları İngilizcedir ("Input should be less than…",
+ *  "value is not a valid email address…") ve Türkçe arayüze sızmamalı;
+ *  onlar için `null` döner (çağıran genel "Girdi geçersiz"e düşer). */
+const DEGER_HATASI_ONEKI = 'Value error, '
 function ilkDogrulamaMesaji(dizi: unknown[]): string | null {
   for (const oge of dizi) {
     const msg = (oge as { msg?: unknown } | null)?.msg
-    if (typeof msg !== 'string') continue
-    const temiz = msg.replace(/^Value error,\s*/, '').trim()
+    if (typeof msg !== 'string' || !msg.startsWith(DEGER_HATASI_ONEKI)) continue
+    const temiz = msg.slice(DEGER_HATASI_ONEKI.length).trim()
     if (temiz) return temiz
   }
   return null
