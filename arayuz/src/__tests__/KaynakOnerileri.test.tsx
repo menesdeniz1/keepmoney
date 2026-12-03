@@ -148,6 +148,8 @@ const ENGELLI_KAYNAK: Kaynak = {
   ortaklik: false,
   satici_sayisi: null,
   ikinci_fiyat: null,
+  ikinci_fark_yuzde: null,
+  tek_satici_notu: false,
 }
 
 describe('KaynakTablosu + KaynakOnerileri birlikte (F1)', () => {
