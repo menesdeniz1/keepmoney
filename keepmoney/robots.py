@@ -7,8 +7,9 @@ engellenmesi (ürünün tamamen çalışmaz hâle gelmesi) ve savunulabilir bir
 konumun kaybı.
 
 TASARIM:
-  • Kuralları `urllib.robotparser` ÇÖZÜMLER ama İNDİRMEZ. İndirmeyi kendimiz
-    yapıyoruz; sebebi aşağıda (bkz. "Neden kendi indirmemiz").
+  • Kuralları `RobotsKurallari` (RFC 9309: joker, `$`, en uzun eşleşme)
+    ÇÖZÜMLER; indirmeyi kendimiz yapıyoruz, sebebi aşağıda (bkz. "Neden kendi
+    indirmemiz"). `urllib.robotparser` joker/`$` bilmediği için bırakıldı.
   • Sonuç host başına ÖNBELLEKLENİR: her fiyat okumasında robots.txt
     indirmek, korumaya çalıştığımız yükü ikiye katlardı. Başarısız denemeler
     KISA ömürlü önbelleklenir — geçici bir arıza bir günlük yasağa dönüşmesin.
@@ -40,10 +41,10 @@ NEDEN KENDİ İNDİRMEMİZ (gerçek bir hatadan öğrenildi):
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
-import urllib.robotparser
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse, urlunparse
 
 import requests
 
@@ -67,6 +68,10 @@ ONBELLEK_OMRU_SN = 24 * 3600
 # dakikalık bir sunucu arızasını bir günlük veri kaybına çevirirdi.
 HATA_ONBELLEK_SN = 15 * 60
 
+# Hız sınırı (429) yanıtı için üst sınır: 24 saat değil, en çok bir saat.
+# 5xx zaten `HATA_ONBELLEK_SN` (15 dk) ile bunun altında kalıyor.
+GECICI_HATA_ONBELLEK_SN = 3600
+
 ZAMAN_ASIMI_SN = 10
 
 # robots.txt'den okunacak azami bayt. RFC 9309 §2.5: tarayıcı EN AZ 500 KiB
@@ -83,6 +88,86 @@ def _kimlik() -> str:
     okumanın bütün anlamı açık kimlikle davranmaktır.
     """
     return f"{BOT_ADI}/1.0 (+{ayarlar().site_adresi})"
+
+
+class RobotsKurallari:
+    """Ayrıştırılmış robots.txt — RFC 9309 eşleştirmesi.
+
+    `urllib.robotparser` kullanılmıyor: joker `*` ve satır sonu `$` kalıplarını
+    bilmiyor (`Disallow: /*?sort=` hiçbir şeyi engellemiyordu — fail-open) ve
+    kuralları DOSYA SIRASIYLA ilk eşleşmeye göre değerlendiriyor; RFC'ye göre
+    EN UZUN eşleşen kural kazanır, eşitlikte Allow.
+
+    Grup seçimi: adımız (`BOT_ADI`) bir `User-agent` belirteciyle başlıyorsa
+    (büyük/küçük harf duyarsız) o gruplar, yoksa `*` grupları geçerlidir. Aynı
+    ajana ait birden çok grup birleştirilir (RFC §2.2.1).
+    """
+
+    def __init__(self, satirlar: list[str], ajan: str = BOT_ADI):
+        ajan = ajan.lower()
+        # Her grup: (ajan belirteçleri, [(allow_mi, yol)]). Ardışık
+        # `User-agent` satırları tek grubu paylaşır; kural satırı gelince
+        # grup "başlamış" olur ve sonraki `User-agent` yeni grup açar.
+        gruplar: list[tuple[list[str], list[tuple[bool, str]]]] = []
+        mevcut: tuple[list[str], list[tuple[bool, str]]] | None = None
+        basladi = False
+        for ham in satirlar:
+            alan, ayrac, deger = ham.split("#", 1)[0].strip().partition(":")
+            if not ayrac:
+                continue
+            alan, deger = alan.strip().lower(), deger.strip()
+            if alan == "user-agent":
+                if mevcut is None or basladi:
+                    mevcut = ([], [])
+                    gruplar.append(mevcut)
+                    basladi = False
+                mevcut[0].append(deger.lower())
+            elif alan in ("allow", "disallow") and mevcut is not None:
+                basladi = True
+                if deger:                      # boş Disallow: kısıtlama yok
+                    mevcut[1].append((alan == "allow", _yol_normalle(deger)))
+            # sitemap, crawl-delay vb. yok sayılır
+
+        # Adımızı içeren bir grup VARSA yalnızca onlar geçerlidir (kuralsız
+        # olsa bile: `User-agent: KeepMoneyBot` + boş `Disallow:` her şeye izin
+        # verir); yoksa `*` grupları.
+        secilen = [g for g in gruplar
+                   if any(a and a != "*" and ajan.startswith(a)
+                          for a in g[0])]
+        if not secilen:
+            secilen = [g for g in gruplar if "*" in g[0]]
+        self._kurallar = self._derle(
+            [k for _, kurallar in secilen for k in kurallar])
+
+    @staticmethod
+    def _derle(kurallar: list[tuple[bool, str]]):
+        out = []
+        for izin, yol in kurallar:
+            capali = yol.endswith("$")
+            govde = yol[:-1] if capali else yol
+            desen = ".*".join(re.escape(p) for p in govde.split("*"))
+            out.append((izin, len(yol), re.compile(desen + (r"\Z" if capali else ""),
+                                                   re.DOTALL)))
+        return out
+
+    def izinli_mi(self, url: str) -> bool:
+        """En uzun eşleşen kural kazanır; eşitlikte Allow; eşleşme yoksa izin."""
+        p = urlparse(url)
+        hedef = _yol_normalle(urlunparse(("", "", p.path or "/", p.params,
+                                          p.query, "")))
+        en_uzun, izin = -1, True
+        for kural_izni, uzunluk, desen in self._kurallar:
+            if not desen.match(hedef):
+                continue
+            if uzunluk > en_uzun or (uzunluk == en_uzun and kural_izni):
+                en_uzun, izin = uzunluk, kural_izni
+        return izin
+
+
+def _yol_normalle(yol: str) -> str:
+    """Yüzde kodlamayı iki tarafta AYNI biçime getirir ('/a b' ≡ '/a%20b').
+    `*` ve `$` kural sözdizimi olduğu için kodlanmaz."""
+    return quote(unquote(yol), safe="/?&=:@+$,;!~*'()-._")
 
 
 class RobotsKapisi:
@@ -122,12 +207,18 @@ class RobotsKapisi:
             return None, HATA_ONBELLEK_SN
 
         if yanit.status_code == 200:
-            okuyucu = urllib.robotparser.RobotFileParser()
             # RFC 9309 §2.3: robots.txt UTF-8'dir. `-sig`: baştaki BOM ilk
             # satırı ("User-agent") bozup ilk grubu yok saydırmasın.
-            okuyucu.parse(
+            okuyucu = RobotsKurallari(
                 ham.decode("utf-8-sig", errors="replace").splitlines())
             return okuyucu, self.onbellek_omru
+
+        if yanit.status_code == 429:
+            # 4xx ama "beyan yok" DEĞİL: hız sınırı, geçici bir durum. 24 saat
+            # önbellekleyip o süre boyunca dosyayı hiç okumamak, sonradan
+            # yayımlanan bir yasağı bir gün boyunca kaçırmak demekti.
+            logger.warning("robots_hiz_siniri", taban=taban)
+            return None, GECICI_HATA_ONBELLEK_SN
 
         if 400 <= yanit.status_code < 500:
             # RFC 9309 §2.3.1.3: dosya yoksa/erişilemiyorsa kısıtlama BEYAN
@@ -176,7 +267,7 @@ class RobotsKapisi:
             return True
 
         try:
-            return bool(okuyucu.can_fetch(BOT_ADI, url))
+            return bool(okuyucu.izinli_mi(url))
         except Exception:
             return True
 

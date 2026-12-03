@@ -50,6 +50,11 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 # NAT64 (RFC 6052): son 32 bit bir IPv4 adresidir; NAT64 geçidi olan ağda
 # 64:ff9b::a9fe:a9fe doğrudan 169.254.169.254'e gider.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# Site-local IPv6 (fec0::/10, RFC 3879 ile kullanımdan kaldırıldı). Python'un
+# `is_private`ı bunu kapsıyor, ama `is_site_local` ayrı bir öznitelik ve bazı
+# sürümlerde `is_private` dışında kalıyor; iç ağ eşdeğeri olduğu için açıkça
+# engelleniyor.
+_SITE_LOCAL_V6 = ipaddress.ip_network("fec0::/10")
 
 # Ana makine bölümünde (authority) asla meşru olmayan karakterler. Ters bölü
 # özellikle tehlikeli: urlparse onu sıradan karakter sayar, requests/urllib3
@@ -79,6 +84,7 @@ def _ip_halka_acik_mi(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         or ip.is_reserved
         or ip.is_unspecified
         or (ip.version == 4 and ip in _CGNAT)
+        or (ip.version == 6 and ip in _SITE_LOCAL_V6)
         or not ip.is_global
     )
 

@@ -21,7 +21,9 @@ def parse_tl(s) -> float | None:
     '2,399.00 TL'  → EN yerelli site      → 2399.0
 
     Kural: hem nokta hem virgül varsa SONDAKİ işaret ondalıktır; tek işaret
-    varsa ve sonrasında tam 3 hane varsa binliktir.
+    varsa ve sonrasında tam 3 hane varsa binliktir. Nokta için ek şart:
+    ancak GEÇERLİ binlik gruplamasıysa (ilk grup 1–3 hane, sonrakiler tam 3)
+    binliktir — '1299.990' → 1299.99, '1.299' → 1299.
 
     Bu ayrım Türk e-ticaret siteleri için hayati: aynı sayfada '53.599' (elli
     üç bin) ile '599.5' (beş yüz doksan dokuz buçuk) yan yana geçebiliyor.
@@ -94,6 +96,18 @@ def _fiyat_adayi(metin: str) -> str | None:
     return birimliler[0] if len(birimliler) == 1 else None
 
 
+_TR_BINLIK = re.compile(r"\d{1,3}(?:\.\d{3})+")
+
+
+def _binlik_gruplamasi_mi(temiz: str) -> bool:
+    """Nokta(lar) GEÇERLİ Türkçe binlik gruplaması mı? İlk grup 1–3 hane,
+    sonraki her grup tam 3 hane. '1.299', '12.999.000' → evet; '1299.990'
+    (ilk grup 4 hane), '599.5' → hayır: nokta ondalıktır. Eskiden yalnız
+    "noktadan sonra 3 hane" bakılıyordu ve JSON-LD'deki '1299.990'
+    1.299.990 TL okunuyordu."""
+    return _TR_BINLIK.fullmatch(temiz) is not None
+
+
 def _sayi_coz(temiz: str) -> float | None:
     """Tek sayı grubunu ('53.599,50', '2,399.00', '599.5') float'a çevirir."""
     if "," in temiz and "." in temiz:
@@ -106,12 +120,11 @@ def _sayi_coz(temiz: str) -> float | None:
     elif "," in temiz:                               # 53599,50 | 53,599
         bas, son = temiz.split(",")
         temiz = bas + son if len(son) == 3 else bas + "." + son
-    elif temiz.count(".") > 1:                       # 1.053.599
-        temiz = temiz.replace(".", "")
     elif "." in temiz:                               # 53.599 binlik | 599.5 ondalık
-        bas, son = temiz.split(".")
-        if len(son) == 3:
-            temiz = bas + son
+        if _binlik_gruplamasi_mi(temiz):             # 1.053.599 | 53.599
+            temiz = temiz.replace(".", "")
+        elif temiz.count(".") > 1:                   # 1.2.3: ne binlik ne ondalık
+            return None
 
     try:
         v = float(temiz)
