@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import analiz
 from ..models import PriceReading, Product, User, Watch, WatchSet
+from . import urun as urun_svc
 from .ortak import alanlari_uygula
 
 # PATCH ile değiştirilebilecek alanlar; gerekçe için bkz. `ortak`.
@@ -181,6 +182,132 @@ def ozet(db: Session, s: WatchSet) -> dict:
             }
             for w in uyeler
         ],
+    }
+
+
+# ─────────────────── Karşılaştırma tablosu (B2) ───────────────────
+#
+# Aday setinde (dokuz monitör, biri alınacak) toplam karar vermeye yaramaz;
+# gereken, her adayın fiyatı, ikinci satıcısı, hedefe uzaklığı, fiyatın yaşı
+# ve kaynak durumunun YAN YANA görülmesidir. Yeni kural yazılmaz: fiyat
+# `ozet()`teki gösterim kuralı, toplama girme `uye_fiyati`, fiyat yaşı
+# `urun_svc.fiyat_yasini_isle`, pazar kaynağı bot kartındaki seçimle aynı.
+
+
+def _kaynak_durumu(urun: Product) -> str:
+    """Kaynakların tek kelimelik özeti.
+
+    Bir kaynak bile OK ise ürün okunabiliyor demektir → "OK". Değilse en
+    son kontrol edilen kaynağın durumu en güncel bilgidir. Hiç kontrol
+    edilmemiş (ya da kaynağı olmayan) ürün "BEKLEMEDE".
+    """
+    kaynaklar = list(urun.sources)
+    if any(k.durum == "OK" for k in kaynaklar):
+        return "OK"
+    kontrollu = [k for k in kaynaklar if k.son_kontrol is not None]
+    if not kontrollu:
+        return "BEKLEMEDE"
+    en_yeni = max(kontrollu, key=lambda k: k.son_kontrol)
+    return en_yeni.durum or "BEKLEMEDE"
+
+
+def _pazar_alanlari(urun: Product) -> dict:
+    """Pazar derinliği: satıcı sayısı en büyük toplayıcı kaynaktan.
+
+    Seçim `bot/kartlar.py::_pazar_satiri` ile aynı (satici_sayisi dolu
+    kaynaklardan en büyüğü) — iki yüz aynı kaynağa bakmalı.
+    """
+    pazarli = [k for k in urun.sources if k.satici_sayisi]
+    if not pazarli:
+        return {"satici_sayisi": None, "ikinci_fiyat": None,
+                "ikinci_fark_yuzde": None}
+    k = max(pazarli, key=lambda s: s.satici_sayisi or 0)
+    fark = None
+    if k.ikinci_fiyat is not None and k.son_fiyat:
+        fark = round((k.ikinci_fiyat - k.son_fiyat) / k.son_fiyat * 100, 1)
+    return {"satici_sayisi": k.satici_sayisi, "ikinci_fiyat": k.ikinci_fiyat,
+            "ikinci_fark_yuzde": fark}
+
+
+def _karsilastirma_satiri(w: Watch) -> dict:
+    urun = w.product
+    fiyat = (w.kilitli_fiyat if w.kilitli
+             else (urun.guncel_fiyat if urun else None))
+    hedef = w.hedef_fiyat
+    uzaklik_tl = uzaklik_yuzde = None
+    if fiyat is not None and hedef is not None:
+        uzaklik_tl = round(fiyat - hedef, 2)
+        if hedef:
+            uzaklik_yuzde = round((fiyat - hedef) / hedef * 100, 1)
+
+    satir = {
+        "izleme_id": w.id,
+        "urun_id": urun.id if urun else None,
+        "ad": urun.ad if urun else "?",
+        "kategori": urun.kategori if urun else None,
+        "kilitli": bool(w.kilitli),
+        "aktif": bool(w.aktif),
+        "fiyat": fiyat,
+        "toplama_girer": uye_fiyati(w) is not None,
+        "satici": urun.guncel_satici if urun else None,
+        "kaynak_durumu": None,
+        "fiyat_yok_sebebi": None,
+        "satici_sayisi": None,
+        "ikinci_fiyat": None,
+        "ikinci_fark_yuzde": None,
+        "hedef_fiyat": hedef,
+        "hedefe_uzaklik_tl": uzaklik_tl,
+        "hedefe_uzaklik_yuzde": uzaklik_yuzde,
+        "fiyat_ts": None,
+        "fiyat_bayat_gun": None,
+        "son_kontrol": urun.son_kontrol if urun else None,
+        "puan": urun.puan if urun else None,
+        "yorum_sayisi": urun.yorum_sayisi if urun else None,
+        "sinyal": urun.sinyal if urun else None,
+        "yuzdelik": urun.yuzdelik if urun else None,
+        "gecmis_gun": urun.gecmis_gun if urun else None,
+    }
+    if urun is None:
+        return satir
+
+    durum = _kaynak_durumu(urun)
+    satir["kaynak_durumu"] = durum
+    if fiyat is None:
+        satir["fiyat_yok_sebebi"] = durum
+    satir.update(_pazar_alanlari(urun))
+    # `fiyat_yasini_isle` bu nitelikleri yazdı (bkz. `karsilastir`).
+    satir["fiyat_ts"] = getattr(urun, "fiyat_ts", None)
+    # Kilitli üyede gösterilen fiyat kullanıcının sabitlediği fiyattır, bir
+    # okuma değil: "N gün önceki fiyat" ona iliştirilmez.
+    satir["fiyat_bayat_gun"] = (None if w.kilitli
+                                else getattr(urun, "fiyat_bayat_gun", None))
+    return satir
+
+
+def karsilastir(db: Session, s: WatchSet) -> dict:
+    """Setin üyeleri fiyata göre sıralı, yan yana karşılaştırılabilir satırlar.
+
+    `s`, `getir()` ile yüklenmiş olmalı (sahiplik denetimi ve üyelerin,
+    ürünlerin, kaynakların toplu yüklenmesi orada). Böyle yüklenmiş sette
+    üye sayısından bağımsız olarak EN ÇOK BİR sorgu açılır: fiyat yaşı.
+
+    Sıra: fiyatı bilinenler artan fiyatla (eşitlikte izleme kimliği),
+    fiyatı bilinmeyenler — ürünü olmayan üye dahil — en sonda, kendi
+    içinde izleme kimliğiyle. Fiyatsız aday tablodan DÜŞMEZ: neden fiyatı
+    olmadığı (`fiyat_yok_sebebi`) da karar için bilgidir.
+    """
+    uyeler = list(s.watches)
+    urun_svc.fiyat_yasini_isle(db, (w.product for w in uyeler))
+    satirlar = [_karsilastirma_satiri(w) for w in uyeler]
+    satirlar.sort(key=lambda r: (r["fiyat"] is None,
+                                 r["fiyat"] if r["fiyat"] is not None else 0,
+                                 r["izleme_id"]))
+    return {
+        "id": s.id,
+        "ad": s.ad,
+        "hedef_butce": s.hedef_butce,
+        "uye_sayisi": len(uyeler),
+        "uyeler": satirlar,
     }
 
 

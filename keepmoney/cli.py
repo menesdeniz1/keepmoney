@@ -292,6 +292,92 @@ def k_setler(db: Session, a) -> tuple[object, str]:
     return veri, "\n".join(satirlar) or "Set yok."
 
 
+# Web ile aynı metinler: arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI.
+_FIYAT_YOK_METNI = {
+    "ENGELLI": "bot duvarı",
+    "OLU": "ölü link",
+    "HATA": "okuma hatası",
+    "BEKLEMEDE": "bekliyor",
+    "STOKTA_YOK": "stokta yok",
+}
+_KARSILASTIRMA_AD_UZUNLUGU = 60
+
+
+def _kisalt(metin: str, uzunluk: int) -> str:
+    """Terminal satırı için ad kısaltma (sonda "…")."""
+    return metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
+
+
+def _durum_metni(kod: str | None) -> str:
+    # "OK" bir fiyatsızlık SEBEBİ değildir: kaynak okunuyor ama gösterilecek
+    # fiyat yok (ör. fiyatsızken kilitlenmiş izleme). Ham "OK" fiyatın yerine
+    # yazılırsa satır yanlış okunur.
+    if kod in (None, "OK"):
+        return "fiyat bilinmiyor"
+    return _FIYAT_YOK_METNI.get(kod, kod)
+
+
+def _yuzde(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
+def _karsilastirma_satiri(r: dict) -> str:
+    """Tek adayın iki satırı. Hiçbir alan burada hesaplanmaz: hepsi
+    `set_svc.karsilastir` çıktısından biçimlenir."""
+    isaret = ("  (duraklatıldı)" if not r["aktif"] else "") + \
+             ("  (kilitli)" if r["kilitli"] else "")
+    bas = f"#{r['izleme_id']}  {_kisalt(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
+
+    if r["fiyat"] is not None:
+        parcalar = [f"{tl(r['fiyat'])}{_fiyat_yasi(r)}"]
+    else:
+        parcalar = [_durum_metni(r["fiyat_yok_sebebi"])]
+    if r["satici_sayisi"]:
+        pazar = f"{r['satici_sayisi']} satıcı"
+        fark = r["ikinci_fark_yuzde"]
+        # Yuvarlanmış fark ≥ 1: "%0 pahalı" bilgi taşımaz.
+        if fark is not None and round(fark) >= 1:
+            pazar += f", 2. satıcı %{round(fark)} pahalı"
+        parcalar.append(pazar)
+    if r["hedef_fiyat"] is not None:
+        hedef = f"hedef {tl(r['hedef_fiyat'])}"
+        uzak = r["hedefe_uzaklik_tl"]
+        if uzak is not None and uzak <= 0:
+            hedef += ", hedefte"
+        elif uzak is not None:
+            yuzde = r["hedefe_uzaklik_yuzde"]
+            hedef += (f", hedefe {tl(uzak)}"
+                      f"{f' (%{_yuzde(yuzde)})' if yuzde is not None else ''} var")
+        parcalar.append(hedef)
+    if r["fiyat"] is not None and r["kaynak_durumu"] not in (None, "OK"):
+        parcalar.append(f"kaynak: {_durum_metni(r['kaynak_durumu'])}")
+    if r["puan"] is not None:
+        puan = f"puan {_yuzde(r['puan'])}"
+        if r["yorum_sayisi"]:
+            puan += f" ({r['yorum_sayisi']} yorum)"
+        parcalar.append(puan)
+    if r["sinyal"]:
+        parcalar.append(f"sinyal {r['sinyal']}")
+    return f"{bas}\n    " + " · ".join(parcalar)
+
+
+def k_karsilastir(db: Session, a) -> tuple[object, str]:
+    """Setin adayları tek tabloda, fiyata göre sıralı (salt-okur)."""
+    k = _kullanici(db, a.eposta)
+    veri = set_svc.karsilastir(db, set_svc.getir(db, k, a.set_id))
+    for r in veri["uyeler"]:
+        for alan in ("fiyat_ts", "son_kontrol"):
+            if r[alan] is not None:
+                r[alan] = r[alan].isoformat()
+    bas = f"[{veri['id']}] {veri['ad']} · {veri['uye_sayisi']} üye"
+    if veri["hedef_butce"] is not None:
+        bas += f" · bütçe {tl(veri['hedef_butce'])}"
+    satirlar = [bas, *(_karsilastirma_satiri(r) for r in veri["uyeler"])]
+    if not veri["uyeler"]:
+        satirlar.append("Üye yok.")
+    return veri, "\n".join(satirlar)
+
+
 def _set_satiri(s: dict) -> str:
     return (f"[{s['id']}] {s['ad']} · bütçe {tl(s['hedef_butce'])} · "
             f"toplam {tl(s['toplam'])} · {s['uye_sayisi']} üye")
@@ -573,6 +659,8 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("--evet", action="store_true", help="onay sorma")
     ekle("firsatlar", k_firsatlar, "iyi fiyattaki izlemeler")
     ekle("setler", k_setler, "setler ve bütçe durumu")
+    ekle("karsilastir", k_karsilastir, "setin adaylarını fiyata göre sıralı "
+         "tek tabloda karşılaştır").add_argument("set_id", type=int)
     sp = ekle("set-olustur", k_set_olustur, "yeni set kur (isteğe bağlı üyelerle)")
     sp.add_argument("ad")
     sp.add_argument("--butce", type=_fiyat, metavar="FIYAT")

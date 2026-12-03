@@ -162,6 +162,7 @@ python -m keepmoney.cli ekle <url> --hedef 45000   # yeni izleme
 python -m keepmoney.cli hedef 12 44000             # hedefi değiştir ('yok' ile temizle)
 python -m keepmoney.cli firsatlar                  # iyi fiyattakiler
 python -m keepmoney.cli setler                     # set / bütçe durumu
+python -m keepmoney.cli karsilastir 1 --json       # setin adayları yan yana, fiyata göre sıralı
 python -m keepmoney.cli set-olustur "Masa" --butce 60000 --izleme 12 13   # set kur, üyeleriyle
 python -m keepmoney.cli set-ekle 1 14              # sete izleme ekle (set-cikar, set-sil de var)
 python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar
