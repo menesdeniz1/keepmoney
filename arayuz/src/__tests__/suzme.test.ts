@@ -45,6 +45,8 @@ function izleme(parcaGirdi: Partial<Izleme> & { urun: UrunOzet }): Izleme {
     dusus_yuzdesi: null,
     yeniden_kur_gun: null,
     son_bildirim_ts: null,
+    hedefte: false,
+    eski_fiyatla_hedef_alti: false,
     ...parcaGirdi,
   }
 }

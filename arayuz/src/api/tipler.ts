@@ -181,6 +181,12 @@ export interface Izleme {
   // BACKLOG E4 — arayüzün "N gün sonra yeniden uyarır" hesabı için. Salt
   // okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla sıfırlanır.
   son_bildirim_ts: string | null
+  // F3 — "hedefte" kararı SUNUCUDA (`servisler/izleme.py::hedef_durumu`):
+  // hedef var, fiyat var, fiyat ≤ hedef VE fiyat 7 günden eski değil. Arayüz
+  // kendi karşılaştırmasını yapmaz.
+  hedefte: boolean
+  // Fiyat hedefin altında ama eski olduğu için hedefte sayılmadı.
+  eski_fiyatla_hedef_alti: boolean
   urun: UrunOzet
 }
 

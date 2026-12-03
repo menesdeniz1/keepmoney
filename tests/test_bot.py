@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from keepmoney.bot import kartlar
 from keepmoney.bot.gonderici import bekleyenleri_gonder
 from keepmoney.models import Alert, Product, User, Watch
+from keepmoney.servisler import izleme as izleme_svc
 
 
 @pytest.fixture
@@ -78,6 +79,7 @@ def test_liste_hedeftekileri_basa_alir(db):
     """Kullanıcı önce fırsatı görsün."""
     uzak = izleme(db, urun(db, "Uzak", fiyat=1000), hedef=500)
     yakin = izleme(db, urun(db, "Hedefte", fiyat=400), hedef=500)
+    izleme_svc.izlemeleri_isle(db, [uzak, yakin])     # F3: yaş servisten
     metin = kartlar.liste_metni([uzak, yakin])
     assert metin.index("Hedefte") < metin.index("Uzak")
     assert "🎯" in metin
@@ -92,6 +94,7 @@ def test_durum_metni_sayar(db):
     a = izleme(db, urun(db, "A", fiyat=400), hedef=500)     # hedefte
     b = izleme(db, urun(db, "B", fiyat=1000), hedef=500)
     c = izleme(db, urun(db, "C", fiyat=None))               # okunamayan
+    izleme_svc.izlemeleri_isle(db, [a, b, c])               # F3: yaş servisten
     metin = kartlar.durum_metni([a, b, c])
     assert "İzlenen ürün: 3" in metin
     assert "Hedefte: 1" in metin
@@ -100,6 +103,7 @@ def test_durum_metni_sayar(db):
 
 def test_urun_karti_yorumu_tasir(db):
     w = izleme(db, urun(db, "Ekran Kartı", fiyat=45000, puan=4.5), hedef=50000)
+    izleme_svc.izlemeleri_isle(db, [w])                     # F3: yaş servisten
     metin = kartlar.urun_karti(w, None, "🟢 Son 90 günün en düşüğü.")
     assert "Ekran Kartı" in metin
     assert "HEDEFTE" in metin

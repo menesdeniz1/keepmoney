@@ -28,8 +28,8 @@ from ..models import (
     WatchSet,
 )
 from ..zaman import utc_simdi
+from . import urun as urun_svc
 from .ortak import alanlari_uygula
-from .urun import fiyat_yasini_isle
 
 # URL'den atılacak takip parametreleri. Aynı ürünün linki farklı kampanya
 # etiketleriyle geldiğinde AYNI kaynağa düşsün — yoksa aynı sayfa 5 kez
@@ -502,8 +502,55 @@ def izlemeler(db: Session, kullanici: User,
              .order_by(Watch.created_at.desc())
              .all())
     # B1 — fiyatın gerçek yaşı: izleme sayısından bağımsız TEK gruplu sorgu.
-    fiyat_yasini_isle(db, (w.product for w in sonuc))
+    izlemeleri_isle(db, sonuc)
     return sonuc
+
+
+# ─────────────────── "Hedefte" — TEK kural (F3) ───────────────────
+#
+# Web, CLI ve bot "hedefte" kararını kendileri vermez: hepsi buradan okur
+# (API'de `IzlemeYaniti.hedefte`). Bayat fiyatla "hedefte" denmez — fiyatı
+# `urun.FIYAT_ESKI_GUN` günden eski ürün, fiyatı hedefin altında olsa da
+# hedefte sayılmaz; yüzler nedenini `eski_fiyatla_hedef_alti` ile söyler.
+#
+# Kilitli ("aldım") izleme için ayrı dal YOK — bugünkü davranış: karar
+# güncel fiyata göre verilir (ödenen fiyata değil), yaş kuralı da aynen işler.
+
+
+def hedef_durumu(w: Watch) -> str | None:
+    """İzlemenin hedefe göre durumu.
+
+    None: hedef ya da fiyat yok · "uzak": fiyat hedefin üstünde ·
+    "eski": fiyat hedefin altında AMA fiyat eski (hedefte sayılmaz) ·
+    "hedefte": fiyat hedefin altında ve taze.
+
+    Yaş yalnızca fiyat hedefin altındayken sorulur; hesaplanmamışsa
+    `urun.FiyatYasiBilinmiyor` yükselir (sessizce taze sayılmaz).
+    """
+    hedef = w.hedef_fiyat
+    urun = w.product
+    fiyat = urun.guncel_fiyat if urun is not None else None
+    if not hedef or not fiyat:
+        return None
+    if fiyat > hedef:
+        return "uzak"
+    return "eski" if urun_svc.fiyati_eski_mi(urun) else "hedefte"
+
+
+def hedefte_mi(w: Watch) -> bool:
+    """Hedef var, fiyat var, fiyat ≤ hedef VE fiyat eski değil."""
+    return hedef_durumu(w) == "hedefte"
+
+
+def izlemeleri_isle(db: Session, izlemeler: list[Watch]) -> None:
+    """Yanıt öncesi hazırlık: ürünlere fiyat yaşı (`urun.fiyat_yasini_isle`,
+    en çok bir sorgu), izlemelere `hedefte` / `eski_fiyatla_hedef_alti`
+    (`IzlemeYaniti` alanları — istek ömürlü düz nitelik, sütun değil)."""
+    urun_svc.fiyat_yasini_isle(db, (w.product for w in izlemeler))
+    for w in izlemeler:
+        durum = hedef_durumu(w)
+        w.hedefte = durum == "hedefte"
+        w.eski_fiyatla_hedef_alti = durum == "eski"
 
 
 # BACKLOG D1: Keepa'nın Deals'ının uyarlanmışı — "iyi fiyatta" olanlar.
@@ -550,8 +597,11 @@ def firsatlar(
         .all()
     )
     # B1 — `izlemeler()` ile aynı: en çok BİR gruplu sorgu (boş listede hiç).
-    fiyat_yasini_isle(db, (w.product for w in sonuc))
-    return sonuc
+    izlemeleri_isle(db, sonuc)
+    # F3 — fiyatı eski ürün fırsat değildir: sinyal o eski fiyattan
+    # hesaplandı, bugün geçerli olduğuna dair kanıt yok. Süzme sorgudan sonra
+    # (yaş sorguda değil, `fiyat_yasini_isle`de hesaplanıyor; liste limitsiz).
+    return [w for w in sonuc if not urun_svc.fiyati_eski_mi(w.product)]
 
 
 def izleme_getir(db: Session, kullanici: User, izleme_id: int) -> Watch:
@@ -712,7 +762,7 @@ def ekle(db: Session, kullanici: User, url: str,
 
     db.commit()
     db.refresh(w)
-    fiyat_yasini_isle(db, [w.product])     # yanıt `IzlemeYaniti` (B1)
+    izlemeleri_isle(db, [w])               # yanıt `IzlemeYaniti` (B1, F3)
     return w
 
 
@@ -826,7 +876,7 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
 
     db.commit()
     db.refresh(w)
-    fiyat_yasini_isle(db, [w.product])     # yanıt `IzlemeYaniti` (B1)
+    izlemeleri_isle(db, [w])               # yanıt `IzlemeYaniti` (B1, F3)
     return w
 
 

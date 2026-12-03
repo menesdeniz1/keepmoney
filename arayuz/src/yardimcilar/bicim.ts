@@ -1,4 +1,5 @@
 /** Biçimleme yardımcıları — hepsi tr-TR. */
+import type { Izleme } from '../api/tipler'
 
 const TL = new Intl.NumberFormat('tr-TR', {
   style: 'currency',
@@ -61,6 +62,33 @@ export function goreliZaman(iso: string | null | undefined): string {
 export function yuzde(deger: number): string {
   const ok = deger < 0 ? '↓' : '↑'
   return `${ok}%${Math.abs(deger).toFixed(1).replace('.', ',')}`
+}
+
+/** "fiyat eski" rozetinin açıklaması (title) — sunucudaki 7 günlük eşik. */
+export const ESKI_FIYAT_ACIKLAMASI =
+  'Fiyat 7 günden eski: hedefin altında görünse de hedefte sayılmadı'
+
+export type HedefRozeti =
+  | { tur: 'hedefte' }
+  | { tur: 'eski' }
+  | { tur: 'kalan'; fark: number }
+
+/**
+ * F3 — kart/tablodaki hedef rozeti. "Hedefte" kararı SUNUCUNUN
+ * (`izleme.hedefte`; fiyat 7 günden eskiyse hedefin altında olsa da yanlış).
+ * Burada yalnızca okunur: `hedefte` → 🎯, `eski_fiyatla_hedef_alti` → "fiyat
+ * eski", ikisi de değilse ve hedef/fiyat varsa kalan mesafe; yoksa null.
+ */
+export function hedefRozeti(
+  izleme: Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti' | 'hedef_fiyat'> & {
+    urun: Pick<Izleme['urun'], 'guncel_fiyat'>
+  },
+): HedefRozeti | null {
+  if (izleme.hedefte) return { tur: 'hedefte' }
+  if (izleme.eski_fiyatla_hedef_alti) return { tur: 'eski' }
+  const guncel = izleme.urun.guncel_fiyat
+  if (guncel === null || izleme.hedef_fiyat === null) return null
+  return { tur: 'kalan', fark: guncel - izleme.hedef_fiyat }
 }
 
 /** Hedefe kalan mesafe — kullanıcı "ne kadar kaldı" diye soruyor. */

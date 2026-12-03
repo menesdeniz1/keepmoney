@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 
 import type { Izleme } from '../api/tipler'
-import { goreliZaman, hedefeKalan, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
+import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
 import type { SiralamaSecenegi } from '../yardimcilar/siralama'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
@@ -95,7 +95,7 @@ export default function IzlemeTablosu({
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {izlemeler.map((izleme) => {
             const { urun } = izleme
-            const durum = hedefeKalan(urun.guncel_fiyat, izleme.hedef_fiyat)
+            const durum = hedefRozeti(izleme)
             const medyanFarki =
               urun.medyan90 != null && urun.guncel_fiyat != null
                 ? ((urun.guncel_fiyat - urun.medyan90) / urun.medyan90) * 100
@@ -130,7 +130,13 @@ export default function IzlemeTablosu({
                   {medyanFarki != null ? yuzde(medyanFarki) : '—'}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">
-                  {durum ? (durum.hedefte ? '🎯 hedefte' : kisaTl(durum.fark)) : '—'}
+                  {durum === null
+                    ? '—'
+                    : durum.tur === 'hedefte'
+                      ? '🎯 hedefte'
+                      : durum.tur === 'eski'
+                        ? <span title={ESKI_FIYAT_ACIKLAMASI}>🕰 fiyat eski</span>
+                        : kisaTl(durum.fark)}
                 </td>
                 <td className="px-3 py-2 text-right text-xs text-slate-500 dark:text-slate-400">
                   {goreliZaman(urun.son_kontrol)}

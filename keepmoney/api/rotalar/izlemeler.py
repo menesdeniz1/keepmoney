@@ -77,6 +77,8 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
         "yeniden_kur_gun": w.yeniden_kur_gun,
         "son_bildirim_ts": w.son_bildirim_ts,
         "urun": urun_svc.detay(db, w.product),
+        # F3 — `urun_svc.detay` fiyat yaşını yazdıktan SONRA (sıra önemli).
+        "hedefte": svc.hedefte_mi(w),
     }
 
 

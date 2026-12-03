@@ -308,6 +308,14 @@ class IzlemeYaniti(BaseModel):
     # Salt okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla
     # sıfırlanır (bkz. `IzlemeGuncelleIstegi`).
     son_bildirim_ts: datetime | None = None
+    # F3 — "hedefte" kararı serviste (`servisler/izleme.py::hedef_durumu`):
+    # hedef var, fiyat var, fiyat ≤ hedef VE fiyat 7 günden eski değil. Yüzler
+    # kendi karşılaştırmasını yapmaz. VARSAYILANI YOK: servis doldurmadan
+    # doğrulanan yanıt sessizce "hedefte değil" demesin, hata versin.
+    hedefte: bool
+    # Fiyat hedefin altında ama eski olduğu için hedefte SAYILMADI — yüzler
+    # nedenini göstersin diye ("fiyat eski").
+    eski_fiyatla_hedef_alti: bool = False
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 
@@ -432,6 +440,10 @@ class KarsilastirmaSatiri(BaseModel):
     hedef_fiyat: float | None = None
     hedefe_uzaklik_tl: float | None = None
     hedefe_uzaklik_yuzde: float | None = None
+    # F3 — kilitsiz üyede `izleme.hedef_durumu` (eski fiyat hedefte değil);
+    # kilitli üyede bugünkü gibi ödenen fiyat ≤ hedef.
+    hedefte: bool = False
+    eski_fiyatla_hedef_alti: bool = False
     fiyat_ts: datetime | None = None
     fiyat_bayat_gun: int | None = None
     son_kontrol: datetime | None = None

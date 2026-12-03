@@ -3199,7 +3199,8 @@ def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
     for kayit in liste:
         dogrula(kayit["urun"], kayit["id"])
     firsatlar = istemci.get("/api/firsatlar", headers=b).json()
-    assert len(firsatlar) == 4
+    # F3 — fiyatı 7 günden eski ürün ("bayat", 10 gün) fırsat listesine girmez.
+    assert {k["id"] for k in firsatlar} == {taze, ayni_gun, fiyatsiz}
     for kayit in firsatlar:
         dogrula(kayit["urun"], kayit["id"])
     for i in beklenen:
