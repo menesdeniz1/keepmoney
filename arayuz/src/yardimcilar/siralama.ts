@@ -94,14 +94,18 @@ export function izlemeleriSirala(
       return sayiylaSirala(izlemeler, (i) => i.urun.guncel_fiyat, 'azalan')
 
     case 'hedef_yakinlik':
-      // fark = guncel - hedef; negatifse zaten hedefte. En küçük fark
-      // (hedefte olanlar dahil) en üste — hedefi olmayanlar null, sona.
+      // fark = guncel - hedef. En küçük fark (hedefte olanlar dahil) en
+      // üste — hedefi olmayanlar null, sona. F3: "hedefte" kararı sunucunun
+      // (`izleme.hedefte`); fiyatı eski olduğu için hedefte SAYILMAYAN ürün
+      // negatif farkıyla hedeftekilerin önüne geçmez, 0 sayılır (hedefe en
+      // yakın hedefte-olmayan).
       return sayiylaSirala(
         izlemeler,
-        (i) =>
-          i.hedef_fiyat != null && i.urun.guncel_fiyat != null
-            ? i.urun.guncel_fiyat - i.hedef_fiyat
-            : null,
+        (i) => {
+          if (i.hedef_fiyat == null || i.urun.guncel_fiyat == null) return null
+          const fark = i.urun.guncel_fiyat - i.hedef_fiyat
+          return i.hedefte || fark > 0 ? fark : 0
+        },
         'artan',
       )
 

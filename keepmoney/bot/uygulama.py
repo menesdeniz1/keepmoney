@@ -363,6 +363,9 @@ async def hedef_yaniti(mesaj: Message) -> None:
             await mesaj.answer(f"{hata}.")
             return
         w = izleme_svc.izleme_getir(db, k, izleme_id)
+        # F3 — `izleme_getir` fiyat yaşını işlemez; "hedefte" kararı yaşa
+        # bakar (işlenmemişse `FiyatYasiBilinmiyor`).
+        izleme_svc.izlemeleri_isle(db, [w])
         await mesaj.answer(kartlar.hedef_kondu_metni(w, hedef),
                            parse_mode="Markdown",
                            reply_markup=_klavye(

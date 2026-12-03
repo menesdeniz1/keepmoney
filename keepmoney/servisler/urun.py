@@ -23,7 +23,11 @@ from ..zaman import tr_bugun, tr_gun, utc_simdi
 # KURAL TEK YERDE: web, CLI ve bot "N gün önceki fiyat" metnini yalnızca
 # `fiyat_bayat_gun` doluysa yazar, kendisi yeniden hesaplamaz.
 
-# `/api/sistem/ozet`teki `fiyati_eski_urun` sayımının eşiği.
+# "Fiyat eski" eşiği (F3): fiyatlı son okuması bu kadar günden (saat olarak)
+# eski ürün. `/api/sistem/ozet`teki `fiyati_eski_urun` sayımı ve iddia
+# kapıları ("hedefte", fırsatlar, set toplamı) AYNI tanımı kullanır
+# (`fiyat_eski_mi`, `_eski_siniri`): bayat fiyatla "hedefte / bütçeye girdi"
+# denmez.
 FIYAT_ESKI_GUN = 7
 
 # "Bayat ürün": son bu kadar saatte BAŞARILI okuması (PriceReading satırı)
@@ -71,24 +75,72 @@ def fiyat_zamanlari(db: Session, urun_idler: Iterable[int]) -> dict[int, datetim
     return dict(satirlar)
 
 
-def _fiyat_yasini_yaz(urun: Product, fiyat_ts: datetime | None) -> None:
+class FiyatYasiBilinmiyor(RuntimeError):
+    """Fiyat yaşı hesaplanmadan "fiyat eski mi" soruldu.
+
+    İddia kapıları (`izleme.hedef_durumu`, `setler.uye_fiyati`) yaşı ürünün
+    üstüne yazılmış `fiyat_eski` niteliğinden okur. Nitelik yoksa sessizce
+    "taze" saymak, kapıyı unutan her yeni yolda bayat fiyatla "hedefte"
+    dedirtirdi; bu yüzden hata yükselir — yolu `fiyat_yasini_isle` (ya da
+    `detay`) çağırmalı.
+    """
+
+
+def _eski_siniri(simdi: datetime | None = None) -> datetime:
+    """Bu andan ÖNCEKİ fiyatlı son okuma "eski"dir (sınır dahil değil: tam
+    `FIYAT_ESKI_GUN` gün önceki fiyat taze). `tazelik_ozeti` de bunu kullanır."""
+    return (simdi or utc_simdi()) - timedelta(days=FIYAT_ESKI_GUN)
+
+
+def fiyat_eski_mi(fiyat_ts: datetime | None, simdi: datetime | None = None) -> bool:
+    """"Fiyat eski" kuralının TEK tanımı.
+
+    Fiyatlı okuması hiç olmayan ürün (`fiyat_ts` None) eski SAYILMAZ:
+    `tazelik_ozeti` onu `fiyati_eski_urun`a katmıyor (iç birleştirme), iki
+    kapı aynı ürünleri söylesin diye burada da öyle. Böyle bir ürünün
+    `guncel_fiyat`ı doluysa (geçmişi silinmiş/elle yazılmış) bugünkü gibi
+    davranılır.
+    """
+    return fiyat_ts is not None and fiyat_ts < _eski_siniri(simdi)
+
+
+def fiyati_eski_mi(urun: Product) -> bool:
+    """Ürünün üstüne yazılmış yaş kararı; yazılmamışsa `FiyatYasiBilinmiyor`."""
+    deger = getattr(urun, "fiyat_eski", None)
+    if deger is None:
+        raise FiyatYasiBilinmiyor(
+            f"Ürün {getattr(urun, 'id', '?')} için fiyat yaşı hesaplanmadı "
+            "(önce urun.fiyat_yasini_isle)")
+    return deger
+
+
+def _fiyat_yasini_yaz(urun: Product, fiyat_ts: datetime | None,
+                      simdi: datetime | None = None) -> None:
     # Sütun değil, istek ömürlü düz nitelik: `UrunOzet` (`from_attributes`)
     # ORM nesnesinden okurken bunları da görür. models.py'ye dokunulmadı.
     urun.fiyat_ts = fiyat_ts
     urun.fiyat_bayat_gun = fiyat_bayat_gun(fiyat_ts, urun.son_kontrol)
+    urun.fiyat_eski = fiyat_eski_mi(fiyat_ts, simdi)
 
 
-def fiyat_yasini_isle(db: Session, urunler: Iterable[Product]) -> None:
-    """Ürünlere `fiyat_ts` ve `fiyat_bayat_gun` niteliklerini yazar.
+def fiyat_yasini_isle(db: Session, urunler: Iterable[Product],
+                      simdi: datetime | None = None) -> None:
+    """Ürünlere `fiyat_ts`, `fiyat_bayat_gun` ve `fiyat_eski` niteliklerini
+    yazar.
 
     Liste yollarının (izlemeler, fırsatlar) kullandığı giriş noktası: ürün
     sayısından bağımsız olarak EN ÇOK BİR sorgu açar. CLI ve bot da ORM
     nesnesini şemaya doğruladığı için alanları kendiliğinden alır.
+
+    `simdi`: yaşın ölçüldüğü an (worker kendi tur zamanını verir); None =
+    şu an. Sorgu oturumdaki BEKLEYEN (flush edilmemiş) okumayı görmez:
+    `autoflush=False` oturumda az önce eklenen okumayı saymak isteyen
+    çağıran önce `flush` etmeli (bkz. worker `_tek_set_uyarisi`).
     """
     urunler = [u for u in urunler if u is not None]
     zamanlar = fiyat_zamanlari(db, (u.id for u in urunler))
     for u in urunler:
-        _fiyat_yasini_yaz(u, zamanlar.get(u.id))
+        _fiyat_yasini_yaz(u, zamanlar.get(u.id), simdi)
 
 
 def tazelik_ozeti(db: Session, kullanici: User | None) -> dict:
@@ -112,7 +164,7 @@ def tazelik_ozeti(db: Session, kullanici: User | None) -> dict:
                  .filter(_fiyatli())
                  .group_by(PriceReading.product_id)
                  .subquery())
-    sinir = utc_simdi() - timedelta(days=FIYAT_ESKI_GUN)
+    sinir = _eski_siniri()                  # `fiyat_eski_mi` ile aynı sınır
     eski = (db.query(func.count(Watch.id))
             .join(Product, Product.id == Watch.product_id)
             .join(son_fiyat, son_fiyat.c.urun_id == Product.id)

@@ -181,6 +181,12 @@ export interface Izleme {
   // BACKLOG E4 — arayüzün "N gün sonra yeniden uyarır" hesabı için. Salt
   // okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla sıfırlanır.
   son_bildirim_ts: string | null
+  // F3 — "hedefte" kararı SUNUCUDA (`servisler/izleme.py::hedef_durumu`):
+  // hedef var, fiyat var, fiyat ≤ hedef VE fiyat 7 günden eski değil. Arayüz
+  // kendi karşılaştırmasını yapmaz.
+  hedefte: boolean
+  // Fiyat hedefin altında ama eski olduğu için hedefte sayılmadı.
+  eski_fiyatla_hedef_alti: boolean
   urun: UrunOzet
 }
 
@@ -251,9 +257,14 @@ export interface KarsilastirmaSatiri {
   /** Fark %10'u aşıyor: fiyat tek satıcıya bağlı (kural sunucuda). */
   tek_satici_notu: boolean
   hedef_fiyat: number | null
-  /** fiyat − hedef; ≤ 0 ise hedefte. */
+  /** fiyat − hedef (bilgi; "hedefte" kararı `hedefte` alanında). */
   hedefe_uzaklik_tl: number | null
   hedefe_uzaklik_yuzde: number | null
+  // F3 — karar sunucuda: kilitsiz üyede fiyat ≤ hedef VE fiyat 7 günden eski
+  // değil; kilitli üyede ödenen ≤ hedef. Eski fiyatla hedef altıysa
+  // `eski_fiyatla_hedef_alti`.
+  hedefte: boolean
+  eski_fiyatla_hedef_alti: boolean
   fiyat_ts: string | null
   fiyat_bayat_gun: number | null
   son_kontrol: string | null

@@ -32,6 +32,8 @@ function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
     hedef_fiyat: null,
     hedefe_uzaklik_tl: null,
     hedefe_uzaklik_yuzde: null,
+    hedefte: false,
+    eski_fiyatla_hedef_alti: false,
     fiyat_ts: null,
     fiyat_bayat_gun: null,
     son_kontrol: null,
@@ -101,8 +103,31 @@ describe('KarsilastirmaTablosu', () => {
   it('hedefteki satırda "hedefte" yazar', () => {
     ciz([satir({
       fiyat: 900, hedef_fiyat: 1000, hedefe_uzaklik_tl: -100, hedefe_uzaklik_yuzde: -10,
+      hedefte: true,
     })])
     expect(satirOgesi(1).getByText('hedefte')).toBeTruthy()
+  })
+
+  it('F3: bayat fiyatlı üye hedefin altında olsa da "hedefte" yazmaz, CLI cümlesi çıkar', () => {
+    // Sunucu: fiyat ≤ hedef ama 7 günden eski → hedefte=false,
+    // eski_fiyatla_hedef_alti=true. Uzaklık negatif olsa da karar sunucunun.
+    ciz([satir({
+      fiyat: 900, hedef_fiyat: 1000, hedefe_uzaklik_tl: -100, hedefe_uzaklik_yuzde: -10,
+      fiyat_ts: '2026-11-20T10:00:00Z', fiyat_bayat_gun: 13,
+      hedefte: false, eski_fiyatla_hedef_alti: true,
+    })])
+    const s = satirOgesi(1)
+    expect(s.getByText('fiyat eski (hedefte sayılmadı)')).toBeTruthy()
+    expect(s.queryByText('hedefte')).toBeNull()
+  })
+
+  it('F3: uzaklık negatif ama sunucu "hedefte" demediyse hedef satırı boş kalır', () => {
+    ciz([satir({
+      fiyat: 900, hedef_fiyat: 1000, hedefe_uzaklik_tl: -100, hedefe_uzaklik_yuzde: -10,
+    })])
+    const s = satirOgesi(1)
+    expect(s.queryByText('hedefte')).toBeNull()
+    expect(s.queryByText(/var$/)).toBeNull()
   })
 
   it('hedefe uzak satırda "X TL (%Y) var" yazar', () => {
@@ -146,9 +171,16 @@ describe('karşılaştırma metinleri', () => {
     expect(ikinciSaticiNotu(17.6)).toBe('2. satıcı %18 pahalı')
   })
 
-  it('hedefe uzaklık: tam hedefte de "hedefte", uzaklık yoksa null', () => {
-    expect(hedefeUzaklikMetni(0, 0)).toBe('hedefte')
-    expect(hedefeUzaklikMetni(null, null)).toBeNull()
+  it('hedefe uzaklık: karar sunucunun alanlarından, cümleler CLI ile aynı', () => {
+    const bos = {
+      hedefte: false, eski_fiyatla_hedef_alti: false,
+      hedefe_uzaklik_tl: null, hedefe_uzaklik_yuzde: null,
+    }
+    expect(hedefeUzaklikMetni({ ...bos, hedefte: true, hedefe_uzaklik_tl: 0 })).toBe('hedefte')
+    expect(hedefeUzaklikMetni({ ...bos, eski_fiyatla_hedef_alti: true, hedefe_uzaklik_tl: -5 }))
+      .toBe('fiyat eski (hedefte sayılmadı)')
+    expect(hedefeUzaklikMetni({ ...bos, hedefe_uzaklik_tl: 0 })).toBeNull()
+    expect(hedefeUzaklikMetni(bos)).toBeNull()
   })
 
   it('fiyatsızlık metni: "OK" ve null sebep değildir', () => {

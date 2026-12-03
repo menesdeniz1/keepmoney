@@ -1177,6 +1177,14 @@ class Tarayici:
                 minutes=HATIRLATMA_DK):
             return 0
 
+        # F3 — `uye_fiyati` fiyatı eski üyeyi "eksik" sayar; yaşı bu turun
+        # zamanıyla ölçülür. Üretim oturumu `autoflush=False`: az önce bu
+        # turda eklenen `PriceReading` henüz flush edilmemişse yaş sorgusu
+        # onu görmez ve yeni taranan ürün "eski" görünür — önce flush.
+        self.db.flush()
+        urun_svc.fiyat_yasini_isle(
+            self.db, (u.product for u in s.watches if not u.kilitli), simdi)
+
         toplam = 0.0
         for uye in s.watches:
             # Duraklatılmış, kilitsiz üye = eksik üye: başka aktif izlemesi

@@ -49,7 +49,8 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {satirlar.map((r) => {
             const not = ikinciSaticiNotu(r.ikinci_fark_yuzde)
-            const uzaklik = hedefeUzaklikMetni(r.hedefe_uzaklik_tl, r.hedefe_uzaklik_yuzde)
+            // F3 — hedefte/eski kararı sunucudan; bileşen yalnızca biçimler.
+            const uzaklik = hedefeUzaklikMetni(r)
             return (
               <tr key={r.izleme_id} data-testid={`karsilastirma-satiri-${r.izleme_id}`}>
                 <td className={`${TD} max-w-[16rem]`}>
@@ -104,9 +105,11 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
                     <>
                       <div className="whitespace-nowrap font-mono">{tl(r.hedef_fiyat)}</div>
                       {uzaklik && (
-                        <div className={uzaklik === 'hedefte'
+                        <div className={r.hedefte
                           ? 'font-medium text-green-600 dark:text-green-400'
-                          : 'text-slate-500 dark:text-slate-400'}>
+                          : r.eski_fiyatla_hedef_alti
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-500 dark:text-slate-400'}>
                           {uzaklik}
                         </div>
                       )}

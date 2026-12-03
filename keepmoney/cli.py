@@ -128,6 +128,16 @@ def _alindi_metni(d: dict) -> str:
     return f"alındı: {tl(d['kilitli_fiyat'])}{tarih}"
 
 
+def _hedef_eki(d: dict) -> str:
+    """" (hedefte)" / " (fiyat eski, hedefte sayılmadı)" — karar serviste
+    (`izleme.hedef_durumu`, F3), burada yalnızca okunur."""
+    if d.get("hedefte"):
+        return " (hedefte)"
+    if d.get("eski_fiyatla_hedef_alti"):
+        return " (fiyat eski, hedefte sayılmadı)"
+    return ""
+
+
 def _izleme_satiri(d: dict) -> str:
     u = d["urun"]
     ucuz = d.get("en_ucuz_kaynak")
@@ -136,7 +146,7 @@ def _izleme_satiri(d: dict) -> str:
         durum += f"  ({_alindi_metni(d)})"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
             f"    fiyat {tl(u['guncel_fiyat'])}{_fiyat_yasi(u)}"
-            f" · hedef {tl(d['hedef_fiyat'])}"
+            f" · hedef {tl(d['hedef_fiyat'])}{_hedef_eki(d)}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
             f" · son kontrol {_zaman(_dt(u['son_kontrol']))}")
@@ -182,13 +192,18 @@ def k_detay(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     w = izleme_svc.izleme_getir(db, k, a.izleme_id)
     # Sözlük, API rotasındaki (`api/rotalar/izlemeler.py::detay`) ile aynı.
+    # `urun_svc.detay` fiyat yaşını yazar; hedef durumu ondan SONRA (F3).
+    urun = urun_svc.detay(db, w.product)
+    hedef_durumu = izleme_svc.hedef_durumu(w)
     veri = _sema(semalar.IzlemeDetay, {
         "id": w.id, "hedef_fiyat": w.hedef_fiyat, "acil_fiyat": w.acil_fiyat,
         "aktif": w.aktif, "kilitli": w.kilitli, "kilitli_fiyat": w.kilitli_fiyat,
         "sustur_bitis": w.sustur_bitis, "set_idler": [s.id for s in w.setler],
         "dusus_yuzdesi": w.dusus_yuzdesi, "yeniden_kur_gun": w.yeniden_kur_gun,
         "son_bildirim_ts": w.son_bildirim_ts,
-        "urun": urun_svc.detay(db, w.product),
+        "urun": urun,
+        "hedefte": hedef_durumu == "hedefte",
+        "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
     })
     veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]
@@ -197,7 +212,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'})"
          f"{_fiyat_yasi(u, tarihli=True)} · "
          f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
-        (f"Hedef: {tl(veri['hedef_fiyat'])} · acil: {tl(veri['acil_fiyat'])} · "
+        (f"Hedef: {tl(veri['hedef_fiyat'])}{_hedef_eki(veri)} · acil: {tl(veri['acil_fiyat'])} · "
          f"yüzde düşüş: {veri['dusus_yuzdesi'] or '—'} · yeniden kur: "
          f"{veri['yeniden_kur_gun'] if veri['yeniden_kur_gun'] is not None else '—'} gün"),
         (f"Aktif: {'evet' if veri['aktif'] else 'hayır'} · "
@@ -404,9 +419,12 @@ def _karsilastirma_satiri(r: dict) -> str:
     if r["hedef_fiyat"] is not None:
         hedef = f"hedef {tl(r['hedef_fiyat'])}"
         uzak = r["hedefe_uzaklik_tl"]
-        if uzak is not None and uzak <= 0:
+        # F3 — karar serviste (`karsilastir` satırı); eski fiyat hedefte değil.
+        if r["hedefte"]:
             hedef += ", hedefte"
-        elif uzak is not None:
+        elif r["eski_fiyatla_hedef_alti"]:
+            hedef += ", fiyat eski (hedefte sayılmadı)"
+        elif uzak is not None and uzak > 0:
             yuzde = r["hedefe_uzaklik_yuzde"]
             hedef += (f", hedefe {tl(uzak)}"
                       f"{f' (%{_yuzde(yuzde)})' if yuzde is not None else ''} var")

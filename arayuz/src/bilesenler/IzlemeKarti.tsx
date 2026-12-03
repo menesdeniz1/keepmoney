@@ -6,7 +6,7 @@ import type { Izleme } from '../api/tipler'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
-import { goreliZaman, hedefeKalan, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
+import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
 import { kivilcimDegisimiHesapla } from '../yardimcilar/kivilcimDegisim'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
 
@@ -20,7 +20,8 @@ function farkRengi(y: number): string {
 
 export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
   const { urun } = izleme
-  const durum = hedefeKalan(urun.guncel_fiyat, izleme.hedef_fiyat)
+  // F3 — "hedefte" kararı sunucudan (`izleme.hedefte`); eski fiyat hedefte değil.
+  const durum = hedefRozeti(izleme)
   // BACKLOG E4: susturma VE rearm beklemesi TEK bir hesaptan geliyor
   // (`yenidenKurma.ts`) — ikisini burada ayrı ayrı türetmek (eskiden
   // olduğu gibi) susturma mantığının iki yerde ıraksama riskini taşırdı.
@@ -90,14 +91,17 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
           {durum && (
             <div
               className={`text-xs font-medium ${
-                durum.hedefte
+                durum.tur === 'hedefte'
                   ? 'text-green-600 dark:text-green-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
+              title={durum.tur === 'eski' ? ESKI_FIYAT_ACIKLAMASI : undefined}
             >
-              {durum.hedefte
+              {durum.tur === 'hedefte'
                 ? '🎯 hedefte'
-                : `hedefe ${kisaTl(durum.fark)} kaldı`}
+                : durum.tur === 'eski'
+                  ? '🕰 fiyat eski — hedefte sayılmadı'
+                  : `hedefe ${kisaTl(durum.fark)} kaldı`}
             </div>
           )}
           <div className="mt-1.5 flex items-center justify-end gap-1.5">

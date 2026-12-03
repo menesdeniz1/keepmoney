@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 from ..analiz import Baglam
 from ..fiyat import kisa_tl, tl
+from ..servisler import izleme as izleme_svc
 from ..zaman import utc_simdi
 
 # Telegram callback_data sınırı. Aşılırsa düğme SESSİZCE çalışmaz.
@@ -102,24 +103,30 @@ YARDIM = (
 
 
 def liste_metni(izlemeler: list) -> str:
-    """Takip listesi. Hedefte olanlar önce — kullanıcı önce fırsatı görsün."""
+    """Takip listesi. Hedefte olanlar önce — kullanıcı önce fırsatı görsün.
+
+    "Hedefte" kararı serviste (`izleme.hedef_durumu`, F3): fiyatı eski ürün
+    hedefin altında olsa da 🎯 almaz, "fiyat eski" der. İzlemeler fiyat yaşı
+    işlenmiş gelmeli (`izleme.izlemeler()`)."""
     if not izlemeler:
         return ("Henüz takip ettiğin ürün yok. Bir ürün linkini buraya "
                 "yapıştırarak başla.")
 
     def sira(w):
-        f, h = (w.product.guncel_fiyat if w.product else None), w.hedef_fiyat
-        hedefte = bool(f and h and f <= h)
-        return (0 if hedefte else 1, w.product.ad if w.product else "")
+        return (0 if izleme_svc.hedefte_mi(w) else 1,
+                w.product.ad if w.product else "")
 
     satirlar = [f"📋 *{len(izlemeler)} ürün izleniyor*\n"]
     for w in sorted(izlemeler, key=sira):
         if not w.product:
             continue
         f, h = w.product.guncel_fiyat, w.hedef_fiyat
-        if f and h and f <= h:
+        hedef_durumu = izleme_svc.hedef_durumu(w)
+        if hedef_durumu == "hedefte":
             durum = "🎯"
-        elif f and h:
+        elif hedef_durumu == "eski":
+            durum = "🕰 fiyat eski"
+        elif hedef_durumu == "uzak":
             durum = f"→ {kisa_tl(f - h)}"
         else:
             durum = ""
@@ -130,11 +137,7 @@ def liste_metni(izlemeler: list) -> str:
 
 def durum_metni(izlemeler: list) -> str:
     toplam = len(izlemeler)
-    hedefte = sum(
-        1 for w in izlemeler
-        if w.product and w.product.guncel_fiyat and w.hedef_fiyat
-        and w.product.guncel_fiyat <= w.hedef_fiyat
-    )
+    hedefte = sum(1 for w in izlemeler if izleme_svc.hedefte_mi(w))
     okunamayan = sum(
         1 for w in izlemeler if w.product and w.product.guncel_fiyat is None)
     liste_toplami = sum(
@@ -195,10 +198,17 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     if bayat_gun is not None:
         satirlar.append(f"🕰 {bayat_gun} gün önceki fiyat")
     if izleme.hedef_fiyat:
-        fark = (u.guncel_fiyat or 0) - izleme.hedef_fiyat
-        satirlar.append(
-            f"🎯 Hedefin: {tl(izleme.hedef_fiyat)}"
-            + (" — HEDEFTE ✅" if fark <= 0 else f" ({kisa_tl(fark)} kaldı)"))
+        # F3 — karar serviste; eski fiyatla "HEDEFTE" denmez, nedeni yazılır.
+        # Fiyatı bilinmeyen üründe yalnızca hedef yazılır.
+        hedef_durumu = izleme_svc.hedef_durumu(izleme)
+        satir = f"🎯 Hedefin: {tl(izleme.hedef_fiyat)}"
+        if hedef_durumu == "hedefte":
+            satir += " — HEDEFTE ✅"
+        elif hedef_durumu == "eski":
+            satir += " — fiyat eski, hedefte sayılmadı"
+        elif hedef_durumu == "uzak":
+            satir += f" ({kisa_tl(u.guncel_fiyat - izleme.hedef_fiyat)} kaldı)"
+        satirlar.append(satir)
     if u.puan is not None:
         satirlar.append(f"⭐ {u.puan:.1f} ({u.yorum_sayisi or 0} yorum)")
 
@@ -435,11 +445,25 @@ def sayi_coz(metin: str) -> float | None:
 
 
 def hedef_kondu_metni(izleme, hedef: float) -> str:
-    ad = _kirp(izleme.product.ad, 50) if izleme.product else "ürün"
-    fiyat = izleme.product.guncel_fiyat if izleme.product else None
+    """Hedef yazıldıktan sonraki onay.
+
+    F3 — "hedefte" kararı serviste (`izleme.hedef_durumu`), kartla aynı
+    sözcükler: fiyatı eski ürün hedefin altında olsa da "HEDEFTE" denmez.
+    Fiyatın yaşı da kartta olduğu gibi yazılır (hedefin üstünde olsa da).
+    İzleme fiyat yaşı işlenmiş gelmeli (`izleme.izlemeleri_isle`)."""
+    u = izleme.product
+    ad = _kirp(u.ad, 50) if u else "ürün"
     satirlar = [f"🎯 {_kalin(ad)}", f"Hedef: {tl(hedef)}"]
-    if fiyat:
-        fark = fiyat - hedef
-        satirlar.append("Şu an HEDEFTE ✅" if fark <= 0
-                        else f"Şu an {tl(fiyat)} — {kisa_tl(fark)} kaldı")
+    durum = izleme_svc.hedef_durumu(izleme)
+    if durum == "hedefte":
+        satirlar.append("Şu an HEDEFTE ✅")
+    elif durum == "eski":
+        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — fiyat eski, hedefte sayılmadı")
+    elif durum == "uzak":
+        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — "
+                        f"{kisa_tl(u.guncel_fiyat - izleme.hedef_fiyat)} kaldı")
+    # Kartla aynı satır (`urun_karti`, B1): yazılmamışsa yok.
+    bayat_gun = getattr(u, "fiyat_bayat_gun", None) if u else None
+    if bayat_gun is not None:
+        satirlar.append(f"🕰 {bayat_gun} gün önceki fiyat")
     return "\n".join(satirlar)

@@ -57,6 +57,10 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
     except svc.IzlemeHatasi as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 
+    urun = urun_svc.detay(db, w.product)
+    # F3 — `urun_svc.detay` fiyat yaşını yazdıktan SONRA (sıra önemli); bir
+    # kez hesaplanır, iki alan da ondan (CLI `detay` ile aynı).
+    hedef_durumu = svc.hedef_durumu(w)
     return {
         "id": w.id,
         "hedef_fiyat": w.hedef_fiyat,
@@ -76,7 +80,9 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
         "dusus_yuzdesi": w.dusus_yuzdesi,
         "yeniden_kur_gun": w.yeniden_kur_gun,
         "son_bildirim_ts": w.son_bildirim_ts,
-        "urun": urun_svc.detay(db, w.product),
+        "urun": urun,
+        "hedefte": hedef_durumu == "hedefte",
+        "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
     }
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import analiz
 from ..models import PriceReading, Product, User, Watch, WatchSet
+from . import izleme as izleme_svc
 from . import urun as urun_svc
 from .ortak import alanlari_uygula
 
@@ -33,11 +34,16 @@ _UYELERLE = (selectinload(WatchSet.watches).selectinload(Watch.product)
 
 
 def listele(db: Session, kullanici: User) -> list[WatchSet]:
-    return (db.query(WatchSet)
-            .options(_UYELERLE)
-            .filter(WatchSet.user_id == kullanici.id)
-            .order_by(WatchSet.created_at)
-            .all())
+    setler = (db.query(WatchSet)
+              .options(_UYELERLE)
+              .filter(WatchSet.user_id == kullanici.id)
+              .order_by(WatchSet.created_at)
+              .all())
+    # F3 — tüm setlerin üyelerinin fiyat yaşı TEK sorguda; ardından gelen
+    # `ozet()` çağrıları set başına sorgu açmaz (N+1 değil).
+    urun_svc.fiyat_yasini_isle(
+        db, (w.product for st in setler for w in st.watches if not w.kilitli))
+    return setler
 
 
 def getir(db: Session, kullanici: User, set_id: int) -> WatchSet:
@@ -120,11 +126,21 @@ def uye_fiyati(w: Watch) -> float | None:
       bayattır; o fiyatla "set bütçeye girdi" demek, alınamayacak bir sepeti
       müjdelemek olur. "Fiyatı bilinmeyen üye" ile AYNI anlam: toplam eksik,
       `hedefte` asla True olmaz.
+    • Fiyatı ESKİ üye (F3, `urun.fiyat_eski_mi`: fiyatlı son okuma 7 günden
+      eski — duraklatılmış ya da haftalardır okunamayan ürün) → None, aynı
+      gerekçe.
+
+    ATLANAMAZ: yaş, ürüne `urun.fiyat_yasini_isle` ile yazılmış olmalı;
+    yazılmamışsa `urun.FiyatYasiBilinmiyor` yükselir — sessizce taze
+    sayılmaz. `ozet()` ve `karsilastir()` yaşı kendileri işler; worker
+    `_tek_set_uyarisi`'nda işler.
     """
     if w.kilitli:
         return w.kilitli_fiyat
     urun = w.product
     if urun is None or urun.guncel_fiyat is None:
+        return None
+    if urun_svc.fiyati_eski_mi(urun):
         return None
     if not _satin_alinabilir_mi(urun):
         return None
@@ -148,6 +164,11 @@ def ozet(db: Session, s: WatchSet) -> dict:
     toplam = 0.0
     eksik = 0
     uyeler = list(s.watches)
+    # F3 — `uye_fiyati` fiyat yaşını ister. Yaşı henüz işlenmemiş ürünler
+    # için en çok bir sorgu (`listele()` hepsini önceden işler; o zaman hiç).
+    urun_svc.fiyat_yasini_isle(
+        db, (w.product for w in uyeler if not w.kilitli and w.product is not None
+             and getattr(w.product, "fiyat_eski", None) is None))
 
     for w in uyeler:
         fiyat = uye_fiyati(w)
@@ -246,6 +267,12 @@ def _karsilastirma_satiri(w: Watch) -> dict:
         "hedef_fiyat": hedef,
         "hedefe_uzaklik_tl": uzaklik_tl,
         "hedefe_uzaklik_yuzde": uzaklik_yuzde,
+        # Kilitli üyede gösterilen fiyat ödenen fiyattır, okuma değil:
+        # bugünkü gibi ödenen ≤ hedef. Kilitsizde TEK kural (`izleme`).
+        "hedefte": (bool(uzaklik_tl is not None and uzaklik_tl <= 0)
+                    if w.kilitli else izleme_svc.hedefte_mi(w)),
+        "eski_fiyatla_hedef_alti": (not w.kilitli
+                                    and izleme_svc.hedef_durumu(w) == "eski"),
         "fiyat_ts": None,
         "fiyat_bayat_gun": None,
         "son_kontrol": urun.son_kontrol if urun else None,
