@@ -882,7 +882,7 @@ class Tarayici:
             # kuralı normal: yazılır, iletimi ertelenir.
             return self._set_uyarisi(w, simdi, self._iletim_ertelemesi(simdi))
 
-        acil =bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
+        acil = bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
         hedefte = bool(w.hedef_fiyat and fiyat <= w.hedef_fiyat)
 
         # BACKLOG E2: mutlak hedefi BİLMEYEN kullanıcının doğal ifadesi
