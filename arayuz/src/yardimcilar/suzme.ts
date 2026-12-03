@@ -10,6 +10,7 @@
  * olurdu.
  */
 import type { Izleme } from '../api/tipler'
+import { isoZamani } from './bicim'
 
 export type SinyalSuzgeci = 'hepsi' | 'dip' | 'dip_ucuz'
 export type DurumEtiketi = 'hedefli' | 'susturulmus' | 'duraklatilmis' | 'okunamayan'
@@ -47,7 +48,7 @@ export const DURUM_SECENEKLERI: { deger: DurumEtiketi; etiket: string }[] = [
 // gösterimi için, burada süzgeç eşleşmesi için, ikisi ıraksarsa kart ve
 // süzgeç birbiriyle çelişen sonuç gösterirdi.
 function susturulmusMu(izleme: Izleme): boolean {
-  return izleme.sustur_bitis !== null && new Date(`${izleme.sustur_bitis}Z`) > new Date()
+  return izleme.sustur_bitis !== null && isoZamani(izleme.sustur_bitis) > new Date()
 }
 
 function durumEslesiyorMu(izleme: Izleme, etiket: DurumEtiketi): boolean {

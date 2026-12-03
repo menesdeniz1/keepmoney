@@ -6,6 +6,7 @@
  * uyarısından kaçınıyor.
  */
 import type { Izleme } from '../api/tipler'
+import { isoZamani } from './bicim'
 import { kivilcimDegisimiHesapla } from './kivilcimDegisim'
 
 export type SiralamaSecenegi =
@@ -152,7 +153,7 @@ export function izlemeleriSirala(
         (i) => {
           if (i.urun.son_kontrol == null) return null
           const iso = i.urun.son_kontrol
-          return new Date(iso.endsWith('Z') ? iso : `${iso}Z`).getTime()
+          return isoZamani(iso).getTime()
         },
         'azalan',
       )

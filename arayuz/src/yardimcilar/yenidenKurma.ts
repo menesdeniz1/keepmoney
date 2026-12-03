@@ -4,7 +4,7 @@
  * aynı katman ayrımı — bu modül KURULUMU değil, GEÇERLİ DURUMU anlatır.
  */
 import type { Izleme } from '../api/tipler'
-import { tarih } from './bicim'
+import { isoZamani, tarih } from './bicim'
 import { yonelmeEkiEkle } from './turkceEk'
 import { YENIDEN_KUR_VARSAYILAN } from './uyariKurulumu'
 
@@ -15,7 +15,7 @@ export type YenidenKurmaDurumu =
   | null
 
 function isoTarihe(iso: string): Date {
-  return new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  return isoZamani(iso)
 }
 
 /**

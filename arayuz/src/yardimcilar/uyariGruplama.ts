@@ -10,7 +10,7 @@
  * değiştirmez, yalnızca başlıklar kayar/uzar.
  */
 import type { Uyari } from '../api/tipler'
-import { turkiyeGunAnahtari } from './bicim'
+import { isoZamani, turkiyeGunAnahtari } from './bicim'
 
 export type UyariGrubu = 'bugun' | 'dun' | 'bu_hafta' | 'daha_eski'
 
@@ -28,7 +28,7 @@ function gunFarki(gunAnahtari: string, simdiGunAnahtari: string): number {
 }
 
 export function uyariGrubu(createdAtIso: string, simdi: Date = new Date()): UyariGrubu {
-  const d = new Date(createdAtIso.endsWith('Z') ? createdAtIso : `${createdAtIso}Z`)
+  const d = isoZamani(createdAtIso)
   const fark = gunFarki(turkiyeGunAnahtari(d), turkiyeGunAnahtari(simdi))
   // fark <= 0: aynı gün ya da (saat dilimi/saat senkron sapmasıyla) az
   // ileri bir zaman damgası — ikisi de "bugün" sayılır, gelecek bir bölüm
