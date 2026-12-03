@@ -96,16 +96,24 @@ def _fiyat_adayi(metin: str) -> str | None:
     return birimliler[0] if len(birimliler) == 1 else None
 
 
-_TR_BINLIK = re.compile(r"\d{1,3}(?:\.\d{3})+")
+_BINLIK = {
+    ".": re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+"),
+    ",": re.compile(r"[1-9]\d{0,2}(?:,\d{3})+"),
+}
 
 
-def _binlik_gruplamasi_mi(temiz: str) -> bool:
-    """Nokta(lar) GEÇERLİ Türkçe binlik gruplaması mı? İlk grup 1–3 hane,
-    sonraki her grup tam 3 hane. '1.299', '12.999.000' → evet; '1299.990'
-    (ilk grup 4 hane), '599.5' → hayır: nokta ondalıktır. Eskiden yalnız
+def _binlik_gruplamasi_mi(temiz: str, ayrac: str = ".") -> bool:
+    """Ayraç (`.` Türkçe, `,` İngilizce) GEÇERLİ binlik gruplaması mı?
+    Virgül için de aynı kural: '1299,990' → 1299.99, '0,500' → 0.5,
+    '1,299' → 1299.
+
+    Nokta(lar) için ayrıntı: İlk grup 1–3 hane,
+    sonraki her grup tam 3 hane; ilk grup '0' ile BAŞLAYAMAZ. '1.299',
+    '12.999.000' → evet; '1299.990' (ilk grup 4 hane), '599.5', '0.999'
+    (sıfırla başlıyor) → hayır: nokta ondalıktır. Eskiden yalnız
     "noktadan sonra 3 hane" bakılıyordu ve JSON-LD'deki '1299.990'
     1.299.990 TL okunuyordu."""
-    return _TR_BINLIK.fullmatch(temiz) is not None
+    return _BINLIK[ayrac].fullmatch(temiz) is not None
 
 
 def _sayi_coz(temiz: str) -> float | None:
@@ -116,10 +124,14 @@ def _sayi_coz(temiz: str) -> float | None:
         else:                                        # 53,599.50
             temiz = temiz.replace(",", "")
     elif temiz.count(",") > 1:                       # 1,053,599
+        if not _binlik_gruplamasi_mi(temiz, ","):    # 1,2,3: tahmin yok
+            return None
         temiz = temiz.replace(",", "")
     elif "," in temiz:                               # 53599,50 | 53,599
-        bas, son = temiz.split(",")
-        temiz = bas + son if len(son) == 3 else bas + "." + son
+        if _binlik_gruplamasi_mi(temiz, ","):        # 53,599 binlik
+            temiz = temiz.replace(",", "")
+        else:                                        # 1299,990 | 0,500 ondalık
+            temiz = temiz.replace(",", ".")
     elif "." in temiz:                               # 53.599 binlik | 599.5 ondalık
         if _binlik_gruplamasi_mi(temiz):             # 1.053.599 | 53.599
             temiz = temiz.replace(".", "")

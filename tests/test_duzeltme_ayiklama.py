@@ -124,6 +124,38 @@ def test_parse_tl_nokta_binlik_mi_ondalik_mi(girdi, beklenen):
     assert parse_tl(girdi) == pytest.approx(beklenen)
 
 
+def test_parse_tl_sifirla_baslayan_ilk_grup_binlik_degildir():
+    """'0.001' eskiden 1.0 (0 + '001' → '0001') dönüyordu: sıfırla başlayan
+    ilk grup binlik gruplaması olamaz, nokta ondalıktır."""
+    from keepmoney.fiyat import _binlik_gruplamasi_mi
+
+    assert parse_tl("0.5") == 0.5
+    assert parse_tl("0.999") == 1.0       # 0.999 → kuruşa yuvarlı (999 DEĞİL)
+    assert parse_tl("0.001") is None      # 0.001 → kuruşa yuvarlanınca 0
+    for ham in ("0.001", "0.5", "0.999", "0.500"):
+        assert _binlik_gruplamasi_mi(ham) is False
+    # Geçerli gruplamalar aynen kalır
+    assert parse_tl("1.299") == 1299.0
+    assert parse_tl("12.999.000") == 12999000.0
+
+
+@pytest.mark.parametrize("girdi,beklenen", [
+    ("1299,990", 1299.99),       # ilk grup 4 hane: virgül ondalık (Türkçe)
+    ("0,500", 0.5),              # ilk grup 0 ile başlıyor: ondalık
+    ("1,299", 1299.0),           # geçerli gruplama: bugünkü davranış
+    ("53,599", 53599.0),
+    ("1,053,599", 1053599.0),
+    ("53599,50", 53599.5),
+])
+def test_parse_tl_virgul_binlik_mi_ondalik_mi(girdi, beklenen):
+    assert parse_tl(girdi) == pytest.approx(beklenen)
+
+
+def test_parse_tl_gecersiz_coklu_virgul_none():
+    """'1,2,3': ne geçerli binlik ne ondalık — tahmin yok."""
+    assert parse_tl("1,2,3") is None
+
+
 def test_jsonld_dize_fiyat_uc_haneli_ondalik():
     html = sayfa(ust=ld(urun("1299.990")))
     assert fiyat_ayikla(html) == (1299.99, "json-ld")
