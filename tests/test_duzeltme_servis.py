@@ -490,3 +490,57 @@ def test_guncelle_sonlu_olmayan_tutar_reddedilir(db, deger):
     for alan in ("hedef_fiyat", "ek_maliyet", "kilitli_fiyat"):
         with pytest.raises(iz.GecersizDeger):
             iz.guncelle(db, u, w.id, **{alan: deger})
+
+
+# ───────────── Ek: boş Telegram token'ı ─────────────
+
+@pytest.mark.parametrize("token", [None, ""])
+def test_telegram_dogrula_bos_token_none_doner(db, token):
+    kul(db, "a@x.com")
+    kul(db, "b@x.com")                    # ikisinin de token'ı yok
+    assert ks.telegram_dogrula(db, token, "1") is None
+    assert db.query(User).filter(User.telegram_chat_id.isnot(None)).count() == 0
+
+
+# ───────────── Ek: kilitsizken tek başına `kilitli_fiyat` ─────────────
+
+def test_guncelle_kilitsizken_kilitli_fiyat_reddedilir_hicbir_sey_yazilmaz(db):
+    u = kul(db)
+    w = uye(db, u, 100.0, hedef=90.0)
+    db.commit()
+
+    with pytest.raises(iz.GecersizDeger):
+        iz.guncelle(db, u, w.id, kilitli_fiyat=50.0, sustur_gun=5,
+                    hedef_fiyat=80.0)
+
+    _degismedi(db, w, kilitli=False, kilitli_fiyat=None, sustur_bitis=None,
+               hedef_fiyat=90.0)
+
+
+def test_guncelle_kilidi_acarken_kilitli_fiyat_reddedilir(db):
+    u = kul(db)
+    w = uye(db, u, 100.0, kilitli=True, kilitli_fiyat=70.0)
+    db.commit()
+
+    with pytest.raises(iz.GecersizDeger):
+        iz.guncelle(db, u, w.id, kilitli=False, kilitli_fiyat=60.0)
+
+    _degismedi(db, w, kilitli=True, kilitli_fiyat=70.0)
+
+
+def test_guncelle_kilitleme_ve_zaten_kilitliyken_kilitli_fiyat_serbest(db):
+    u = kul(db)
+    w = uye(db, u, 100.0)
+    db.commit()
+    w = iz.guncelle(db, u, w.id, kilitli=True, kilitli_fiyat=60.0)
+    assert (w.kilitli, w.kilitli_fiyat) == (True, 60.0)
+    w = iz.guncelle(db, u, w.id, kilitli_fiyat=65.0)       # ödenen düzeltme
+    assert w.kilitli_fiyat == 65.0
+    assert iz.aldim(db, u, w.id, fiyat=0.0).kilitli_fiyat == 0.0
+
+
+def test_guncelle_kilitsizken_kilitli_fiyat_null_serbest(db):
+    u = kul(db)
+    w = uye(db, u, 100.0)
+    db.commit()
+    assert iz.guncelle(db, u, w.id, kilitli_fiyat=None).kilitli_fiyat is None

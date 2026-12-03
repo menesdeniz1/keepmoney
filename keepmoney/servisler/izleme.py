@@ -866,6 +866,16 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     # `commit`i onu veritabanına yazıyordu. Hata verebilecek her denetim
     # buradadır; 2. adım artık hata vermez.
     _degerleri_dogrula(alanlar)
+    # Ödenen fiyat yalnızca kilitli (alınmış) izlemede anlamlı: kilitsizken
+    # tek başına yazılırsa sonraki kilitlemede "sabitlenmiş" sanılırdı.
+    # Aynı istekte kilitleniyorsa ya da zaten kilitliyse serbest. `null`
+    # (temizle) her durumda serbest.
+    kilitli_olacak = (alanlar["kilitli"] if alanlar.get("kilitli") is not None
+                      else bool(w.kilitli))
+    if alanlar.get("kilitli_fiyat") is not None and not kilitli_olacak:
+        raise GecersizDeger(
+            "Ödenen fiyat yalnızca alınmış (kilitli) izlemeye yazılabilir; "
+            "önce \"aldım\" de ya da aynı istekte kilitle")
     if ("hedef_fiyat" in alanlar and alanlar["hedef_fiyat"] is None
             and "acil_fiyat" not in alanlar):
         alanlar["acil_fiyat"] = None

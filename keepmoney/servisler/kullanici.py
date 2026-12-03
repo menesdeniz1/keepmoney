@@ -102,6 +102,10 @@ def telegram_dogrula(db: Session, token: str, chat_id: str) -> User | None:
     None döner = token geçersiz/süresi dolmuş. Token TEK KULLANIMLIKTIR;
     doğrulandığı anda silinir.
     """
+    if not token:
+        # `telegram_token == None` token'sız TÜM kullanıcılarla eşleşirdi
+        # (MultipleResultsFound); boş token zaten hiçbir hesaba ait değil.
+        return None
     k = db.query(User).filter(User.telegram_token == token).one_or_none()
     if k is None or not k.telegram_token_biter:
         return None
