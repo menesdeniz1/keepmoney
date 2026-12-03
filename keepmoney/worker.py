@@ -28,7 +28,7 @@ from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, s
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
 from .throttle import HostThrottle
-from .zaman import TR, sessiz_saat_mi, tr_bugun, utc_simdi
+from .zaman import TR, sessiz_saat_bitisi, sessiz_saat_mi, tr_bugun, utc_simdi
 
 log = logging.getLogger("keepmoney.worker")
 
@@ -56,7 +56,8 @@ EK_DUSUS_YUZDE = 3.0
 # kaydı `Alert` tablosundan okunur.
 DIP_BEKLEME_SAAT = 24
 
-# Sessiz saatler (Türkiye saati). ACİL eşiği bunu deler.
+# Sessiz saatler (Türkiye saati): uyarı yazılır, Telegram iletimi bitişe
+# ertelenir. ACİL eşiği bunu deler.
 SESSIZ_BASLANGIC, SESSIZ_BITIS = 0, 8
 
 # ── Uyarlanabilir tarama sıklığı ─────────────────────────────────
@@ -866,10 +867,9 @@ class Tarayici:
         if not fiyat_okundu:
             # Bayat fiyatla ne hedef/acil ne yüzde ne dip ne sahte indirim:
             # bunların hepsi "fiyat ŞU AN bu" iddiasıdır. Sessiz saat kuralı
-            # set uyarısı için olduğu gibi geçerli (acil bayrağı yok).
-            if sessiz_saat_mi(SESSIZ_BASLANGIC, SESSIZ_BITIS):
-                return 0
-            return self._set_uyarisi(w, simdi)
+            # set uyarısı için olduğu gibi geçerli (acil bayrağı yok):
+            # yazılır, iletimi sabaha ertelenir.
+            return self._set_uyarisi(w, simdi, self._iletim_ertelemesi(simdi))
 
         acil = bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
         hedefte = bool(w.hedef_fiyat and fiyat <= w.hedef_fiyat)
@@ -886,10 +886,18 @@ class Tarayici:
             and fiyat <= baglam.medyan90 * (1 - w.dusus_yuzdesi / 100)
         )
 
-        # Sessiz saatte normal alarm ERTELENİR (durum güncellenmediği için
-        # sabah kendiliğinden tetiklenir); ACİL geçer.
-        if not acil and sessiz_saat_mi(SESSIZ_BASLANGIC, SESSIZ_BITIS):
-            return 0
+        # SESSİZ SAAT uyarının YAZILMASINI değil Telegram'a İLETİMİNİ yönetir
+        # (MIMARI K69). Uyarı her saatte yazılır — web'de ve CLI'da
+        # hemen görünür, bekleme frenleri (`son_bildirim_ts`, DIP 24 saat,
+        # set 4 saat) de işler, yani sabah aynı olay için ikinci uyarı
+        # çıkmaz. Sessiz saatte yazılan normal uyarı `iletim_sonrasi` ile
+        # sessiz saatin bitişine ertelenir; gönderici o ana kadar seçmez.
+        # ACİL geçişte erteleme yok: o geçişin bütün uyarıları hemen gider.
+        #
+        # Eskiden uyarı hiç yazılmıyordu ("durum güncellenmediği için sabah
+        # kendiliğinden tetiklenir" varsayımı). Worker elle açıldığı için
+        # sabah taraması çoğu zaman yoktu ve olay kayboluyordu.
+        erteleme = None if acil else self._iletim_ertelemesi(simdi)
 
         uretilen = 0
 
@@ -905,10 +913,17 @@ class Tarayici:
         # emoji/cooldown'unu değiştiren bir BAYRAK.
         if hedefte and self._hatirlatma_zamani(w, fiyat, simdi, acil):
             onek = "🚨 ACİL — " if acil else "🎯 "
+            if acil:
+                # ACİL sessiz saati bu izleme için DELER: gece ertelenmiş
+                # uyarıları (ör. 02:00'nin "🎯 45.000"i) 08:00'de eski
+                # fiyatla tek başına gitmesin, ACİL ile birlikte şimdi
+                # gitsin (gönderici `created_at` sırasıyla iletir).
+                self._ertelenmisleri_serbest_birak(w, simdi)
             self._uyari_ekle(
                 w, "HEDEF", f"{onek}{urun.ad}",
                 f"{tl(fiyat)} (hedef {tl(w.hedef_fiyat)}) · "
-                f"{urun.guncel_satici}\n{aciklama}")
+                f"{urun.guncel_satici}\n{aciklama}",
+                simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
             uretilen += 1
@@ -918,7 +933,8 @@ class Tarayici:
             self._uyari_ekle(
                 w, "YUZDE", f"📉 {urun.ad} medyanın %{w.dusus_yuzdesi} altına düştü",
                 f"{tl(fiyat)} — 90 günlük medyan {tl(baglam.medyan90)}'ın "
-                f"%{gercek_dusus:.0f} altında · {urun.guncel_satici}\n{aciklama}")
+                f"%{gercek_dusus:.0f} altında · {urun.guncel_satici}\n{aciklama}",
+                simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
             uretilen += 1
@@ -936,18 +952,33 @@ class Tarayici:
             self._uyari_ekle(
                 w, "DIP", baslik,
                 f"{tl(fiyat)} — önceki dip {tl(onceki_dip)} · "
-                f"{urun.guncel_satici}\n{aciklama}")
+                f"{urun.guncel_satici}\n{aciklama}",
+                simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
         if baglam and baglam.sahte_indirim and eski_fiyat and fiyat < eski_fiyat:
             self._uyari_ekle(
                 w, "SAHTE_INDIRIM", f"🎭 {urun.ad} — sahte indirim",
                 f"Fiyat {tl(eski_fiyat)} → {tl(fiyat)} düştü ama 90 günün "
-                f"medyanı {tl(baglam.medyan90)}. Önce şişirilmiş olabilir.")
+                f"medyanı {tl(baglam.medyan90)}. Önce şişirilmiş olabilir.",
+                simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
-        uretilen += self._set_uyarisi(w, simdi)
+        uretilen += self._set_uyarisi(w, simdi, erteleme)
         return uretilen
+
+    @staticmethod
+    def _iletim_ertelemesi(simdi: datetime) -> datetime | None:
+        """Sessiz saatteysek uyarının iletileceği an (sessiz saatin bitişi),
+        değilsek None (hemen).
+
+        "Sessiz saatte mi" kararı `sessiz_saat_mi`'ye sorulur (testler saati
+        onunla sabitliyor); bitiş anı geçişin TEK `simdi`'sinden hesaplanır.
+        İkisi bir an ayrışırsa (sınırda) `sessiz_saat_bitisi` None döner →
+        erteleme yok: sınırdaki (00:00 / 08:00) bir uyarı hemen iletilir."""
+        if not sessiz_saat_mi(SESSIZ_BASLANGIC, SESSIZ_BITIS):
+            return None
+        return sessiz_saat_bitisi(SESSIZ_BASLANGIC, SESSIZ_BITIS, simdi)
 
     def _hatirlatma_zamani(self, w: Watch, fiyat: float, simdi: datetime,
                            acil: bool) -> bool:
@@ -964,6 +995,12 @@ class Tarayici:
             return True
         gecen = simdi - w.son_bildirim_ts
         if acil:
+            # ACİL freni kullanıcıya HENÜZ ULAŞMAMIŞ bildirimi saymaz: gece
+            # yazılıp sabaha ertelenen normal HEDEF de `son_bildirim_ts`i
+            # günceller; fren onu sayarsa 03:00'teki ACİL bastırılır ve gece
+            # hiçbir şey gitmezdi (K69).
+            if self._son_fiyat_uyarisi_ertelenmis(w, simdi):
+                return True
             return gecen > timedelta(hours=3)
         if w.yeniden_kur_gun == 0:
             return False
@@ -976,6 +1013,35 @@ class Tarayici:
             return fiyat <= w.son_bildirim_fiyat * (1 - EK_DUSUS_YUZDE / 100)
         return False
 
+    def _son_fiyat_uyarisi_ertelenmis(self, w: Watch, simdi: datetime) -> bool:
+        """Bu izlemenin EN SON HEDEF/YUZDE uyarısı (`created_at`, eşitlikte
+        `id` azalan) hâlâ iletilmemiş VE ertelenmiş mi (`iletim_sonrasi >
+        simdi`)?
+
+        "Herhangi bir ertelenmiş uyarı" değil, bilerek EN SON HEDEF/YUZDE:
+        `son_bildirim_ts`i yalnızca bu iki tür günceller. Böylece ACİL
+        yazılıp serbest kalınca sonraki taramada fren yeniden işler; 3 saat
+        içinde iletilmiş bir ACİL'den sonra araya giren ertelenmiş DIP/SET
+        uyarısı da freni delmez."""
+        son = (self.db.query(Alert.telegram_gonderildi, Alert.iletim_sonrasi)
+               .filter(Alert.watch_id == w.id,
+                       Alert.tur.in_(("HEDEF", "YUZDE")))
+               .order_by(Alert.created_at.desc(), Alert.id.desc())
+               .first())
+        return bool(son and not son.telegram_gonderildi
+                    and son.iletim_sonrasi is not None
+                    and son.iletim_sonrasi > simdi)
+
+    def _ertelenmisleri_serbest_birak(self, w: Watch, simdi: datetime) -> None:
+        """Bu izlemenin hâlâ ertelenmiş ve iletilmemiş uyarılarını (tür
+        ayırmadan) hemen iletilebilir yapar. Başka izlemelere dokunmaz."""
+        (self.db.query(Alert)
+         .filter(Alert.watch_id == w.id,
+                 Alert.telegram_gonderildi.is_(False),
+                 Alert.iletim_sonrasi.isnot(None),
+                 Alert.iletim_sonrasi > simdi)
+         .update({Alert.iletim_sonrasi: None}, synchronize_session="fetch"))
+
     def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
         """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""
         return self.db.query(Alert.id).filter(
@@ -983,7 +1049,8 @@ class Tarayici:
             Alert.created_at >= simdi - timedelta(hours=DIP_BEKLEME_SAAT),
         ).first() is not None
 
-    def _set_uyarisi(self, w: Watch, simdi: datetime) -> int:
+    def _set_uyarisi(self, w: Watch, simdi: datetime,
+                     erteleme: datetime | None = None) -> int:
         """İzlemenin ÜYESİ OLDUĞU setlerin toplamı bütçenin altına indi mi?
 
         Bir izleme BİRDEN ÇOK sette olabilir (bkz. models.set_uyeleri) ve her
@@ -995,10 +1062,15 @@ class Tarayici:
         Bekleme sayacı (`son_bildirim_ts`) SETİN üstünde duruyor, izlemenin
         değil — yani aynı set, farklı ürünleri üzerinden tekrar tekrar
         bildirim yollamıyor.
-        """
-        return sum(self._tek_set_uyarisi(w, s, simdi) for s in w.setler)
 
-    def _tek_set_uyarisi(self, w: Watch, s, simdi: datetime) -> int:
+        `erteleme`: uyarının Telegram'a iletilebileceği en erken an (sessiz
+        saat), None = hemen.
+        """
+        return sum(self._tek_set_uyarisi(w, s, simdi, erteleme)
+                   for s in w.setler)
+
+    def _tek_set_uyarisi(self, w: Watch, s, simdi: datetime,
+                         erteleme: datetime | None = None) -> int:
         """Tek bir set için: toplam bütçenin altında mı, uyarı gitmeli mi?
 
         Tüm üyelerin fiyatı bilinmiyorsa ya da sette duraklatılmış KİLİTSİZ
@@ -1037,13 +1109,21 @@ class Tarayici:
             for u in s.watches if u.product)
         self._uyari_ekle(
             w, "SET_HEDEF", f"📦🔥 Set hedefte: {s.ad}",
-            f"Toplam {tl(toplam)} (bütçe {tl(s.hedef_butce)})\n{parcalar}")
+            f"Toplam {tl(toplam)} (bütçe {tl(s.hedef_butce)})\n{parcalar}",
+            simdi=simdi, iletim_sonrasi=erteleme)
         s.son_bildirim_ts = simdi
         return 1
 
-    def _uyari_ekle(self, w: Watch, tur: str, baslik: str, mesaj: str) -> None:
+    def _uyari_ekle(self, w: Watch, tur: str, baslik: str, mesaj: str, *,
+                    simdi: datetime | None = None,
+                    iletim_sonrasi: datetime | None = None) -> None:
+        """Uyarı satırını yazar. `simdi`: geçişin tek zaman değeri
+        (`created_at`); verilmezse şu an. `iletim_sonrasi`: Telegram'a bu
+        andan önce iletilmez (sessiz saat ertelemesi), None = hemen."""
         self.db.add(Alert(user_id=w.user_id, watch_id=w.id, tur=tur,
-                          baslik=baslik, mesaj=mesaj, created_at=utc_simdi()))
+                          baslik=baslik, mesaj=mesaj,
+                          created_at=simdi or utc_simdi(),
+                          iletim_sonrasi=iletim_sonrasi))
         olcumler.uretilen_uyari.labels(tur=tur).inc()
         log.info("Uyarı [%s] kullanıcı=%s: %s", tur, w.user_id, baslik)
 

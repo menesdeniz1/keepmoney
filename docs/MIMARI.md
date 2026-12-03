@@ -1135,3 +1135,43 @@ fiyat, set bütçesi) `models.PARA_UST_SINIR` (9.999.999.999,99, DAHİL) ile
 sınırlı: şemada `le=` (422), serviste `izleme._degerleri_dogrula` (bot yolu).
 `lt=10_000_000_000` değil, çünkü değer yazılırken kuruşa yuvarlanır ve
 …,996 sınırın altında görünüp 10 milyara yuvarlanarak yine taşar.
+
+---
+
+## K69 — Sessiz saat uyarının yazılmasını değil iletimini yönetir
+
+**Sorun:** 00:00–08:00 (TR) arasında acil olmayan uyarı hiç YAZILMIYORDU
+(`worker._watch_uyarilari` erken dönüyordu). Varsayım "durum güncellenmediği
+için sabah taraması kendiliğinden tetikler" idi. Worker elle açıldığı için
+sabah taraması çoğu zaman yoktu; ayrıca sabaha kadar geri yükselen fiyat ve
+o anki olaya bağlı uyarılar (DIP, sahte indirim) sabah zaten oluşmuyordu.
+Okumaların üçte biri bu saatlerde — olaylar sessizce kayboluyordu.
+
+**Karar:** Uyarı her saatte yazılır (web'de ve CLI'da hemen görünür).
+Sessiz saatte yazılan acil olmayan geçişin bütün uyarıları (HEDEF, YUZDE,
+DIP, SAHTE_INDIRIM, SET_HEDEF; fiyat okunamayan turdaki set uyarısı dahil)
+`Alert.iletim_sonrasi = zaman.sessiz_saat_bitisi(...)` ile yazılır;
+`bot/gonderici.bekleyenleri_gonder` bu an gelene kadar uyarıyı SORGUDA eler
+(Python'da elenseydi `created_at` sıralı, `limit`li kuyruğun başını tıkardı).
+Acil geçişte `iletim_sonrasi` NULL: bugünkü gibi hemen gider. Sessiz saat
+dışında da NULL.
+
+Bekleme frenleri (`son_bildirim_ts` / `_hatirlatma_zamani`, DIP'in 24 saat
+freni, setin 4 saatlik freni) değişmedi ve artık gece yazılan uyarı için de
+işler — amaçlanan bu: sabah aynı olay için ikinci uyarı çıkmaz.
+
+İki istisna ACİL'i korur. ACİL'in 3 saatlik freni, izlemenin en son
+HEDEF/YUZDE uyarısı hâlâ iletilmemiş ve ertelenmişse uygulanmaz (kullanıcıya
+henüz ulaşmamış bildirim fren sayılmaz; yoksa 02:00'nin ertelenmiş HEDEF'i
+03:00'teki ACİL'i bastırırdı). ACİL yazılınca aynı izlemenin ertelenmiş ve
+iletilmemiş bütün uyarıları serbest bırakılır (`iletim_sonrasi = NULL`), ACİL
+ile birlikte oluşturulma sırasıyla gider; başka izlemelere dokunulmaz.
+
+**Dürüst gecikme:** Uyarı yazıldıktan 12 saatten FAZLA sonra iletiliyorsa
+(worker/bot kapalıydı) Telegram metni yaşıyla başlar: "N saat önce:" ya da
+"N gün önce:" (`kartlar.uyari_mesaji`, `GECIKME_SOYLE_SAAT`). Sessiz saat
+ertelemesi en fazla ~8 saattir, öneki tetiklemez.
+
+**Reddedilen:** "Sabah taraması tetikler" varsayımını korumak — worker'ın
+sabah açık olmasına ve olayın sabaha kadar sürmesine bağlıydı; ikisi de
+garanti değil.

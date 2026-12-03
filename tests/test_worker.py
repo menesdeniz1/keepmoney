@@ -1,6 +1,7 @@
 """Tarama motoru testleri — uçtan uca, sahte çekiciyle (gerçek ağ yok)."""
 import time
 from datetime import datetime, timedelta
+from datetime import time as dtime
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -47,8 +48,8 @@ def db(motor):
     s.close()
 
 
-# Sessiz saatler (00:00-08:00 TR) NORMAL alarmı erteliyor — gerçek ve istenen
-# bir davranış. Ama uyarı testleri saati sabitlemiyordu: paket her gece
+# Sessiz saatler (00:00-08:00 TR) NORMAL alarmın Telegram iletimini
+# erteliyor (K69) — gerçek ve istenen bir davranış. Ama uyarı testleri saati sabitlemiyordu: paket her gece
 # 00:00-08:00 arasında KIRMIZIYA dönüyordu ve bu, gerçek koşuda yakalandı
 # (yerel saat 00:04'te altı test birden düştü). CI için de geçerli — 21:00-05:00
 # UTC arasında tetiklenen her koşu rastgele kırılırdı.
@@ -57,7 +58,6 @@ def db(motor):
 # çağrılmaya devam ediyor, yalnızca "şimdi"nin yerine sabit bir öğle vakti
 # konuyor. Kuralın kendisi aşağıda ayrıca test ediliyor.
 OGLE_UTC = datetime(2026, 8, 15, 11, 0)      # naive UTC → 14:00 Türkiye
-GECE_UTC = datetime(2026, 8, 15, 0, 30)      # naive UTC → 03:30 Türkiye
 
 
 def _saati_sabitle(monkeypatch, an):
@@ -72,6 +72,30 @@ def _saati_sabitle(monkeypatch, an):
 @pytest.fixture(autouse=True)
 def _gunduz(monkeypatch):
     _saati_sabitle(monkeypatch, OGLE_UTC)
+
+
+def _bugun_tr(saat: int, dakika: int = 0) -> datetime:
+    """Bugünün (Türkiye takvimi) `saat:dakika` TR anı, naive UTC olarak."""
+    from keepmoney.zaman import tr_bugun
+
+    return datetime.combine(tr_bugun(), dtime(saat, dakika)) - timedelta(hours=3)
+
+
+def _tr_saatine_sabitle(monkeypatch, saat: int, dakika: int = 0) -> datetime:
+    """Worker'ın BÜTÜN saatini (hem `sessiz_saat_mi` hem `utc_simdi`) BUGÜNÜN
+    Türkiye takvimindeki `saat:dakika`sına sabitler; naive UTC anı döner.
+
+    Sessiz saat ertelemesi (`iletim_sonrasi`) geçişin `simdi`'sinden
+    hesaplandığı için yalnızca `sessiz_saat_mi`'yi sabitlemek yetmez. Tarih
+    bilerek BUGÜN: geçmiş yardımcıları (`_sabit_medyan_gecmisi` vb.) okumaları
+    gerçek "şimdi"ye göre yazıyor, analiz de gerçek `tr_bugun()`'e bakıyor —
+    sabit bir eski tarih o hesapları kaydırırdı. Türkiye sabit UTC+3."""
+    from keepmoney import worker as w
+
+    an = _bugun_tr(saat, dakika)
+    monkeypatch.setattr(w, "utc_simdi", lambda: an)
+    _saati_sabitle(monkeypatch, an)
+    return an
 
 
 def kur(db, fiyat="50000", url="https://magaza.com/urun", hedef=None,
@@ -434,11 +458,11 @@ def test_yuzde_yedi_gunden_az_gecmiste_hic_uretilmez(db):
 
 
 def test_yuzde_sessiz_saatte_ertelenir(db, monkeypatch):
-    """Sessiz saat kuralı yüzde uyarısı için de AYNEN geçerli (BACKLOG E2)
-    — ertelenir, iptal edilmez: `son_bildirim_ts` güncellenmediği için
-    sabah kendiliğinden tetiklenir (HEDEF'teki aynı davranış,
+    """Sessiz saat kuralı yüzde uyarısı için de AYNEN geçerli (BACKLOG E2,
+    K69): uyarı YAZILIR, Telegram iletimi sessiz saatin bitişine ertelenir;
+    bekleme sayacı da işler (HEDEF'teki aynı davranış,
     `test_sessiz_saatte_normal_alarm_ertelenir`)."""
-    _saati_sabitle(monkeypatch, GECE_UTC)
+    an = _tr_saatine_sabitle(monkeypatch, 3, 30)
     _, p, s, w, t = kur(db, fiyat="849.00")
     w.dusus_yuzdesi = 15
     db.commit()
@@ -446,8 +470,9 @@ def test_yuzde_sessiz_saatte_ertelenir(db, monkeypatch):
 
     t.urun_tara(p)
 
-    assert db.query(Alert).filter(Alert.tur == "YUZDE").count() == 0
-    assert w.son_bildirim_ts is None
+    uyari = db.query(Alert).filter(Alert.tur == "YUZDE").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)       # aynı gün TR 08:00
+    assert w.son_bildirim_ts == an
 
 
 def test_yuzde_ve_dip_ayni_anda_saglaninca_yalniz_yuzde_cikar(db):
@@ -1032,26 +1057,31 @@ def test_stok_yok_fiyatsiz_ama_isaretli_satir_yazar(db):
 # ---------- sessiz saatler ----------
 
 def test_sessiz_saatte_normal_alarm_ertelenir(db, monkeypatch):
-    """00:00-08:00 arası normal alarm gitmez.
+    """00:00-08:00 arası normal alarm Telegram'a GİTMEZ ama YAZILIR (K69).
 
-    Kritik ayrıntı: uyarı ERTELENİR, iptal edilmez — `son_bildirim_ts`
-    güncellenmediği için sabah ilk turda kendiliğinden tetiklenir. Bu satır
-    hiç doğrudan test edilmemişti; uyarı testleri gündüz koştuğu için
-    tesadüfen geçiyordu.
+    Eskiden uyarı hiç yazılmıyordu ("`son_bildirim_ts` güncellenmediği için
+    sabah ilk turda kendiliğinden tetiklenir"); worker sabah açık değilse
+    olay kayboluyordu. Şimdi satır hemen yazılır (web/CLI'da görünür),
+    iletimi aynı gün TR 08:00'e (UTC 05:00) ertelenir; bekleme sayacı da
+    işler ki sabah aynı olay için ikinci uyarı çıkmasın.
     """
-    _saati_sabitle(monkeypatch, GECE_UTC)
+    an = _tr_saatine_sabitle(monkeypatch, 2)
     _, p, _, w, t = kur(db, fiyat="45000", hedef=50000)
 
     t.urun_tara(p)
 
-    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
-    assert w.son_bildirim_ts is None          # sabah tetiklenebilsin
+    uyari = db.query(Alert).filter(Alert.tur == "HEDEF").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+    assert uyari.iletim_sonrasi == an + timedelta(hours=6)
+    assert uyari.created_at == an
+    assert w.son_bildirim_ts == an
 
 
 def test_sessiz_saatte_acil_esigi_deler(db, monkeypatch):
     """ACİL fiyat, sessiz saati DELER — kullanıcı bu eşiği tam da bunun için
-    koyuyor. Uyarı yine HEDEF türünde çıkar; aciliyet başlıkta belirtilir."""
-    _saati_sabitle(monkeypatch, GECE_UTC)
+    koyuyor. Uyarı yine HEDEF türünde çıkar; aciliyet başlıkta belirtilir.
+    Erteleme YOK: `iletim_sonrasi` NULL, hemen iletilir."""
+    _tr_saatine_sabitle(monkeypatch, 2)
     _, p, _, w, t = kur(db, fiyat="45000", hedef=50000)
     w.acil_fiyat = 46000
     db.commit()
@@ -1060,6 +1090,275 @@ def test_sessiz_saatte_acil_esigi_deler(db, monkeypatch):
 
     uyari = db.query(Alert).filter(Alert.tur == "HEDEF").one()
     assert "ACİL" in uyari.baslik
+    assert uyari.iletim_sonrasi is None
+
+
+def test_sessiz_saat_disinda_iletim_ertelenmez(db, monkeypatch):
+    _tr_saatine_sabitle(monkeypatch, 14)
+    _, p, _, _, t = kur(db, fiyat="45000", hedef=50000)
+
+    t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").one().iletim_sonrasi is None
+
+
+def test_sessiz_saatte_yazilan_uyari_sabah_ikinci_kez_cikmaz(db, monkeypatch):
+    """Bekleme kuralı değişmedi: TR 02:00'de yazılan HEDEF uyarısından sonra
+    aynı fiyatla TR 02:30 ve TR 09:00 taramaları ikinci uyarı üretmez."""
+    _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, _, _, t = kur(db, fiyat="45000", hedef=50000)
+    t.urun_tara(p)
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 1
+
+    for saat, dakika in ((2, 30), (9, 0)):
+        _tr_saatine_sabitle(monkeypatch, saat, dakika)
+        t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 1
+    assert db.query(Alert).count() == 1
+
+
+def test_sessiz_saatte_ayni_taramada_tek_fiyat_uyarisi(db, monkeypatch):
+    """`elif` zinciri sessiz saatte de geçerli: hem hedef hem yüzde
+    sağlanınca yalnızca HEDEF yazılır (ertelenmiş olarak)."""
+    _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, s, w, t = kur(db, fiyat="849.00", hedef=900)
+    w.dusus_yuzdesi = 15
+    db.commit()
+    _sabit_medyan_gecmisi(db, p, s)
+
+    t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "YUZDE").count() == 0
+    assert db.query(Alert).filter(Alert.tur == "DIP").count() == 0
+    uyari = db.query(Alert).filter(Alert.tur == "HEDEF").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+
+
+def test_sessiz_saatte_dip_yazilir_ve_ertelenir(db_uretim, monkeypatch):
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, s, _, t = kur(db, fiyat="900.00")             # hedef/yüzde yok
+    _sabit_medyan_gecmisi(db, p, s)                     # 6 gün 1000 + bugün
+
+    t.urun_tara(p)
+
+    uyari = db.query(Alert).filter(Alert.tur == "DIP").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+
+
+def test_sessiz_saatte_dip_freni_sabah_da_isler(db_uretim, monkeypatch):
+    """DIP'in 24 saatlik freni gece yazılan uyarıyı da sayar: sabah aynı dip
+    için ikinci uyarı yok."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, s, _, t = kur(db, fiyat="900.00")
+    _sabit_medyan_gecmisi(db, p, s)
+    t.urun_tara(p)
+
+    _tr_saatine_sabitle(monkeypatch, 9)
+    t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "DIP").count() == 1
+
+
+def test_sessiz_saatte_sahte_indirim_yazilir_ve_ertelenir(db, monkeypatch):
+    """Şişirilmiş fiyattan "indirim": 90 günün medyanı 1.000, son günlerde
+    1.500 görülmüş, fiyat 1.500 → 1.200'e düşüyor (medyanın %20 üstü).
+    `uyari_uret` doğrudan çağrılır — koruma katmanını aradan çıkarmak için."""
+    an = _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, s, _, t = kur(db, fiyat="1200")
+    for gun in range(10, 2, -1):
+        db.add(PriceReading(source_id=s.id, product_id=p.id, fiyat=1000.0,
+                            ts=an - timedelta(days=gun)))
+    for gun in (2, 1):
+        db.add(PriceReading(source_id=s.id, product_id=p.id, fiyat=1500.0,
+                            ts=an - timedelta(days=gun)))
+    p.guncel_fiyat = 1200.0
+    db.commit()
+
+    t.uyari_uret(p, eski_fiyat=1500.0)
+    db.commit()
+
+    uyari = db.query(Alert).filter(Alert.tur == "SAHTE_INDIRIM").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+
+
+def _iki_uyeli_set_kur(db):
+    u = User(email="set@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="PC Toplama", hedef_butce=100000)
+    db.add(s)
+    db.commit()
+    urunler = []
+    for ad, fiyat in [("CPU", "30000"), ("GPU", "60000")]:
+        p = Product(ad=ad, izleyen_sayisi=1)
+        db.add(p)
+        db.commit()
+        db.add(Source(product_id=p.id, url=f"https://m.com/{ad}", host="m.com"))
+        db.add(Watch(user_id=u.id, product_id=p.id, setler=[s]))
+        db.commit()
+        urunler.append((p, fiyat))
+    t = Tarayici(db, SahteCekici({
+        f"https://m.com/{p.ad}": urun_sayfasi(f) for p, f in urunler}),
+        HostThrottle(min_gap=0))
+    return s, [p for p, _ in urunler], t
+
+
+def test_sessiz_saatte_set_uyarisi_yazilir_ve_ertelenir(db, monkeypatch):
+    an = _tr_saatine_sabitle(monkeypatch, 2)
+    s, urunler, t = _iki_uyeli_set_kur(db)
+    for p in urunler:
+        t.urun_tara(p)
+
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+    assert s.son_bildirim_ts == an                    # 4 saatlik fren işler
+
+
+def test_sessiz_saatte_fiyat_okunamayan_turda_set_uyarisi_ertelenir(
+        db_uretim, monkeypatch):
+    """`fiyat_okundu=False` dalı: bayat fiyatla fiyat uyarısı yok, set
+    uyarısı (kilitli üyeyle hedefte) yazılır ve sabaha ertelenir."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    _, p, w, _, t = _stokta_yok_set_kur(db)
+    w.kilitli = True
+    w.kilitli_fiyat = 800.0
+    db.commit()
+
+    t.urun_tara(p)
+
+    assert p.sources[0].durum == "STOKTA_YOK"           # önkoşul
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+
+
+# ---------- ACİL ile ertelenmiş uyarılar (K69) ----------
+# Gece yazılan normal HEDEF de `son_bildirim_ts`i günceller. ACİL'in 3 saatlik
+# freni onu sayarsa 03:00'teki ACİL bastırılır ve gece hiçbir şey gitmez;
+# 08:00'de eski fiyatlı mesaj gider. Fren kullanıcıya henüz ulaşmamış
+# bildirimi saymaz; ACİL yazılınca o izlemenin ertelenmişleri serbest kalır.
+
+def _acil_kur(db, fiyat="45000"):
+    _, p, s, w, t = kur(db, fiyat=fiyat, hedef=50000)
+    w.acil_fiyat = 40000
+    db.commit()
+    return p, s, w, t
+
+
+def _hedefler(db):
+    return (db.query(Alert).filter(Alert.tur == "HEDEF")
+            .order_by(Alert.created_at, Alert.id).all())
+
+
+def test_gece_ertelenmis_hedeften_sonra_acil_hemen_yazilir(db_uretim, monkeypatch):
+    """02:00 normal HEDEF (ertelenmiş) → 03:00 acil eşiğin altı: ACİL
+    beklemeden yazılır, hemen iletilir; 02:00 uyarısı da serbest kalır."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    assert [h.iletim_sonrasi for h in _hedefler(db)] == [_bugun_tr(8)]
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    gece, acil = _hedefler(db)
+    assert "ACİL" in acil.baslik and "39.000" in acil.mesaj
+    assert acil.iletim_sonrasi is None
+    assert gece.iletim_sonrasi is None, "02:00 uyarısı serbest bırakılmadı"
+
+
+def test_acilden_sonraki_taramada_yeni_acil_cikmaz(db_uretim, monkeypatch):
+    """ACİL yazılıp iletilebilir olunca 3 saatlik fren yeniden işler."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+    assert len(_hedefler(db)) == 2                     # önkoşul
+
+    _tr_saatine_sabitle(monkeypatch, 3, 30)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 2
+
+
+def test_gunduz_iletilmis_hedeften_bir_saat_sonra_acil_bastirilir(
+        db_uretim, monkeypatch):
+    """Normal fren değişmedi: kullanıcıya ULAŞMIŞ bir HEDEF'ten 1 saat
+    sonra ACİL 3 saatlik frene takılır."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 14)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    (ilk,) = _hedefler(db)
+    assert ilk.iletim_sonrasi is None
+    ilk.telegram_gonderildi = True
+    db.commit()
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 15)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 1
+
+
+def test_iletilmis_acilden_sonra_araya_giren_ertelenmis_dip_freni_delmez(
+        db_uretim, monkeypatch):
+    """Kural "en son HEDEF/YUZDE uyarısı ertelenmiş mi": 02:00'de ACİL
+    iletildi, 02:30'da ertelenmiş bir DIP yazıldı → 03:00'te (3 saat
+    içinde) yeni ACİL ÇIKMAZ ve DIP serbest kalmaz."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, _, w, t = _acil_kur(db, fiyat="39000")
+    t.urun_tara(p)
+    (acil,) = _hedefler(db)
+    assert "ACİL" in acil.baslik and acil.iletim_sonrasi is None
+    acil.telegram_gonderildi = True
+    db.add(Alert(user_id=w.user_id, watch_id=w.id, tur="DIP", baslik="d",
+                 mesaj="m", created_at=_bugun_tr(2, 30),
+                 iletim_sonrasi=_bugun_tr(8)))
+    db.commit()
+
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 1
+    dip = db.query(Alert).filter(Alert.tur == "DIP", Alert.baslik == "d").one()
+    assert dip.iletim_sonrasi == _bugun_tr(8)
+
+
+def test_acil_baska_izlemenin_ertelenmis_uyarisini_serbest_birakmaz(
+        db_uretim, monkeypatch):
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, w, t = _acil_kur(db)
+    baska_urun = Product(ad="Başka", izleyen_sayisi=1)
+    db.add(baska_urun)
+    db.commit()
+    baska = Watch(user_id=w.user_id, product_id=baska_urun.id)
+    db.add(baska)
+    db.commit()
+    db.add(Alert(user_id=w.user_id, watch_id=baska.id, tur="DIP", baslik="b",
+                 mesaj="m", created_at=_bugun_tr(1),
+                 iletim_sonrasi=_bugun_tr(8)))
+    db.commit()
+    t.urun_tara(p)
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    assert all(h.iletim_sonrasi is None for h in _hedefler(db))
+    diger = db.query(Alert).filter(Alert.watch_id == baska.id).one()
+    assert diger.iletim_sonrasi == _bugun_tr(8)
 
 
 # ---------- çoklu set üyeliği ----------

@@ -237,14 +237,14 @@ Okumaların üçte biri bu saatlerde.
 
 **Kapsam dışı:** eski uyarının hiç iletilmemesi (bkz. F3).
 
-**Bitti ölçütü**
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
 
-- [ ] Saat 02:00'ye sabitlenen testte hedefe inen fiyat uyarı satırı üretiyor
-- [ ] Aynı uyarı 07:59'da iletilmiyor, 08:00'de iletiliyor
-- [ ] Acil uyarı 02:00'de hemen iletiliyor
-- [ ] Bekleme süresi (4 saat) ve "aynı taramada tek uyarı" kuralı değişmedi
-- [ ] 12 saatten eski uyarının Telegram metni yaşını söylüyor
-- [ ] Göç gerçek veriyle iki yönde test edildi
+- [x] Saat 02:00'ye sabitlenen testte hedefe inen fiyat uyarı satırı üretiyor
+- [x] Aynı uyarı 07:59'da iletilmiyor, 08:00'de iletiliyor
+- [x] Acil uyarı 02:00'de hemen iletiliyor
+- [x] Bekleme süresi (4 saat) ve "aynı taramada tek uyarı" kuralı değişmedi
+- [x] 12 saatten eski uyarının Telegram metni yaşını söylüyor
+- [x] Göç gerçek veriyle iki yönde test edildi
 
 ### Aşama 2 — Gördüğüne güven, adayları kıyasla
 
