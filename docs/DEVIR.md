@@ -10,7 +10,7 @@ Dört belge birlikte okunur:
 |---|---|
 | **DEVIR.md** (bu) | Durum, sıradaki iş, tuzaklar, çalışma ritmi |
 | [`YOL_HARITASI.md`](YOL_HARITASI.md) | Onaylı plan: aşamalar, görevler, bitti ölçütleri, bekleyen kararlar |
-| [`MIMARI.md`](MIMARI.md) | 69 tasarım kararı ve gerekçesi (K1–K69) |
+| [`MIMARI.md`](MIMARI.md) | 74 tasarım kararı ve gerekçesi (K1–K74) |
 | [`CALISTIRMA.md`](CALISTIRMA.md) | Kurulum, çalıştırma, seçici doğrulama, canlıya alma |
 
 ---
@@ -46,7 +46,7 @@ tek tek geri getirildi (bkz. §5).
   ve `yigin` yalnızca `main`'e push'ta ve elle tetiklemede. Göç ya da Docker
   dosyası değiştiren PR'da birleştirmeden önce elle tetikle:
   `gh workflow run CI --ref <dal>`
-- **69 mimari karar** belgeli (`MIMARI.md`)
+- **74 mimari karar** belgeli (`MIMARI.md`)
 - Göçler artık GERÇEK VERİYLE test ediliyor (`tests/test_gocler.py`) —
   `alembic check` şemayı doğrular, veriyi değil (§5.19)
 
@@ -155,11 +155,27 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > `duraklat` / `surdur` / `tara --set` · A3 sessiz saatte uyarı yazılır,
 > iletimi sabaha ertelenir (K69) · B1 fiyatın gerçek yaşı web, CLI ve botta ·
 > B2 `karsilastir <set_id>` · C1 çözülemeyen e-posta uyarısı gizlendi · C2
-> PR'da beş iş · C3 bu güncelleme.
+> PR'da beş iş · C3 belge güncellemesi.
 >
-> **Sırada:** sahibinin kararları (yol haritası H1–H5 ve B3) ve Aşama 4;
-> Aşama 4'ün tetikleyicisi bir ürünün 90 günlük pencerede 4 okuma gününe
-> ulaşması.
+> **Aynı gün, sahibinin "yol haritasını her şeyiyle tamamla" isteğiyle
+> tetikleyiciler beklenmeden:** B3 karşılaştırma tablosu web'de · D1 seyrek
+> geçmişte cümle "okuma yapılan N gün" der · D2 gösterge ile sinyal kapısı
+> aynı 90 günlük pencereyi sayar (D1, D2 ve F4 için K70) · D3 Telegram
+> uyarısında "Mağazaya git", hedef ve sustur düğmeleri · E1 `aldim` /
+> `vazgec` CLI, web ve botta; kilitli izlemeye fiyat uyarısı yok, alımdan
+> sonraki 14 günde tek uyarı (K72) · F1 adı okunamamış üründe Akakçe araması
+> linkten ya da elle sorguyla · F3 7 günden eski fiyat "hedefte", fırsat ve
+> set toplamına girmez, 7 günden eski uyarı Telegram'a iletilmez (K71) · F4
+> düşük kapsamada çekinceli cümle · F5 izleme başına ek maliyet (kargo vb.);
+> hedef, set bütçesi ve alım sonrası uyarısı ek dahil, sinyaller ham (K74) ·
+> F6 fiyat tek satıcıya bağlıysa not · F7 okuma yöntemi zayıflarsa ya da
+> sayfadaki ad belirgin değişirse kaynak işaretlenir, `kaynak-onayla` ile
+> kalkar; yeni uyarı yok (K73).
+>
+> **Sırada:** sahibinin kararları (yol haritası H1–H5), F2 (gerçek Akakçe
+> sayfasına istek gerektirir, sahibinin onayıyla) ve F8 (o sitelerden gerçek
+> link gelince). Asıl eksik hâlâ okuma günü: sinyal için bir ürünün 90 günlük
+> pencerede 5 okuma günü olmalı.
 
 > **Eski 4.1 (tek tık kurulum) YAPILDI:** `kur.bat` / `basla.bat` / `dur.bat`
 > + `betikler/kurulum.py` + 66 test (K58). Ölçüldü: kurulum baştan sona

@@ -25,6 +25,8 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli sil <id>
 .venv\Scripts\python.exe -m keepmoney.cli aldim <id> [fiyat]
 .venv\Scripts\python.exe -m keepmoney.cli vazgec <id>
+.venv\Scripts\python.exe -m keepmoney.cli ek-maliyet <id> <tutar|yok>
+.venv\Scripts\python.exe -m keepmoney.cli kaynak-onayla <id> [--kaynak <kaynak_id>]
 .venv\Scripts\python.exe -m keepmoney.cli tara --izleme <id>
 .venv\Scripts\python.exe -m keepmoney.cli tara --set <set_id>
 .venv\Scripts\python.exe -m keepmoney.cli duraklat <id> <id>
@@ -37,9 +39,13 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 
 - Birden fazla hesap varsa komutlar `--eposta` ister. Hangi hesap olduğunu
   kullanıcıya sor; e-postaları veritabanından listeleme.
-- `ekle`, `hedef`, `sil`, `aldim`, `vazgec`, `duraklat`, `surdur` ve `set-*` veriyi değiştirir: kullanıcı açıkça
+- `ekle`, `hedef`, `sil`, `aldim`, `vazgec`, `ek-maliyet`, `kaynak-onayla`,
+  `duraklat`, `surdur` ve `set-*` veriyi değiştirir: kullanıcı açıkça
   istediğinde çalıştır. `sil` ve `set-sil` her zaman onay ister (`--evet`
   yalnızca kullanıcı onayladıysa). `set-cikar`/`set-sil` izlemeleri silmez.
+  `kaynak-onayla` "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı"
+  işaretini kaldırır; yalnızca kullanıcı linki kontrol edip işaretin yanlış
+  olduğunu söylediyse çalıştır.
 - `tara` gerçek mağaza sitelerine istek atar ve dakikalar sürebilir; yalnızca
   istendiğinde ve dar kapsamla (`--izleme` ya da `--set`) çalıştır. Telegram'a göndermez.
 - `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.

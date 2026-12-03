@@ -27,6 +27,9 @@ buradaki anlamı dört soru; her görev bunlardan en az birini iyileştirir.
 
 ## 2. Bugünkü durum
 
+> Bu bölüm onay anının ölçümüdür ve öyle bırakıldı. Yapılan işler §4'te görev
+> başına işaretli.
+
 ### Ana bulgu: eksik olan özellik değil, okuma
 
 | Ölçüm | Değer |
@@ -323,7 +326,9 @@ Setler sayfasında set kartının altında B2'nin çıktısı tablo olarak;
 `GET /api/setler/{id}/karsilastir`. Kararlar çoğunlukla Claude üzerinden
 veriliyorsa atlanabilir.
 
-**Bitti ölçütü:** [ ] tablo masaüstünde ve 390 px genişlikte taşmadan görünüyor.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026, sahibinin "yol haritasını her
+şeyiyle tamamla" isteğiyle): [x] tablo masaüstünde ve 390 px genişlikte
+taşmadan görünüyor (uçtan uca test; dar ekranda tablo kendi kutusunda kayar).
 
 ### Aşama 3 — Sürtünmeyi azalt
 
@@ -382,6 +387,9 @@ yazılmadı.
 Bugün cümle ve sinyal üretilemediği için bu işler şimdi yapılmıyor; ilk cümle
 çıkmadan önce yapılmalı.
 
+> Tetikleyici gelmeden yapıldı: sahibi 3 Aralık 2026'da yol haritasının
+> tamamını istedi. D1–D3 aynı gün birleşti.
+
 #### D1 — Boşluklu geçmişte dürüst cümle *(K)* · soru 1, 3
 
 **Neden.** "Kaç gündür en düşük" süresi takvim günüyle sayılıyor
@@ -392,8 +400,10 @@ kampanyalar hiç görülmemiş olabilir.
 **Yapılacak:** süre zinciri okuma olmayan uzun boşlukta kesilir; cümle "okuma
 yapılan N gün içinde" der. Eşikler değişmez.
 
-**Bitti ölçütü:** [ ] 80 güne yayılı 5 okuma "2 ayın en düşüğü" demiyor ·
-[ ] kesintisiz 30 günlük veride cümle bugünküyle aynı.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] 80 güne yayılı 5 okuma
+"2 ayın en düşüğü" demiyor, "okuma yapılan 5 günün" diyor · [x] kesintisiz 30
+günlük veride cümle bugünküyle harfi harfine aynı. Boşluk sınırı
+`analiz.ZINCIR_BOSLUK_GUN = 14`: 14 gün zinciri kesmez, 15 gün keser.
 
 #### D2 — Gösterge ile kapı aynı sayıyı kullansın *(K)* · soru 1
 
@@ -406,8 +416,10 @@ yapılan N gün içinde" der. Eşikler değişmez.
 **Yapılacak:** gösterge 90 günlük penceredeki okuma gününü kullanır; bağlam
 yokken saklanan sinyal sütunları boşaltılır.
 
-**Bitti ölçütü:** [ ] 100 gün önce 6 günlük, son 90 günde 1 günlük veride
-gösterge 1 diyor ve rozet yok.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] 100 gün önce 6 günlük, son
+90 günde 1 günlük veride gösterge 1 diyor ve rozet yok. Pencere tek sabitte
+(`analiz.PENCERE_GUN`). Göç yok: kurulumdaki ürünlerin göstergesi bir sonraki
+taramada yeni anlamıyla yazılır.
 
 #### D3 — Telegram uyarısına mağaza linki ve düğmeler *(K)* · soru 2, 4
 
@@ -418,8 +430,11 @@ gidilemiyor.
 **Yapılacak:** uyarıya "Mağazaya git" bağlantı düğmesi ve ürün kartındaki
 düğmeler (sustur, hedef). İzlemesi silinmiş uyarıda düğme gösterilmez.
 
-**Bitti ölçütü:** [ ] üretilen her geri çağrı kodunun işleyicisi var (mevcut
-regresyon testi) · [ ] silinmiş izlemede düğmesiz metin gidiyor.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] üretilen her geri çağrı
+kodunun işleyicisi var (mevcut regresyon testi yeni klavyeyi de kapsıyor) ·
+[x] silinmiş izlemede düğmesiz metin gidiyor. Mağaza adresi web, CLI ve
+Telegram'da tek fonksiyondan gelir (`servisler/uyari.py::magaza_url`).
+Telegram klavyeli mesajı reddederse aynı metin bir kez düğmesiz gönderilir.
 
 ### Aşama 5 — Alım haftası
 
@@ -440,21 +455,30 @@ tutulmuyor ve sonradan kurulamaz.
 - İsteğe bağlı: alımdan sonraki N gün (varsayılan 14) fiyat ödenenin altına
   inerse tek uyarı, sonra susar. İade edilemeyecek üründe kapatılabilir.
 
-**Bitti ölçütü:** [ ] "aldım" denen ürün set toplamına ödenen fiyatla giriyor ·
-[ ] kilitli izlemeye hedef uyarısı çıkmıyor · [ ] `vazgec` eski duruma döndürüyor.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026, tetikleyici gelmeden): [x]
+"aldım" denen ürün set toplamına ödenen fiyatla giriyor · [x] kilitli izlemeye
+hedef uyarısı çıkmıyor · [x] `vazgec` eski duruma döndürüyor.
+
+İsteğe bağlı madde de yapıldı: alımdan sonraki 14 günde (14. gün dahil) fiyat
+ödenenin altına inerse tek `ALIM_SONRASI` uyarısı gider. Kapatmak için izleme
+duraklatılır. Düğmeler web'de ürün sayfasında, botta ürün klavyesinde
+("🧾 Aldım" / "↩️ Vazgeç"). Gerekçe: `MIMARI.md` K72.
 
 ### Aşama 6 — İhtiyaç doğarsa
 
-| # | İş | Tetikleyici | Emek |
-|---|---|---|---|
-| F1 | Akakçe karşılığı arama ucundaki kilit: adı hiç okunamamış üründe 409 dönüyor (`api/rotalar/izlemeler.py:135-139`); link adından ya da elle girilen sorguyla arama. Eşleşme her zaman onayla eklenir | İkinci engelli aday | K |
-| F2 | Akakçe fiyat geçmişi: yarım günlük **yazılı** araştırma (gerçek sayfaya istek gerekir; sahibinin onayıyla). İçe aktarma kodu ancak D1 bittikten ve sonuç olumluysa, ayrı işaretli seri olarak | Okuma günü birikmeye başladıktan sonra | K |
-| F3 | Bayat fiyat iddia üretmesin: fiyatı 7 günden eski ürün "hedefte", fırsat ve set toplamına girmesin; çok eski uyarı Telegram'a iletilmesin | B1 yerleştikten sonra | O |
-| F4 | Analize kapsama bilgisi (okuma günü / takvim günü); düşük kapsamada cümle çekinceli | Sinyaller görünmeye başlayınca | O |
-| F5 | Kargo / ek maliyet alanı | Hedefe katmak yetmediğinde | K |
-| F6 | Tek satıcı uyarısı: en ucuz ile 2. fiyat farkı %10'u aşınca kartta ve uyarıda not; seçici kırılınca eski pazar bilgisi boşaltılsın (`worker.py:404-407`) | B2 kullanılmaya başlayınca | K–O |
-| F7 | Kural sağlığı: `son_guven` üç yüzde görünsün, düşüşü işaretlensin; ürün başlığı belirgin değişirse "ürün değişmiş olabilir" | İlk yanlış fiyat şüphesinde | O |
-| F8 | Hiç sınanmamış site kuralları (incehesap, itopya, mediamarkt, cimri, tebilon) | O siteden ilk gerçek link eklendiğinde | K |
+| # | İş | Tetikleyici | Emek | Durum (3 Aralık 2026) |
+|---|---|---|---|---|
+| F1 | Akakçe karşılığı arama ucundaki kilit: adı hiç okunamamış üründe 409 dönüyor (`api/rotalar/izlemeler.py:135-139`); link adından ya da elle girilen sorguyla arama. Eşleşme her zaman onayla eklenir | İkinci engelli aday | K | ✔ yapıldı. Linkten türetme kuralı gerçek Akakçe'ye karşı sınanmadı; sonuç zayıfsa elle sorgu |
+| F2 | Akakçe fiyat geçmişi: yarım günlük **yazılı** araştırma (gerçek sayfaya istek gerekir; sahibinin onayıyla). İçe aktarma kodu ancak D1 bittikten ve sonuç olumluysa, ayrı işaretli seri olarak | Okuma günü birikmeye başladıktan sonra | K | ⏸ sahibinin onayını bekliyor (gerçek siteye istek) |
+| F3 | Bayat fiyat iddia üretmesin: fiyatı 7 günden eski ürün "hedefte", fırsat ve set toplamına girmesin; çok eski uyarı Telegram'a iletilmesin | B1 yerleştikten sonra | O | ✔ yapıldı (K71) |
+| F4 | Analize kapsama bilgisi (okuma günü / takvim günü); düşük kapsamada cümle çekinceli | Sinyaller görünmeye başlayınca | O | ✔ yapıldı (K70). Düşük kapsamada DIP uyarısını bastırmak ayrı karar, yapılmadı |
+| F5 | Kargo / ek maliyet alanı | Hedefe katmak yetmediğinde | K | ✔ yapıldı (K74). CLI `ek-maliyet`, API ve web formu; hedef, set bütçesi ve alım sonrası uyarısı ek dahil, sinyaller ham |
+| F6 | Tek satıcı uyarısı: en ucuz ile 2. fiyat farkı %10'u aşınca kartta ve uyarıda not; seçici kırılınca eski pazar bilgisi boşaltılsın (`worker.py:404-407`) | B2 kullanılmaya başlayınca | K–O | ✔ yapıldı |
+| F7 | Kural sağlığı: `son_guven` üç yüzde görünsün, düşüşü işaretlensin; ürün başlığı belirgin değişirse "ürün değişmiş olabilir" | İlk yanlış fiyat şüphesinde | O | ✔ yapıldı (K73). Yeni uyarı yolu yok, yalnızca işaret ve mevcut uyarıda not satırı; eşikler ölçülmemiş |
+| F8 | Hiç sınanmamış site kuralları (incehesap, itopya, mediamarkt, cimri, tebilon) | O siteden ilk gerçek link eklendiğinde | K | ⏸ gerçek link bekliyor; link uydurulmaz |
+
+F1 ve F3–F7 tetikleyicileri gelmeden, sahibinin "yol haritasını her
+şeyiyle tamamla" isteğiyle yapıldı.
 
 ---
 
@@ -523,5 +547,7 @@ tetikleyicileriyle beklemesi, §7 ve §8'deki listeler.
 **Sahibi 3 Aralık 2026'da onayladı.** H6 da aynı gün onaylandı (zorunlu
 kontrol listesi beş işe indi, bkz. C2).
 
-Hâlâ cevap bekleyenler: **H1–H5** (Aşama 0) ve **B3**'ün yapılıp
-yapılmayacağı.
+Hâlâ cevap bekleyenler: **H1–H5** (Aşama 0), **F2** (gerçek siteye istek
+gerektirir) ve **F8** (gerçek link gerektirir). B3 ve Aşama 4–6'nın geri
+kalanı, sahibi 3 Aralık 2026'da yol haritasının tamamını istediği için
+tetikleyicileri beklenmeden yapıldı.
