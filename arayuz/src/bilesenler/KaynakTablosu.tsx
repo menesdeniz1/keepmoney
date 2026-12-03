@@ -1,6 +1,6 @@
 import { ExternalLink, Search } from 'lucide-react'
 
-import { useKaynakOnerileri } from '../api/kancalar'
+import { useKaynakOnerileri, useKaynakSaglikOnayla } from '../api/kancalar'
 import type { Kaynak } from '../api/tipler'
 import { goreliZaman, tl } from '../yardimcilar/bicim'
 import { enUcuzKaynak, kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
@@ -38,10 +38,12 @@ export default function KaynakTablosu({
   onSorgusuzAra?: () => void
 }) {
   const oneriler = useKaynakOnerileri(izlemeId)
+  const onay = useKaynakSaglikOnayla(izlemeId)
   const enUcuzId = enUcuzKaynak(kaynaklar)
 
   return (
-    <div className="overflow-x-auto">
+    <div>
+      <div className="overflow-x-auto">
       <table className="w-full min-w-[520px] text-left text-sm">
         <thead>
           <tr className="text-xs text-slate-500 dark:text-slate-400">
@@ -91,6 +93,19 @@ export default function KaynakTablosu({
                 >
                   {kaynakDurumMetni(k.durum)}
                 </span>
+                {/* F7 — fiyatın okunduğu yöntem; kural sunucuda. */}
+                {k.guven_metni && (
+                  <div
+                    data-testid={`guven-${k.id}`}
+                    className={`mt-0.5 text-[11px] ${
+                      k.guven_zayif || k.guven_dustu
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    okuma: {k.guven_metni}{k.guven_dustu && ' ↓'}
+                  </div>
+                )}
                 {k.durum === 'ENGELLI' && (
                   <button
                     onClick={() => {
@@ -123,6 +138,34 @@ export default function KaynakTablosu({
           ))}
         </tbody>
       </table>
+      </div>
+      {/* F7 — sağlık cümlesi sunucuda; işaret yalnızca bilgi, okuma reddedilmez. */}
+      {kaynaklar.filter((k) => k.saglik_notu).map((k) => (
+        <div key={k.id} className="mt-2 flex flex-wrap items-baseline gap-x-2">
+          <p
+            role="note"
+            data-testid={`saglik-notu-${k.id}`}
+            className="text-xs text-amber-700 dark:text-amber-400"
+          >
+            ⚠️ {k.saglik_notu}
+          </p>
+          {k.onaylanabilir && (
+            <button
+              onClick={() => onay.mutate(k.id)}
+              disabled={onay.isPending}
+              className="text-xs text-slate-600 underline hover:text-slate-900
+                         disabled:opacity-50 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              {onay.isPending && onay.variables === k.id
+                ? 'kaldırılıyor…'
+                : 'Kontrol ettim, işareti kaldır'}
+            </button>
+          )}
+        </div>
+      ))}
+      {onay.error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">{onay.error.message}</p>
+      )}
     </div>
   )
 }

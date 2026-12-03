@@ -21,6 +21,7 @@ import {
   izlemeGuncelleAnahtarlari,
   izlemeSilAnahtarlari,
   kaynakEkleAnahtarlari,
+  kaynakSaglikOnaylaAnahtarlari,
 } from '../yardimcilar/gecersizKilma'
 import { benYenidenDenensinMi } from '../yardimcilar/hataDurumu'
 import { anahtar, type SorguAnahtari } from './anahtarlar'
@@ -295,6 +296,15 @@ export function useKaynakEkle(id: number) {
   return useMutation({
     mutationFn: (url: string) => api.kaynakEkle(id, url),
     onSuccess: () => gecersizKil(qc, kaynakEkleAnahtarlari(id)),
+  })
+}
+
+/** F7 — kaynağın sağlık işaretini kaldırır ("Kontrol ettim"). */
+export function useKaynakSaglikOnayla(izlemeId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (kaynakId: number) => api.kaynakSaglikOnayla(izlemeId, kaynakId),
+    onSuccess: () => gecersizKil(qc, kaynakSaglikOnaylaAnahtarlari(izlemeId)),
   })
 }
 

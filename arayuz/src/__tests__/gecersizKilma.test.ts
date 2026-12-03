@@ -11,6 +11,7 @@ import {
   izlemeGuncelleAnahtarlari,
   izlemeSilAnahtarlari,
   kaynakEkleAnahtarlari,
+  kaynakSaglikOnaylaAnahtarlari,
 } from '../yardimcilar/gecersizKilma'
 
 describe('izlemeEkleAnahtarlari', () => {
@@ -77,5 +78,11 @@ describe('kaynakEkleAnahtarlari', () => {
       anahtar.izlemeler,
       anahtar.firsatlar,
     ])
+  })
+})
+
+describe('kaynakSaglikOnaylaAnahtarlari (F7)', () => {
+  it('yalnızca detay tazelenir — fiyat ve liste değişmez', () => {
+    expect(kaynakSaglikOnaylaAnahtarlari(3)).toEqual([anahtar.izleme(3)])
   })
 })

@@ -15,7 +15,7 @@ from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from .. import aglar, analiz, siteler
+from .. import aglar, analiz, karar, siteler
 from ..ayarlar import ayarlar
 from ..fiyat import tl
 from ..models import (
@@ -932,6 +932,36 @@ def vazgec(db: Session, kullanici: User, izleme_id: int) -> Watch:
     kilit açma kuralıyla silinir; hedef ve öbür ayarlar korunur. Kilitli
     olmayan izlemede hata yok, değişiklik yok."""
     return guncelle(db, kullanici, izleme_id, kilitli=False)
+
+
+def kaynak_sagligini_onayla(db: Session, kullanici: User, izleme_id: int,
+                            kaynak_id: int | None = None) -> list[Source]:
+    """F7 — "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı" işaretini
+    kaldırır: şimdiki başlık ve okuma yöntemi yeni referans olur, seriler
+    sıfırlanır. regex "düşük güven" notu kalkmaz (yöntemin kendisi zayıf).
+
+    Sahiplik `izleme_getir`'de. `kaynak_id` verilirse yalnızca o kaynak
+    (izlemenin ürününe ait değilse "Kaynak bulunamadı"); verilmezse
+    işaretli (onaylanabilir) kaynakların hepsi. İdempotent. Küresel `Source`
+    satırını değiştirir: aynı linki izleyen başka hesap için de geçerli."""
+    w = izleme_getir(db, kullanici, izleme_id)
+    kaynaklar = list(w.product.sources) if w.product else []
+    if kaynak_id is not None:
+        secilen = [k for k in kaynaklar if k.id == kaynak_id]
+        if not secilen:
+            raise IzlemeHatasi("Kaynak bulunamadı")
+    else:
+        secilen = [k for k in kaynaklar
+                   if urun_svc.kaynak_sagligi(k)["onaylanabilir"]]
+    for k in secilen:
+        if k.son_baslik:
+            k.baslik_referans = k.son_baslik
+        k.baslik_farkli_seri = 0
+        if k.son_guven in karar.GUVEN_SIRASI:
+            k.guven_referans = k.son_guven
+        k.guven_dusuk_seri = 0
+    db.commit()
+    return secilen
 
 
 def sil(db: Session, kullanici: User, izleme_id: int) -> None:

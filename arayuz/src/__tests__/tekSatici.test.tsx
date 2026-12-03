@@ -37,6 +37,9 @@ function kaynak(ek: Partial<Kaynak>): Kaynak {
     son_fiyat: 10000, durum: 'OK', son_kontrol: null, cikis_url: 'https://akakce.com/u',
     ortaklik: false, satici_sayisi: 5, ikinci_fiyat: 11200, ikinci_fark_yuzde: 12,
     tek_satici_notu: true,
+    guven: null, guven_metni: null, guven_zayif: false, guven_dustu: false,
+    guven_referans: null, urun_degismis_olabilir: false, baslik_referans: null,
+    son_baslik: null, onaylanabilir: false, saglik_notu: null,
     ...ek,
   }
 }

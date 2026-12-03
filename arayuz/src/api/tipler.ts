@@ -71,6 +71,27 @@ export interface Kaynak {
   ikinci_fark_yuzde: number | null
   /** Fark %10'u aşıyor: fiyat tek satıcıya bağlı (kural sunucuda). */
   tek_satici_notu: boolean
+  // ── F7 — kural sağlığı. Kurallar ve cümleler sunucuda; arayüz yalnızca
+  // gösterir. Yalnızca işaret: okuma reddedilmez.
+  /** Fiyatın okunduğu yöntem (json-ld | secici | meta | regex); kaynak
+   *  OK/BEKLEMEDE değilse ya da bilinmiyorsa null. */
+  guven: string | null
+  /** İnsan metni ("yapısal veri", "sayfa metni" …). */
+  guven_metni: string | null
+  /** Yalnızca sayfa metninden okunuyor (regex). */
+  guven_zayif: boolean
+  /** Okuma yöntemi iki ardışık okumada referansın altına düştü. */
+  guven_dustu: boolean
+  /** Düşüş varken önceki yöntem, yoksa null. */
+  guven_referans: string | null
+  /** Sayfadaki ad iki ardışık okumada referanstan farklı. */
+  urun_degismis_olabilir: boolean
+  baslik_referans: string | null
+  son_baslik: string | null
+  /** "Kontrol ettim, işareti kaldır" gösterilir. */
+  onaylanabilir: boolean
+  /** Kaynağın tek sağlık cümlesi; yoksa null. */
+  saglik_notu: string | null
 }
 
 /**
@@ -161,6 +182,8 @@ export interface UrunDetay extends UrunOzet {
   // kıvılcım ve varsayılan (birleşik) görünüm onu kullanmaya devam ediyor.
   seriler: KaynakSerisi[]
   baglam: Baglam | null
+  /** F7 — güncel fiyatı veren kaynağın sağlık cümlesi; yoksa null. */
+  saglik_notu: string | null
 }
 
 export interface Izleme {

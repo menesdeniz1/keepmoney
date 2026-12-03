@@ -212,6 +212,13 @@ export const api = {
       gövde: { url },
     }),
 
+  // F7 — "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı" işaretini
+  // kaldırır: şimdiki başlık ve okuma yöntemi referans olur.
+  kaynakSaglikOnayla: (izlemeId: number, kaynakId: number) =>
+    istek<Kaynak>(`/izlemeler/${izlemeId}/kaynaklar/${kaynakId}/saglik-onayla`, {
+      method: 'POST',
+    }),
+
   // ── Set ───────────────────────────────────────────────────────
   setler: () => istek<KmSet[]>('/setler'),
 

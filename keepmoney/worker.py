@@ -406,6 +406,9 @@ class Tarayici:
                                      product_id=kaynak.product_id,
                                      fiyat=None, stokta_var=False,
                                      ts=utc_simdi()))
+            # F7 — sayfa ayrıştırıldı: başlık izlenir, okuma yöntemine
+            # dokunulmaz (fiyat yok, yöntem de yok).
+            self._baslik_isle(kaynak, c.baslik)
             return karar.KaynakOkumasi(
                 url=kaynak.url, host=kaynak.host,
                 ekstra={"stok_yok": True, "baslik": c.baslik})
@@ -437,7 +440,14 @@ class Tarayici:
         kaynak.asiri_supheli_seri = durum.asiri_supheli_seri
         kaynak.bozuk_uyarildi = durum.asiri_supheli_uyarildi
         kaynak.son_kontrol = utc_simdi()
+        # F7 — okuma yöntemi referansı: `onceki` (son_guven) üzerine
+        # yazılmadan ÖNCE okunur. Reddedilen okumalar (beklemede, bozuk,
+        # fiyat-yok) da buradan geçer: yöntemin zayıflaması onlarda da görünür.
+        kaynak.guven_referans, kaynak.guven_dusuk_seri = karar.guven_izle(
+            kaynak.guven_referans, kaynak.son_guven, c.guven,
+            kaynak.guven_dusuk_seri or 0)
         kaynak.son_guven = c.guven
+        self._baslik_isle(kaynak, c.baslik)
         # Pazar derinliği okuma REDDEDİLSE BİLE saklanır: kullanıcıya "neden
         # bu fiyata güvenmedik" sorusunun cevabını veren şey tam da bu tablo.
         if c.satici_sayisi is not None:
@@ -949,6 +959,7 @@ class Tarayici:
         # web kartında, bot mesajında ve e-postada birebir aynı çıksın.
         aciklama = analiz.yorum(baglam, fiyat)
         tek_satici = self._tek_satici_satiri(urun)
+        saglik = self._kural_sagligi_satiri(urun)
 
         # Sıra acil → hedef → yüzde → dip (BACKLOG E2) — `elif` zinciri
         # AYNI taramada birden fazla uyarı çıkmasını engelliyor. Acil'in
@@ -967,7 +978,7 @@ class Tarayici:
             self._uyari_ekle(
                 w, "HEDEF", f"{onek}{urun.ad}",
                 f"{tl(fiyat)} (hedef {tl(w.hedef_fiyat)}) · "
-                f"{urun.guncel_satici}\n{aciklama}{tek_satici}",
+                f"{urun.guncel_satici}\n{aciklama}{saglik}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
@@ -979,7 +990,7 @@ class Tarayici:
                 w, "YUZDE", f"📉 {urun.ad} medyanın %{w.dusus_yuzdesi} altına düştü",
                 f"{tl(fiyat)} — 90 günlük medyan {tl(baglam.medyan90)}'ın "
                 f"%{gercek_dusus:.0f} altında · {urun.guncel_satici}\n{aciklama}"
-                f"{tek_satici}",
+                f"{saglik}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             w.son_bildirim_ts = simdi
             w.son_bildirim_fiyat = fiyat
@@ -998,7 +1009,7 @@ class Tarayici:
             self._uyari_ekle(
                 w, "DIP", baslik,
                 f"{tl(fiyat)} — önceki dip {tl(onceki_dip)} · "
-                f"{urun.guncel_satici}\n{aciklama}{tek_satici}",
+                f"{urun.guncel_satici}\n{aciklama}{saglik}{tek_satici}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
@@ -1006,7 +1017,8 @@ class Tarayici:
             self._uyari_ekle(
                 w, "SAHTE_INDIRIM", f"🎭 {urun.ad} — sahte indirim",
                 f"Fiyat {tl(eski_fiyat)} → {tl(fiyat)} düştü ama 90 günün "
-                f"medyanı {tl(baglam.medyan90)}. Önce şişirilmiş olabilir.",
+                f"medyanı {tl(baglam.medyan90)}. Önce şişirilmiş olabilir."
+                f"{saglik}",
                 simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
@@ -1125,7 +1137,7 @@ class Tarayici:
             f"({tl(w.kilitli_fiyat - fiyat)} daha ucuz) · "
             f"{urun.guncel_satici}\n"
             f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin."
-            f"{self._tek_satici_satiri(urun)}",
+            f"{self._kural_sagligi_satiri(urun)}{self._tek_satici_satiri(urun)}",
             simdi=simdi, iletim_sonrasi=erteleme)
         return 1
 
@@ -1137,6 +1149,23 @@ class Tarayici:
         değiştirmez."""
         not_ = urun_svc.tek_satici_cumlesi(urun_svc.pazar_ozeti(urun))
         return f"\n{not_}" if not_ else ""
+
+    @staticmethod
+    def _kural_sagligi_satiri(urun: Product) -> str:
+        """F7 — fiyatı veren kaynağın (`guncel_kaynak_id`) sağlık notu varsa
+        gövdeye eklenecek ayrı satır, yoksa boş. F6 tek satıcı satırından
+        ÖNCE gelir (o son satır kalır). Yalnızca metin: uyarı bastırılmaz."""
+        not_ = urun_svc.urun_saglik_notu(urun)
+        return f"\n⚠️ {not_}" if not_ else ""
+
+    @staticmethod
+    def _baslik_isle(kaynak: Source, baslik: str | None) -> None:
+        """F7 — başlık referansı ve "farklı başlık" serisi (kural
+        `karar.baslik_izle`); yalnızca işaret, uyarı üretilmez."""
+        kaynak.baslik_referans, kaynak.baslik_farkli_seri = karar.baslik_izle(
+            kaynak.baslik_referans, baslik, kaynak.baslik_farkli_seri or 0)
+        if baslik:
+            kaynak.son_baslik = baslik
 
     def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
         """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""

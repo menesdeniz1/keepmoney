@@ -74,6 +74,9 @@ ILETIM_ERTELEMESI = "d8a4e2c6f1b7"
 # `watches.kilit_ts` — "aldım" tarihi (E1). Bir öncesi ILETIM_ERTELEMESI.
 KILIT_ZAMANI = "e1a7c3d9b524"
 
+# `sources` kural sağlığı sütunları (F7). Bir öncesi KILIT_ZAMANI.
+KURAL_SAGLIGI = "f7b3c1d9e2a4"
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -884,5 +887,49 @@ def test_kilit_zamani_gocu_sutunu_ekler_kilitli_satirlar_bos_kalir(
     assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
     assert _kilitli_izlemeler(motor) == izlemeler_once
     assert _satir_sayilari(motor) == sayilar_once
+    assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
+    motor.dispose()
+
+
+KURAL_SAGLIGI_SUTUNLARI = ("guven_referans", "guven_dusuk_seri", "son_baslik",
+                           "baslik_referans", "baslik_farkli_seri")
+
+
+def test_kural_sagligi_gocu_sutunlari_ekler_kaynak_verisine_dokunmaz(
+        gecici_veritabani):
+    """F7 — beş sütun yerinde eklenir (batch yok, tablo yeniden kurulmaz):
+    sayaçlar 0, metinler NULL (backfill yok; referans ilk okumada kurulur).
+    Kaynağın mevcut verisi ve bağlı satırlar iki yönde de korunur."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, KILIT_ZAMANI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text("UPDATE sources SET son_guven = 'json-ld' WHERE id = 1"))
+    once = _urun_satirlari(motor)
+    sayilar_once = _satir_sayilari(motor)
+    sema_once = _sema(motor)
+
+    command.upgrade(cfg, KURAL_SAGLIGI)
+
+    sutunlar = _sutunlar(motor, "sources")
+    assert all(s in sutunlar for s in KURAL_SAGLIGI_SUTUNLARI)
+    with motor.begin() as b:
+        assert list(b.execute(sa.text(
+            "SELECT son_guven, guven_referans, guven_dusuk_seri, son_baslik, "
+            "baslik_referans, baslik_farkli_seri FROM sources"))) == [
+                ("json-ld", None, 0, None, None, 0)]
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+    assert _satir_sayilari(motor) == sayilar_once
+
+    command.downgrade(cfg, KILIT_ZAMANI)
+
+    sutunlar = _sutunlar(motor, "sources")
+    assert not [s for s in KURAL_SAGLIGI_SUTUNLARI if s in sutunlar]
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    assert _satir_sayilari(motor) == sayilar_once
+    with motor.begin() as b:
+        assert b.execute(sa.text("SELECT son_guven FROM sources")).scalar() == "json-ld"
     assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
     motor.dispose()

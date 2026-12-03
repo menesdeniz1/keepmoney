@@ -225,3 +225,16 @@ def kaynak_ekle(izleme_id: int, istek: semalar.KaynakEkleIstegi,
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     db.commit()
     return urun_svc._kaynak(kaynak)
+
+
+@router.post("/{izleme_id}/kaynaklar/{kaynak_id}/saglik-onayla",
+             response_model=semalar.KaynakYaniti)
+def kaynak_saglik_onayla(izleme_id: int, kaynak_id: int, k: Kullanici, db: DB):
+    """F7 — "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı" işaretini
+    kaldırır (şimdiki başlık ve okuma yöntemi referans olur). Başkasının
+    izlemesi ya da başka ürünün kaynağı: 404."""
+    try:
+        kaynaklar = svc.kaynak_sagligini_onayla(db, k, izleme_id, kaynak_id)
+    except svc.IzlemeHatasi as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
+    return urun_svc._kaynak(kaynaklar[0])

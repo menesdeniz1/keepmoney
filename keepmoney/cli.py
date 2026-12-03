@@ -60,7 +60,7 @@ EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
 # Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
 YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
                             "set-cikar", "set-sil", "tara", "duraklat", "surdur",
-                            "aldim", "vazgec"})
+                            "aldim", "vazgec", "kaynak-onayla"})
 
 
 class CliHatasi(Exception):
@@ -149,7 +149,9 @@ def _izleme_satiri(d: dict) -> str:
             f" · hedef {tl(d['hedef_fiyat'])}{_hedef_eki(d)}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
-            f" · son kontrol {_zaman(_dt(u['son_kontrol']))}")
+            f" · son kontrol {_zaman(_dt(u['son_kontrol']))}"
+            # F7 — fiyatı veren kaynağın sağlık notu (cümle serviste).
+            + (f"\n    ! {d['saglik_notu']}" if d.get("saglik_notu") else ""))
 
 
 def _dt(iso: str | None) -> datetime | None:
@@ -176,6 +178,7 @@ def _izleme_ozeti(w: Watch) -> dict:
     ucuz = urun_svc.en_ucuz_kaynak(w.product)
     d["en_ucuz_kaynak"] = (_sema(semalar.KaynakYaniti, urun_svc._kaynak(ucuz))
                            if ucuz else None)
+    d["saglik_notu"] = urun_svc.urun_saglik_notu(w.product)     # F7
     return d
 
 
@@ -223,8 +226,15 @@ def k_detay(db: Session, a) -> tuple[object, str]:
     if veri["kilitli"]:
         satirlar.append(f"Kilit: {_alindi_metni(veri)} · fiyat uyarısı gitmez")
     satirlar.append("Kaynaklar:")
-    satirlar += [f"  - {kn['host']}: {kn['durum']} · {tl(kn['son_fiyat'])} · "
-                 f"{_zaman(_dt(kn['son_kontrol']))}" for kn in u["kaynaklar"]]
+    for kn in u["kaynaklar"]:
+        satirlar.append(f"  - {kn['host']}: {kn['durum']} · {tl(kn['son_fiyat'])} · "
+                        f"{_zaman(_dt(kn['son_kontrol']))} · "
+                        f"okuma: {kn['guven_metni'] or '—'}")
+        # F7 — sağlık cümlesi serviste (`urun_svc.kaynak_saglik_cumlesi`).
+        if kn["saglik_notu"]:
+            satirlar.append(f"      ! {kn['saglik_notu']}")
+    if any(kn["onaylanabilir"] for kn in u["kaynaklar"]):
+        satirlar.append(f"  İşaret yanlışsa (aynı ürün): kaynak-onayla {veri['id']}")
     # F6 — pazar kaynağı seçimi ve cümle serviste (`urun_svc.pazar_ozeti`).
     if not_ := urun_svc.tek_satici_cumlesi(urun_svc.pazar_ozeti(w.product)):
         satirlar.append(f"Pazar: {not_}")
@@ -302,6 +312,19 @@ def k_vazgec(db: Session, a) -> tuple[object, str]:
     veri = _izleme_yaniti(w)
     return veri, (f"#{veri['id']} {veri['urun']['ad']}: alındı işareti "
                   f"kaldırıldı (hedef {tl(veri['hedef_fiyat'])}).")
+
+
+def k_kaynak_onayla(db: Session, a) -> tuple[object, str]:
+    """F7 — 'ürün değişmiş olabilir' / 'okuma yöntemi zayıfladı' işaretini
+    kaldırır; hangi kaynakların işaretli olduğuna servis karar verir."""
+    k = _kullanici(db, a.eposta)
+    kaynaklar = izleme_svc.kaynak_sagligini_onayla(db, k, a.izleme_id, a.kaynak)
+    veri = [_sema(semalar.KaynakYaniti, urun_svc._kaynak(kn)) for kn in kaynaklar]
+    if not veri:
+        return veri, f"#{a.izleme_id}: işaretli kaynak yok; bir şey değişmedi."
+    hostlar = ", ".join(kn["host"] for kn in veri)
+    return veri, (f"#{a.izleme_id}: işaret kaldırıldı — {hostlar}. Şimdiki "
+                  "başlık ve okuma yöntemi yeni referans.")
 
 
 def _aktiflik_ayarla(db: Session, a, aktif: bool) -> list[dict]:
@@ -748,6 +771,12 @@ def ayristirici() -> argparse.ArgumentParser:
     sp = ekle("vazgec", k_vazgec, "'aldım' işaretini kaldır (hedef ve ayarlar "
               "kalır)")
     sp.add_argument("izleme_id", type=int)
+    sp = ekle("kaynak-onayla", k_kaynak_onayla,
+              "kaynağın 'ürün değişmiş olabilir' / 'okuma yöntemi zayıfladı' "
+              "işaretini kaldır (şimdiki başlık ve okuma yöntemi referans olur); "
+              "--kaynak verilmezse işaretli tüm kaynaklar")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("--kaynak", type=int, metavar="ID")
     sp = ekle("sil", k_sil, "takipten çıkar")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("--evet", action="store_true", help="onay sorma")
