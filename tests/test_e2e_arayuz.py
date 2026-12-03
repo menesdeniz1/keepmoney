@@ -2059,6 +2059,39 @@ def test_arama_bozuksa_akis_kirilmaz(sayfa, sunucu):
     assert sayfa.get_by_role("heading", name="Fiyat geçmişi").is_visible()
 
 
+def test_aldim_alindi_gorunur_ve_vazgec_geri_alir(sayfa, sunucu):
+    """E1: Aldım → form güncel fiyatla dolu → Onayla → "Alındı: …" →
+    Vazgeç → "Aldım" düğmesi geri gelir. Uçlar ve servis gerçek."""
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+
+    eposta = _kayit_ol(sayfa, sunucu)
+    _urun_ekle(sayfa, hedef="")
+    sayfa.wait_for_selector("a[href^='/izleme/']", timeout=15000)
+
+    motor = sa.create_engine(f"sqlite:///{sunucu.db_yolu}")
+    db = Session(motor)
+    _kullanicinin_urunu(db, eposta).guncel_fiyat = 1234
+    db.commit()
+    db.close()
+    motor.dispose()
+
+    sayfa.locator("a[href^='/izleme/']").first.click()
+    sayfa.wait_for_selector("text=Kaynaklar", timeout=15000)
+
+    sayfa.get_by_role("button", name="Aldım", exact=True).click()
+    expect(sayfa.get_by_label("Ödenen fiyat")).to_have_value("1234")
+    sayfa.get_by_role("button", name="Onayla").click()
+    alindi = sayfa.get_by_text("Alındı:")
+    expect(alindi).to_be_visible(timeout=15000)
+    # Fiyat başlıkta da yazıyor: yalnızca "Alındı" satırının içinde aranır.
+    expect(alindi).to_contain_text("1.234,00")
+
+    sayfa.get_by_role("button", name="Vazgeç", exact=True).click()
+    expect(sayfa.get_by_role("button", name="Aldım", exact=True)).to_be_visible(timeout=15000)
+    expect(sayfa.get_by_text("Alındı:")).to_have_count(0)
+
+
 def test_ad_okunmadan_arayinca_sebep_gosterilir(sayfa, sunucu):
     """Geçici ve kullanıcının ÇÖZEBİLECEĞİ durum, kalıcı arıza gibi
     görünmemeli.

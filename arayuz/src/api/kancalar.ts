@@ -26,6 +26,7 @@ import { benYenidenDenensinMi } from '../yardimcilar/hataDurumu'
 import { anahtar, type SorguAnahtari } from './anahtarlar'
 import { api } from './istemci'
 import type {
+  AldimGirdi,
   Izleme,
   IzlemeDetay,
   IzlemeEkleGirdi,
@@ -216,6 +217,41 @@ export function useIzlemeGuncelle(id: number) {
   return useMutation({
     mutationFn: (girdi: IzlemeGuncelleGirdi) => api.izlemeGuncelle(id, girdi),
     onSuccess: (_veri, girdi) => gecersizKil(qc, izlemeGuncelleAnahtarlari(id, girdi)),
+  })
+}
+
+/** E1 — kilit izlemenin kendisini, listedeki rozeti ve set toplamını
+ *  (ödenen fiyatla girer; geçmiş grafiği de) değiştirir. Karşılaştırma
+ *  tablosu `setler` önekinin altında, onunla birlikte tazelenir. */
+function alimAnahtarlari(id: number): SorguAnahtari[] {
+  return [anahtar.izleme(id), anahtar.izlemeler, anahtar.setler, anahtar.setGecmisHepsi]
+}
+
+/**
+ * `gecersizKil`in BEKLEYEN hâli — yalnızca Aldım/Vazgeç için. `onSuccess`
+ * bu sözü döndürünce mutasyon yeniden çekme bitene kadar `isPending` kalır:
+ * aksi hâlde detay yeniden gelene kadar `izleme.kilitli` eski değerde
+ * kalıyor, "Aldım" düğmesi bir an geri görünüyor ve basılırsa yeni kilidin
+ * ödenen fiyatı sessizce değişiyordu. Ortak `gecersizKil` değişmez: öbür
+ * kancalar beklemez.
+ */
+function gecersizKilVeBekle(qc: QueryClient, anahtarlar: SorguAnahtari[]) {
+  return Promise.all(anahtarlar.map((queryKey) => qc.invalidateQueries({ queryKey })))
+}
+
+export function useAldim(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (girdi: AldimGirdi) => api.aldim(id, girdi),
+    onSuccess: () => gecersizKilVeBekle(qc, alimAnahtarlari(id)),
+  })
+}
+
+export function useVazgec(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.vazgec(id),
+    onSuccess: () => gecersizKilVeBekle(qc, alimAnahtarlari(id)),
   })
 }
 

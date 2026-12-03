@@ -9,6 +9,7 @@
  * herhangi bir üçüncü parti script token'ı okuyup dışarı gönderebilir.
  */
 import type {
+  AldimGirdi,
   Izleme,
   Kaynak,
   KaynakOnerisi,
@@ -179,6 +180,15 @@ export const api = {
 
   izlemeGuncelle: (id: number, girdi: IzlemeGuncelleGirdi) =>
     istek<Izleme>(`/izlemeler/${id}`, { method: 'PATCH', gövde: girdi }),
+
+  /** E1 — "Aldım". `fiyat` yoksa sunucu güncel fiyatı kullanır; ikisi de
+   *  yoksa 409 ve "ödediğin fiyatı yaz" iletisi. */
+  aldim: (id: number, girdi: AldimGirdi = {}) =>
+    istek<Izleme>(`/izlemeler/${id}/aldim`, { method: 'POST', gövde: girdi }),
+
+  /** E1 — "Aldım"ı geri alır. */
+  vazgec: (id: number) =>
+    istek<Izleme>(`/izlemeler/${id}/vazgec`, { method: 'POST' }),
 
   izlemeSil: (id: number) =>
     istek<void>(`/izlemeler/${id}`, { method: 'DELETE' }),

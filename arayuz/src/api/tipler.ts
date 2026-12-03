@@ -187,11 +187,18 @@ export interface Izleme {
   hedefte: boolean
   // Fiyat hedefin altında ama eski olduğu için hedefte sayılmadı.
   eski_fiyatla_hedef_alti: boolean
+  /** E1 — "Aldım" zamanı (naive UTC); kilitsizken ve E1'den önce
+   *  kilitlenenlerde null. Yalnızca `aldim`/`vazgec` yazar. */
+  kilit_ts: string | null
   urun: UrunOzet
 }
 
 export interface IzlemeDetay extends Omit<Izleme, 'urun'> {
   urun: UrunDetay
+  /** Alım sonrası "ödediğinin altına indi" penceresinin sonu; o uyarı artık
+   * gelemiyorsa (kilitsiz, duraklatılmış, susturulmuş, süre dolmuş) `null`.
+   * Kural sunucuda: `servisler/izleme.py::alim_sonrasi_bitisi`. */
+  alim_sonrasi_bitis: string | null
 }
 
 export interface SetUyesi {
@@ -311,6 +318,11 @@ export interface IzlemeEkleGirdi {
   hedef_fiyat?: number | null
   acil_fiyat?: number | null
   set_idler?: number[] | null
+}
+
+/** E1 — `POST /izlemeler/{id}/aldim` gövdesi; `fiyat` yoksa güncel fiyat. */
+export interface AldimGirdi {
+  fiyat?: number
 }
 
 export interface IzlemeGuncelleGirdi {

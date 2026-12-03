@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { BellOff, Clock, Lock, PauseCircle } from 'lucide-react'
+import { BellOff, Clock, PauseCircle } from 'lucide-react'
 
 import { useKivilcimlar } from '../api/kancalar'
 import type { Izleme } from '../api/tipler'
@@ -140,9 +140,11 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
               <Clock size={13} /> {yenidenKurmaMetni(rearmDurum)}
             </span>
           )}
+          {/* E1 — kilit = "aldım": ödenen fiyat set toplamına bununla girer.
+              Eskiden ayrı bir "🔒 X sabit" etiketi vardı; aynı bilgi tek yerde. */}
           {izleme.kilitli && (
             <span className="inline-flex items-center gap-1">
-              <Lock size={13} /> {tl(izleme.kilitli_fiyat)} sabit
+              🧾 Alındı{izleme.kilitli_fiyat != null && <> · {tl(izleme.kilitli_fiyat)}</>}
             </span>
           )}
         </div>

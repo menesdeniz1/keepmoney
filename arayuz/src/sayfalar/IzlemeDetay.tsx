@@ -4,6 +4,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react'
 
 import { csvAdresleri } from '../api/istemci'
 import { useIzleme, useIzlemeGuncelle, useIzlemeSil, useSetler } from '../api/kancalar'
+import AlimBolumu from '../bilesenler/AlimBolumu'
 import CsvIndir from '../bilesenler/CsvIndir'
 import FiyatYasi from '../bilesenler/FiyatYasi'
 import KaynakOnerileri, { type KaynakAramasi } from '../bilesenler/KaynakOnerileri'
@@ -253,6 +254,8 @@ export default function IzlemeDetay() {
           </p>
         )}
       </section>
+
+      <AlimBolumu izleme={izleme} />
 
       {guncelle.isError && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700

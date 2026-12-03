@@ -217,6 +217,40 @@ def test_aldim_fiyatsiz_guncel_fiyat_metin(fabrika, db, capsys):
     assert kod == 0 and "duraklat" not in json.dumps(veri, ensure_ascii=False)
 
 
+def test_aldim_duraklatilmis_izlemede_haber_verilir_sozu_yok(fabrika, db, capsys):
+    """Duraklatılmış izlemeyi worker taramaz, alım sonrası uyarı üretmez:
+    "haber verilir; istemiyorsan: duraklat" sözü yanlış olurdu."""
+    u = kullanici(db)
+    p = Product(ad="Kulaklık", guncel_fiyat=1500.0, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    w = Watch(user_id=u.id, product_id=p.id, aktif=False)
+    db.add(w)
+    db.commit()
+
+    kod, out, _ = calistir(fabrika, capsys, "aldim", str(w.id))
+    assert kod == 0 and "alındı: 1.500,00 TL (" in out
+    assert "fiyat uyarısı gitmez" in out
+    assert "haber verilir" not in out and "duraklat" not in out
+
+
+def test_detay_json_alim_sonrasi_bitis(fabrika, db, capsys):
+    u = kullanici(db)
+    p = Product(ad="Kulaklık", guncel_fiyat=1500.0, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    w = Watch(user_id=u.id, product_id=p.id)
+    db.add(w)
+    db.commit()
+
+    _, veri = jcalistir(fabrika, capsys, "detay", str(w.id))
+    assert veri["alim_sonrasi_bitis"] is None
+    jcalistir(fabrika, capsys, "aldim", str(w.id))
+    _, veri = jcalistir(fabrika, capsys, "detay", str(w.id))
+    bitis = datetime.fromisoformat(veri["alim_sonrasi_bitis"])
+    assert (bitis - datetime.fromisoformat(veri["kilit_ts"])).days == 14
+
+
 def test_aldim_fiyatsiz_urunde_fiyat_istenir(fabrika, db, capsys):
     kullanici(db)
     _, w = jcalistir(fabrika, capsys, "ekle", URL)      # henüz taranmadı

@@ -29,6 +29,7 @@ vi.mock('../bilesenler/KaynakTablosu', () => ({ default: () => null }))
 vi.mock('../bilesenler/UyariKurulumu', () => ({ default: () => null }))
 vi.mock('../bilesenler/YorumKarti', () => ({ default: () => null }))
 vi.mock('../bilesenler/CsvIndir', () => ({ default: () => null }))
+vi.mock('../bilesenler/AlimBolumu', () => ({ default: () => null }))
 
 function kaynak(ek: Partial<Kaynak>): Kaynak {
   return {

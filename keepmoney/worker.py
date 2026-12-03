@@ -26,6 +26,7 @@ from .cekici import Cekici
 from .fiyat import kisa_tl, tl
 from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, set_uyeleri
 from .robots import RobotsKapisi
+from .servisler import izleme as izleme_svc
 from .servisler import setler as set_svc
 from .servisler import urun as urun_svc
 from .throttle import HostThrottle
@@ -64,9 +65,10 @@ EK_DUSUS_YUZDE = 3.0
 # kaydı `Alert` tablosundan okunur.
 DIP_BEKLEME_SAAT = 24
 
-# "Aldım"dan sonra bu kadar gün (sınır dahil) fiyat ödenenin altına inerse
-# tek ALIM_SONRASI uyarısı (E1; bkz. `_alim_sonrasi_uyarisi`).
-ALIM_SONRASI_GUN = 14
+# "Aldım"dan sonraki uyarı penceresi (E1; bkz. `_alim_sonrasi_uyarisi`).
+# Kural ve gün sayısı serviste (`servisler/izleme.py`); ad burada da
+# erişilebilir kalsın diye içe aktarılır.
+ALIM_SONRASI_GUN = izleme_svc.ALIM_SONRASI_GUN
 
 # Sessiz saatler (Türkiye saati): uyarı yazılır, Telegram iletimi bitişe
 # ertelenir. ACİL eşiği bunu deler.
@@ -1098,11 +1100,11 @@ class Tarayici:
         `Alert` tablosundan sorulur: bu kilidin penceresinde (`created_at >=
         kilit_ts`) ALIM_SONRASI yazıldıysa bir daha yok. `vazgec` + yeniden
         `aldim` yeni `kilit_ts` ile yeni pencere açar. Kapatmak için izleme
-        duraklatılır (duraklatılmış izleme taranmaz, uyarı almaz)."""
-        if w.kilit_ts is None or w.kilitli_fiyat is None:
-            return 0
-        gecen = simdi - w.kilit_ts
-        if gecen > timedelta(days=ALIM_SONRASI_GUN):
+        duraklatılır (duraklatılmış izleme taranmaz, uyarı almaz).
+
+        Kilit, ödenen fiyat ve pencere denetimi `izleme_svc.alim_sonrasi_bitisi`
+        (web ve CLI'nin "haber verilir" sözüyle aynı kural)."""
+        if izleme_svc.alim_sonrasi_bitisi(w, simdi) is None:
             return 0
         if not fiyat < w.kilitli_fiyat:
             return 0

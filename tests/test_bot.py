@@ -165,9 +165,11 @@ def test_urun_karti_yas_satiri_markdown_kacisini_bozmaz(db):
 
 def test_callback_verisi_64_bayti_asmaz():
     """Aşan düğme Telegram'da SESSİZCE çalışmaz — sınır testle korunuyor."""
-    for satir in kartlar.urun_klavyesi(999999, True):
-        for dugme in satir:
-            assert kartlar.callback_gecerli_mi(dugme["callback_data"])
+    # E1 — kilitli/kilitsiz iki hâl ayrı düğme üretir (Aldım / Vazgeç).
+    for kilitli in (False, True):
+        for satir in kartlar.urun_klavyesi(999999, True, kilitli=kilitli):
+            for dugme in satir:
+                assert kartlar.callback_gecerli_mi(dugme["callback_data"])
 
     for satir in kartlar.hedef_secim_klavyesi(999999, 1234567.89):
         for dugme in satir:
