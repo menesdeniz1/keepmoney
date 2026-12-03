@@ -1226,7 +1226,7 @@ class Tarayici:
         urun_svc.fiyat_yasini_isle(
             self.db, (u.product for u in s.watches if not u.kilitli), simdi)
 
-        toplam = 0.0
+        fiyatlar: list[float] = []
         for uye in s.watches:
             # Duraklatılmış, kilitsiz üye = eksik üye: başka aktif izlemesi
             # yoksa ürünü artık taranmıyor (bkz. `taranacak_urunler`), fiyatı
@@ -1239,9 +1239,12 @@ class Tarayici:
             f = set_svc.uye_fiyati(uye)
             if f is None:
                 return 0                       # eksik üye → hesap güvenilmez
-            toplam += f
+            fiyatlar.append(f)
 
-        if toplam > s.hedef_butce:
+        # Toplam ve karşılaştırma KURUŞ düzeyinde, `setler.ozet` ile AYNI
+        # yardımcılarla: float toplam bütçeye tam eşit seti "aştı" sayıyordu.
+        toplam = set_svc.kurusla_topla(fiyatlar)
+        if not set_svc.butce_icinde_mi(toplam, s.hedef_butce):
             return 0
 
         # Satırda TOPLAMA GİREN fiyat gösterilir (kilitli üyede kilitli

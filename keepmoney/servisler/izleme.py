@@ -6,7 +6,6 @@ fonksiyonları Telegram botu da çağıracak — kural iki yerde yazılmasın di
 """
 from __future__ import annotations
 
-import math
 import re
 from datetime import datetime, timedelta
 from urllib.parse import unquote, urlparse, urlunparse
@@ -17,9 +16,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import aglar, analiz, karar, siteler
 from ..ayarlar import ayarlar
-from ..fiyat import ek_maliyetle, tl
+from ..fiyat import ek_maliyetle
 from ..models import (
-    PARA_UST_SINIR,
     PriceReading,
     Product,
     Source,
@@ -29,7 +27,11 @@ from ..models import (
 )
 from ..zaman import utc_simdi
 from . import urun as urun_svc
-from .ortak import alanlari_uygula
+from .ortak import (
+    alanlari_uygula,
+    bilinmeyen_alanlari_denetle,
+    para_sorunu,
+)
 
 # URL'den atılacak takip parametreleri. Aynı ürünün linki farklı kampanya
 # etiketleriyle geldiğinde AYNI kaynağa düşsün — yoksa aynı sayfa 5 kez
@@ -56,6 +58,15 @@ COP_PARAMETRELER = {
     "srsltid", "gad_source", "gbraid", "wbraid", "msclkid", "ttclid",
     "epik", "irclickid", "mc_cid", "mc_eid", "yclid", "twclid",
 }
+
+# `utm_*` ailesi (büyük-küçük harf fark etmez: `UTM_SOURCE`, `Utm_Campaign`)
+# ayrıca ÖNEKLE atılır — liste yalnızca beş bilinen adı kapsıyordu.
+_UTM_ONEKI = "utm_"
+
+
+def _cop_parametre_mi(ad: str) -> bool:
+    return ad in COP_PARAMETRELER or ad.casefold().startswith(_UTM_ONEKI)
+
 
 # Amazon takip verisini yolun İÇİNE gömer:
 #   /dp/B09CD32DNH/ref=pd_lpo_d_sccl_4/262-3702812-9941328
@@ -120,7 +131,7 @@ def url_normalize(ham: str) -> str:
 
     sorgu = "&".join(
         parca for parca in (p.query or "").split("&")
-        if parca and parca.split("=")[0] not in COP_PARAMETRELER
+        if parca and not _cop_parametre_mi(parca.split("=")[0])
     )
     return urlunparse(("https", host, yol, "", sorgu, ""))
 
@@ -327,6 +338,20 @@ def _kayit_noktasi(db: Session):
     return db.begin_nested()
 
 
+def _kanonik_url(url: str) -> str:
+    """`url_normalize` + bozuk adresi `IzlemeHatasi`ya çevirme.
+
+    `urlparse` bozuk köşeli parantezde (`http://[::1`) ValueError atıyor;
+    servisi çağıran bot yalnızca `IzlemeHatasi` yakaladığı için bu işlenmeyen
+    bir hataya dönüşüyordu."""
+    try:
+        return url_normalize(url)
+    except ValueError:
+        raise IzlemeHatasi(
+            "Bu adres geçerli bir bağlantı değil; linki baştan kopyalayıp "
+            "yapıştır.") from None
+
+
 def kaynak_bul_veya_olustur(db: Session, url: str) -> Source:
     """URL'yi küresel kaynak tablosuna bağlar; yoksa ürünüyle birlikte kurar.
 
@@ -334,7 +359,7 @@ def kaynak_bul_veya_olustur(db: Session, url: str) -> Source:
     kullanıcı yeni satır yaratmaz, mevcut ürüne bağlanır ve tüm fiyat
     geçmişini anında görür.
     """
-    kanonik = url_normalize(url)
+    kanonik = _kanonik_url(url)
 
     # SSRF kapısı (bkz. aglar.py). Asıl koruma çekme anındadır; buradaki
     # kontrol kullanıcının anlamlı bir hata görmesi içindir.
@@ -395,7 +420,7 @@ def kaynak_ekle(db: Session, kullanici: User, izleme_id: int,
     if w is None:
         raise IzlemeHatasi("İzleme bulunamadı")
 
-    kanonik = url_normalize(url)
+    kanonik = _kanonik_url(url)
     sorun = aglar.url_sorunu(kanonik)
     if sorun is not None:
         raise IzlemeHatasi(f"Bu adres izlenemez: {sorun}")
@@ -601,6 +626,10 @@ def firsatlar(
 
     `gecmis_gun < en_az_gun` (ya da hiç yok) olan ürün SESSİZCE elenir: 3
     günlük veriden "fırsat" demek yalan olur.
+
+    DURAKLATILMIŞ (`aktif` değil) ve ALINMIŞ (`kilitli`: "aldım" izlemeyi
+    kilitler, bkz. `aldim`) izleme fırsat değildir: ilkinin ürünü taranmıyor
+    olabilir (sinyal bayat), ikincisi için "al" demek anlamsız.
     """
     sonuc = (
         db.query(Watch)
@@ -608,6 +637,8 @@ def firsatlar(
         .options(selectinload(Watch.product), selectinload(Watch.setler))
         .filter(
             Watch.user_id == kullanici.id,
+            Watch.aktif.is_(True),
+            Watch.kilitli.isnot(True),
             Product.sinyal.in_(sinyaller),
             Product.gecmis_gun.isnot(None),
             Product.gecmis_gun >= en_az_gun,
@@ -675,31 +706,18 @@ TAMSAYI_SINIRLARI = {
 
 
 def _degerleri_dogrula(alanlar: dict) -> None:
-    """Fiyatlar sonlu ve > 0 (kilitli fiyat ≥ 0: şema `ge=0` — bedelsiz
-    edinilmiş parça 0 ile kilitlenebilir; ek maliyet 0 değil, kaldırmak
-    için `None` — F5), gün/yüzde alanları aralığında tam sayı olmalı.
-    `None` "temizle" anlamına geldiği için (PATCH semantiği) burada geçerli."""
+    """Fiyatlar sonlu, > 0 ve en az 1 kuruş (kilitli fiyat ≥ 0: şema `ge=0`
+    — bedelsiz edinilmiş parça 0 ile kilitlenebilir; ek maliyet 0 değil,
+    kaldırmak için `None` — F5), gün/yüzde alanları aralığında tam sayı
+    olmalı. Tek kural `ortak.para_sorunu`. `None` "temizle" anlamına geldiği
+    için (PATCH semantiği) burada geçerli."""
     for ad in FIYAT_ALANLARI:
         deger = alanlar.get(ad)
         if deger is None:
             continue
-        gecerli = isinstance(deger, (int, float)) and not isinstance(deger, bool)
-        if gecerli:
-            try:
-                alt_sinir_dahil = ad == "kilitli_fiyat"
-                gecerli = math.isfinite(float(deger)) and (
-                    deger >= 0 if alt_sinir_dahil else deger > 0)
-            except OverflowError:         # float'a sığmayan dev tam sayı
-                gecerli = False
-        if not gecerli:
-            raise GecersizDeger(
-                f"Geçersiz {ad}: pozitif, sonlu bir sayı olmalı")
-        # Üst sınır: sütun PostgreSQL'de NUMERIC(12,2) (models.Para);
-        # sığmayan değer veritabanında taşma hatası (500) verirdi. Şemadaki
-        # `le=PARA_UST_SINIR` ile aynı sınır.
-        if deger > PARA_UST_SINIR:
-            raise GecersizDeger(
-                f"Geçersiz {ad}: en fazla {tl(PARA_UST_SINIR)} olabilir")
+        sorun = para_sorunu(deger, sifir_olabilir=ad == "kilitli_fiyat")
+        if sorun is not None:
+            raise GecersizDeger(f"Geçersiz {ad}: {sorun}")
     for ad, (alt, ust) in TAMSAYI_SINIRLARI.items():
         deger = alanlar.get(ad)
         if deger is None:
@@ -809,9 +827,10 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     değil, "temizle" demektir — eskiden ikisi ayırt edilemediği için hedef
     fiyat bir kez konduktan sonra API'den ASLA kaldırılamıyordu.
 
-    Değer sınırları ve ACİL tutarlılığı (bkz. `_degerleri_dogrula`,
-    `_acil_tutarliligi`) HİÇBİR alan yazılmadan önce denetlenir; ihlalde
-    `IzlemeHatasi` yükselir ve kayıt değişmez.
+    Değer sınırları, ACİL tutarlılığı, bilinmeyen alanlar ve `set_idler`
+    (bkz. `_degerleri_dogrula`, `_acil_tutarliligi`) HİÇBİR alan yazılmadan
+    önce denetlenir; ihlalde `IzlemeHatasi` yükselir, oturumdaki nesne de
+    eski hâliyle kalır (yarım değişiklik sonraki `commit`le yazılmaz).
 
     HEDEF TEMİZLENİRKEN ACİL DE TEMİZLENİR: `hedef_fiyat=None` gönderilip
     `acil_fiyat` hiç gönderilmediyse acil eşik de kaldırılır. Hedefsiz bir
@@ -840,6 +859,12 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     """
     w = izleme_getir(db, kullanici, izleme_id)
 
+    # ── 1. DOĞRULAMA — hiçbir şey yazılmadan ──
+    # Eskiden `sustur_bitis` ve `son_bildirim_*` önce yazılıyor, sonra
+    # bilinmeyen alan ya da geçersiz `set_idler` hatası geliyordu: istek
+    # reddedilse de oturumda yarım değişiklik kalıyor ve çağıranın sonraki
+    # `commit`i onu veritabanına yazıyordu. Hata verebilecek her denetim
+    # buradadır; 2. adım artık hata vermez.
     _degerleri_dogrula(alanlar)
     if ("hedef_fiyat" in alanlar and alanlar["hedef_fiyat"] is None
             and "acil_fiyat" not in alanlar):
@@ -851,8 +876,20 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
         _acil_tutarliligi(alanlar.get("hedef_fiyat", w.hedef_fiyat),
                           alanlar.get("acil_fiyat", w.acil_fiyat))
 
-    # `sustur_gun` bir sütun değil, gün sayısından tarihe çevrilen bir komut.
+    # `sustur_gun`, `yeniden_kur` ve `set_idler` birer sütun değil, KOMUT:
+    # `alanlari_uygula`ya girmeden önce ayrılır.
     sustur_gun = alanlar.pop("sustur_gun", None)
+    yeniden_kur = alanlar.pop("yeniden_kur", None)
+    # `set_idler`: PATCH semantiği — anahtarın VARLIĞI "üyelikleri şu listeye
+    # eşitle" demek; boş liste "hiçbir sette olmasın" demek (silme değil,
+    # tanım). Setler burada, değişiklikten ÖNCE çözülür.
+    yeni_setler = None
+    if "set_idler" in alanlar:
+        yeni_setler = [_set_dogrula(db, kullanici, sid)
+                       for sid in (alanlar.pop("set_idler") or [])]
+    bilinmeyen_alanlari_denetle(alanlar, GUNCELLENEBILIR, IzlemeHatasi)
+
+    # ── 2. UYGULAMA ──
     if sustur_gun is not None:
         w.sustur_bitis = (utc_simdi() + timedelta(days=sustur_gun)
                           if sustur_gun > 0 else None)
@@ -861,17 +898,12 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     # `son_bildirim_fiyat` sıfırlanınca worker'ın `_hatirlatma_zamani`si
     # bir sonraki taramada koşulsuz `True` döner (bkz. worker.py: "son_
     # bildirim_ts is None → return True") — yani beklemeden yeniden uyarır.
-    if alanlar.pop("yeniden_kur", None):
+    if yeniden_kur:
         w.son_bildirim_ts = None
         w.son_bildirim_fiyat = None
 
-    # `set_idler` bir sütun değil, üyelik tablosunun tamamını değiştiren bir
-    # komut — bu yüzden `alanlari_uygula`ya girmiyor. PATCH semantiği:
-    # anahtarın VARLIĞI "üyelikleri şu listeye eşitle" demek; boş liste
-    # "hiçbir sette olmasın" demek (silme değil, tanım).
-    if "set_idler" in alanlar:
-        istenen = alanlar.pop("set_idler") or []
-        w.setler = [_set_dogrula(db, kullanici, sid) for sid in istenen]
+    if yeni_setler is not None:
+        w.setler = yeni_setler
 
     eski_hedef = w.hedef_fiyat
     eski_kilitli = bool(w.kilitli)
