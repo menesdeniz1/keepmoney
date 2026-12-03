@@ -162,6 +162,32 @@ def test_bot_kart_yuzde_bes_ikisi_de_yok():
     assert metin == "🏪 5 satıcı  ·  2.si 10.500,00 TL"
 
 
+@pytest.mark.parametrize(("son", "ikinci", "guclu"), [
+    (1000.0, 1500.40, True),        # %50,04 → yuvarlanınca 50,0; yine güçlü
+    (12999.0, 19499.0, True),       # oran 1,50004
+    (1000.0, 1500.0, False),        # tam 1,5 kat: güçlü değil, %10 notu
+])
+def test_bot_kart_guclu_uyari_sinirda_ham_fiyatla(son, ikinci, guclu):
+    """İnceleme bulgusu: güçlü uyarı yuvarlanmış yüzdeyle sorulunca 1,5
+    katın hemen üstünde kayboluyor, yerine %10 notu çıkıyordu. Kural
+    `karar.pazar_aykiri` ile aynı: ham fiyatlarla `ikinci > en_ucuz * 1,5`."""
+    urun = SimpleNamespace(sources=[SimpleNamespace(
+        satici_sayisi=5, ikinci_fiyat=ikinci, son_fiyat=son)])
+    metin = kartlar._pazar_satiri(urun)
+    assert ("belirgin ucuz" in metin) is guclu
+    assert ("tek satıcıya bağlı" in metin) is (not guclu)
+
+
+def test_ham_orantisizlik_pazar_aykiri_ile_ayni_kural():
+    okuma = karar.KaynakOkumasi(url="u", host="h", fiyat=1000.0,
+                                ikinci_fiyat=1500.40)
+    assert karar.pazar_aykiri(okuma) is True
+    assert karar.ikinci_orantisiz_mi(1000.0, 1500.40) is True
+    assert karar.ikinci_orantisiz_mi(1000.0, 1500.0) is False
+    assert karar.ikinci_orantisiz_mi(0.0, 1500.0) is False
+    assert karar.ikinci_orantisiz_mi(None, 1500.0) is False
+
+
 # ─────────────────────────── CLI ───────────────────────────
 
 def _cli(motor, capsys, *argv):

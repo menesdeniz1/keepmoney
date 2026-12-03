@@ -288,17 +288,25 @@ BOS_PAZAR = {"satici_sayisi": None, "ikinci_fiyat": None,
              "ikinci_fark_yuzde": None, "tek_satici_notu": False}
 
 
-def pazar_ozeti(urun: Product) -> dict:
-    """Ürünün pazar özeti — TEK kaynak seçimi (F6).
-
-    Satıcı sayısı dolu kaynaklardan satıcı sayısı en büyük olanı seçilir.
-    Bot kartı (`kartlar._pazar_satiri`), set karşılaştırması
-    (`setler._pazar_alanlari`), CLI ve worker'ın uyarı notu bunu çağırır;
-    seçim başka yerde yazılmaz. Pazar kaynağı yoksa `BOS_PAZAR`."""
+def pazar_kaynagi(urun: Product):
+    """Pazar bilgisinin okunduğu TEK kaynak (F6): satıcı sayısı dolu
+    kaynaklardan satıcı sayısı en büyük olanı; yoksa None. Seçim başka
+    yerde yazılmaz."""
     pazarli = [k for k in urun.sources if k.satici_sayisi]
     if not pazarli:
+        return None
+    return max(pazarli, key=lambda s: s.satici_sayisi or 0)
+
+
+def pazar_ozeti(urun: Product) -> dict:
+    """Ürünün pazar özeti (F6), `pazar_kaynagi`nın seçtiği kaynaktan.
+
+    Bot kartı (`kartlar._pazar_satiri`), set karşılaştırması
+    (`setler._pazar_alanlari`), CLI ve worker'ın uyarı notu bunu çağırır.
+    Pazar kaynağı yoksa `BOS_PAZAR`."""
+    k = pazar_kaynagi(urun)
+    if k is None:
         return dict(BOS_PAZAR)
-    k = max(pazarli, key=lambda s: s.satici_sayisi or 0)
     return _kaynak_pazari(k)
 
 

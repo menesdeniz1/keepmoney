@@ -79,10 +79,17 @@ def pazar_aykiri(okuma: KaynakOkumasi, oran: float = PAZAR_AYKIRI_ORAN) -> bool:
     mağaza satıyor. Sinyal, kıyaslanacak ikinci bir fiyatın VARLIĞINDA ve
     aradaki farkın büyüklüğünde.
     """
-    fp, ikinci = okuma.fiyat, okuma.ikinci_fiyat
-    if fp is None or ikinci is None or fp <= 0:
+    return ikinci_orantisiz_mi(okuma.fiyat, okuma.ikinci_fiyat, oran)
+
+
+def ikinci_orantisiz_mi(en_ucuz: float | None, ikinci: float | None,
+                        oran: float = PAZAR_AYKIRI_ORAN) -> bool:
+    """`pazar_aykiri`nın ham fiyatlarla hali: ikinci en ucuz, en ucuzun
+    `oran` katından FAZLA mı? Bot kartının "tek satıcı belirgin ucuz"
+    uyarısı da bunu sorar — yuvarlanmış yüzdeyle değil (sınırda kaybolurdu)."""
+    if en_ucuz is None or ikinci is None or en_ucuz <= 0:
         return False
-    return ikinci > fp * oran
+    return ikinci > en_ucuz * oran
 
 
 # Tek satıcı notu (F6): ikinci en ucuz, en ucuzdan bu yüzdeden FAZLA pahalıysa

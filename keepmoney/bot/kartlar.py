@@ -156,20 +156,22 @@ def _pazar_satiri(urun) -> str:
 
     Kaynak seçimi ve tek satıcı kuralı `urun_svc.pazar_ozeti`'nde (F6).
     Güçlü uyarı (2. fiyat en ucuzun `PAZAR_AYKIRI_ORAN` katını aşıyor) ile
-    %10 notu birlikte yazılmaz: güçlü olan varsa o.
+    %10 notu birlikte yazılmaz: güçlü olan varsa o. Güçlü uyarı yuvarlanmış
+    yüzdeyle değil ham fiyatlarla sorulur (`karar.ikinci_orantisiz_mi`):
+    %50,04 bir ondalığa yuvarlanınca 50,0 olur ve uyarı sınırda kaybolurdu.
     """
-    from ..karar import PAZAR_AYKIRI_ORAN
+    from ..karar import ikinci_orantisiz_mi
     from ..servisler import urun as urun_svc
 
-    p = urun_svc.pazar_ozeti(urun)
-    if not p["satici_sayisi"]:
+    k = urun_svc.pazar_kaynagi(urun)
+    if k is None:
         return ""
+    p = urun_svc.pazar_ozeti(urun)
 
     parca = f"🏪 {p['satici_sayisi']} satıcı"
     if p["ikinci_fiyat"]:
         parca += f"  ·  2.si {tl(p['ikinci_fiyat'])}"
-        fark = p["ikinci_fark_yuzde"]
-        if fark is not None and fark > (PAZAR_AYKIRI_ORAN - 1) * 100:
+        if ikinci_orantisiz_mi(k.son_fiyat, k.ikinci_fiyat):
             parca += "\n⚠️ Tek satıcı belirgin ucuz — mağazayı teyit et."
         elif (not_ := urun_svc.tek_satici_cumlesi(p)):
             parca += f"\nℹ️ {not_}"
