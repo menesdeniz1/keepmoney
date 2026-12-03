@@ -309,7 +309,10 @@ def _kisalt(metin: str, uzunluk: int) -> str:
 
 
 def _durum_metni(kod: str | None) -> str:
-    if kod is None:
+    # "OK" bir fiyatsızlık SEBEBİ değildir: kaynak okunuyor ama gösterilecek
+    # fiyat yok (ör. fiyatsızken kilitlenmiş izleme). Ham "OK" fiyatın yerine
+    # yazılırsa satır yanlış okunur.
+    if kod in (None, "OK"):
         return "fiyat bilinmiyor"
     return _FIYAT_YOK_METNI.get(kod, kod)
 

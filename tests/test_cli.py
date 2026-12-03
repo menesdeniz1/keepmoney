@@ -729,11 +729,12 @@ def test_karsilastir_kucuk_ikinci_satici_farki(fabrika, db, capsys):
 
 def test_karsilastir_durum_metinleri_web_ile_ayni(fabrika, db, capsys):
     """Metinler arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI ile aynı;
-    bilinmeyen kod ham yazılır."""
+    bilinmeyen kod ham yazılır. Kaynağı OK olup fiyatı olmayan üyede fiyatın
+    yerine ham "OK" değil "fiyat bilinmiyor" yazılır."""
     u = kullanici(db)
     beklenen = {"ENGELLI": "bot duvarı", "OLU": "ölü link", "HATA": "okuma hatası",
                 "BEKLEMEDE": "bekliyor", "STOKTA_YOK": "stokta yok",
-                "YENI_KOD": "YENI_KOD"}
+                "YENI_KOD": "YENI_KOD", "OK": "fiyat bilinmiyor"}
     uyeler = {kod: _aday(db, u, fiyat=None, durum=kod, ad=kod) for kod in beklenen}
     fiyatli = _aday(db, u, fiyat=5000, durum="HATA", ad="Fiyatlı")
     s = _set_kur(db, u, fiyatli, *uyeler.values())
