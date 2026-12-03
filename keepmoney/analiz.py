@@ -273,7 +273,8 @@ def en_dusuk_sure(okumalar: list[Okuma], guncel: float,
                 break
             continue                            # düşüşün platosu
         pahali_gun_goruldu = True
-        sure = (bugun - g).days
+        # İleri tarihli (bugünden sonraki) pahalı kayıt negatif süre üretmesin.
+        sure = max(0, (bugun - g).days)
     return sure
 
 

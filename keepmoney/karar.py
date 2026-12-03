@@ -48,13 +48,6 @@ class IzlemeDurumu:
     asiri_supheli_uyarildi: bool = False
 
 
-def alarm_gerekli(hedef: float | None, okuma: KaynakOkumasi) -> bool:
-    """Fiyat hedefin altına indi mi? Hedef yoksa alarm yok."""
-    if not hedef or okuma.fiyat is None:
-        return False
-    return okuma.fiyat <= float(hedef)
-
-
 # Pazar aykırılığı eşikleri.
 #   ŞÜPHELİ: ikinci en ucuz, en ucuzun 1,5 katından fazla. Gerçek kampanyada
 #   bir satıcı diğerlerinden %20-30 ucuz olabilir; %50 fark olağandışıdır ama

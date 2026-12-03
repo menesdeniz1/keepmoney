@@ -51,6 +51,10 @@ def _sqlite_yabanci_anahtar(dbapi_baglanti, _):
     if isinstance(dbapi_baglanti, sqlite3.Connection):
         imlec = dbapi_baglanti.cursor()
         imlec.execute("PRAGMA foreign_keys=ON")
+        # Kilitliyse hemen "database is locked" demesin, 5 sn beklesin (API,
+        # worker ve CLI aynı dosyaya yazar). Sürücünün varsayılanına
+        # (`timeout=`) bırakılmaz. PostgreSQL bu dala girmez.
+        imlec.execute("PRAGMA busy_timeout=5000")
         imlec.close()
 
 
