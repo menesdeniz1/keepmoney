@@ -229,7 +229,7 @@ class Source(Base):
     toplayici = Column(Boolean, default=False)
 
     son_fiyat = Column(Para, nullable=True)
-    son_guven = Column(String, nullable=True)     # json-ld | secici | meta | regex
+    son_guven = Column(String, nullable=True)     # json-ld | secici | meta | regex | yok
     # OK | ENGELLI | OLU | HATA | BEKLEMEDE | STOKTA_YOK
     durum = Column(String, default="BEKLEMEDE")
     son_kontrol = Column(DateTime, nullable=True)
@@ -248,6 +248,16 @@ class Source(Base):
     bekleyen_fiyat = Column(Para, nullable=True)      # 2-okuma doğrulaması bekliyor
     asiri_supheli_seri = Column(Integer, default=0)   # üst üste bozuk okuma
     bozuk_uyarildi = Column(Boolean, default=False)
+
+    # F7 — kural sağlığı (kurallar karar.guven_izle / karar.baslik_izle).
+    # Referanslar kendiliğinden alçalmaz/kaymaz; elle onayla yenilenir
+    # (servisler/izleme.kaynak_sagligini_onayla). Yalnızca işaret: uyarı
+    # üretilmez, okuma reddedilmez.
+    guven_referans = Column(String, nullable=True)
+    guven_dusuk_seri = Column(Integer, nullable=False, default=0, server_default="0")
+    son_baslik = Column(String, nullable=True)
+    baslik_referans = Column(String, nullable=True)
+    baslik_farkli_seri = Column(Integer, nullable=False, default=0, server_default="0")
 
     product = relationship("Product", back_populates="sources")
     readings = relationship("PriceReading", back_populates="source",

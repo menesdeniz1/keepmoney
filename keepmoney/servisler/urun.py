@@ -373,6 +373,100 @@ def tek_satici_cumlesi(ozet: dict) -> str | None:
             f"{tl(ozet['ikinci_fiyat'])} (%{yuzde} daha pahalı).")
 
 
+# ─────────────────────────── Kural sağlığı (F7) ───────────────────────────
+#
+# Kurallar `karar.guven_izle` / `karar.baslik_izle`'de; burada yalnızca
+# GÖSTERİM kararı ve cümleler. Web, CLI, bot ve uyarı gövdesi aynı cümleyi
+# buradan alır. Yalnızca işaret: okuma reddedilmez, uyarı üretilmez.
+
+GUVEN_METNI = {"json-ld": "yapısal veri", "secici": "sayfa seçicisi",
+               "meta": "meta etiketi", "regex": "sayfa metni"}
+# Öbür durumlarda (ENGELLI, HATA, OLU, STOKTA_YOK) `son_guven` bayat olabilir.
+GUVEN_GOSTERILEN_DURUMLAR = ("OK", "BEKLEMEDE")
+
+
+def baslik_kirp(metin: str, n: int = 60) -> str:
+    return metin if len(metin) <= n else metin[: n - 1] + "…"
+
+
+def guncel_kaynak(urun):
+    """Ürünün güncel fiyatını veren kaynak, yoksa None. `getattr`: bot
+    testlerinin sahte ürün nesnelerinde bu alan yok."""
+    kid = getattr(urun, "guncel_kaynak_id", None)
+    if kid is None:
+        return None
+    return next((k for k in getattr(urun, "sources", []) if k.id == kid), None)
+
+
+def _saglik(k) -> tuple[bool, bool, bool]:
+    """(güven gösterilir, güven düştü, ürün değişmiş olabilir) — tek hesap
+    yeri. `getattr`: sahte kaynak nesnelerine dayanıklı."""
+    son_guven = getattr(k, "son_guven", None)
+    gosterilir = (getattr(k, "durum", None) in GUVEN_GOSTERILEN_DURUMLAR
+                  and son_guven in karar.GUVEN_SIRASI)
+    dustu = gosterilir and karar.guven_dustu_mu(
+        getattr(k, "guven_referans", None), son_guven,
+        getattr(k, "guven_dusuk_seri", 0) or 0)
+    degisti = bool(
+        getattr(k, "durum", None) != "OLU"
+        and karar.urun_degismis_olabilir(getattr(k, "baslik_farkli_seri", 0) or 0)
+        and getattr(k, "baslik_referans", None) and getattr(k, "son_baslik", None))
+    return gosterilir, dustu, degisti
+
+
+def kaynak_saglik_cumlesi(k) -> str | None:
+    """Kaynağın TEK sağlık cümlesi; öncelik: başlık > okuma yöntemi düşüşü >
+    regex (düşük güven). Hiçbiri yoksa None."""
+    gosterilir, dustu, degisti = _saglik(k)
+    if degisti:
+        return (f"Ürün değişmiş olabilir ({k.host}): sayfadaki ad "
+                f"\"{baslik_kirp(k.baslik_referans)}\" iken şimdi "
+                f"\"{baslik_kirp(k.son_baslik)}\". Bu fiyat başka bir ürüne "
+                "ait olabilir; linki kontrol et.")
+    if dustu:
+        return (f"Fiyat okuma yöntemi zayıfladı ({k.host}): önceden "
+                f"{GUVEN_METNI[k.guven_referans]}, artık "
+                f"{GUVEN_METNI[k.son_guven]}. Site sayfasını değiştirmiş "
+                "olabilir; fiyatı mağazada teyit et.")
+    if gosterilir and k.son_guven == "regex":
+        return (f"Fiyat {k.host} sayfasının metninden okunuyor (düşük güven); "
+                "fiyatı mağazada teyit et.")
+    return None
+
+
+def kaynak_sagligi(k) -> dict:
+    """Kaynağın API'deki sağlık alanları (KaynakYaniti)."""
+    gosterilir, dustu, degisti = _saglik(k)
+    guven = k.son_guven if gosterilir else None
+    return {
+        "guven": guven,
+        "guven_metni": GUVEN_METNI.get(guven) if guven else None,
+        "guven_zayif": guven == "regex",
+        "guven_dustu": dustu,
+        "guven_referans": k.guven_referans if dustu else None,
+        "urun_degismis_olabilir": degisti,
+        "baslik_referans": getattr(k, "baslik_referans", None),
+        "son_baslik": getattr(k, "son_baslik", None),
+        "onaylanabilir": dustu or degisti,
+        "saglik_notu": kaynak_saglik_cumlesi(k),
+    }
+
+
+def urun_saglik_notu(urun) -> str | None:
+    """Fiyatı veren kaynağın sağlık cümlesi (kart, liste, uyarı gövdesi)."""
+    k = guncel_kaynak(urun)
+    return kaynak_saglik_cumlesi(k) if k is not None else None
+
+
+def urun_guven_metni(urun) -> str | None:
+    """Fiyatı veren kaynağın okuma yöntemi ("yapısal veri" …), gösterilmiyorsa
+    None."""
+    k = guncel_kaynak(urun)
+    if k is None or not _saglik(k)[0]:
+        return None
+    return GUVEN_METNI[k.son_guven]
+
+
 def _kaynak(k) -> dict:
     """Kaynağı API biçimine çevirir; çıkış linkini burada üretir."""
     cikis, ortaklik_var = affiliate.cikis_linki(k.url)
@@ -382,6 +476,7 @@ def _kaynak(k) -> dict:
         "son_kontrol": k.son_kontrol,
         "cikis_url": cikis, "ortaklik": ortaklik_var,
         **_kaynak_pazari(k),
+        **kaynak_sagligi(k),
     }
 
 
@@ -448,6 +543,7 @@ def detay(db: Session, urun: Product) -> dict:
         "fiyat_ts": urun.fiyat_ts,
         "fiyat_bayat_gun": urun.fiyat_bayat_gun,
         "kaynaklar": [_kaynak(k) for k in urun.sources],
+        "saglik_notu": urun_saglik_notu(urun),           # F7
         "gecmis": gunluk_seri(db, urun.id, gecmis, stok_yok),
         "seriler": kaynak_serileri(urun, gecmis, stok_yok),
         "baglam": baglam(db, urun, gecmis),

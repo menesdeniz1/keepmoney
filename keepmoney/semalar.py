@@ -155,6 +155,21 @@ class KaynakYaniti(BaseModel):
     ikinci_fark_yuzde: float | None = None
     tek_satici_notu: bool = False
 
+    # F7 — kural sağlığı (hesap `servisler/urun.py::kaynak_sagligi`). `guven`
+    # yalnızca durum OK/BEKLEMEDE iken dolu; `onaylanabilir` = işaretli
+    # (okuma yöntemi düştü ya da ürün değişmiş olabilir), `saglik-onayla`
+    # ucu kaldırır. Arayüz yeniden hesaplamaz.
+    guven: str | None = None
+    guven_metni: str | None = None
+    guven_zayif: bool = False
+    guven_dustu: bool = False
+    guven_referans: str | None = None
+    urun_degismis_olabilir: bool = False
+    baslik_referans: str | None = None
+    son_baslik: str | None = None
+    onaylanabilir: bool = False
+    saglik_notu: str | None = None
+
 
 class KaynakOnerisi(BaseModel):
     """Toplayıcı aramasından çıkan aday. HİÇBİR ŞEYE YAZILMAZ.
@@ -246,6 +261,8 @@ class UrunDetay(UrunOzet):
     # — istemci fazladan bir "mağazalara ayır" düğmesi göstermemeli (B3).
     seriler: list[KaynakSerisi] = []
     baglam: BaglamYaniti | None = None
+    # F7 — fiyatı veren kaynağın sağlık cümlesi (`urun_svc.urun_saglik_notu`).
+    saglik_notu: str | None = None
 
 
 # ─────────────────────────── İzleme ───────────────────────────

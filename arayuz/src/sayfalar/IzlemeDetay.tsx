@@ -78,6 +78,15 @@ export default function IzlemeDetay() {
         <div className="text-right">
           <div className="font-mono text-2xl font-bold">{tl(urun.guncel_fiyat)}</div>
           <FiyatYasi urun={urun} className="block" />
+          {/* F7 — fiyatı veren kaynağın sağlık cümlesi (sunucuda). */}
+          {urun.saglik_notu && (
+            <p
+              data-testid="saglik-notu"
+              className="mt-1 max-w-xs text-xs text-amber-700 dark:text-amber-400"
+            >
+              ⚠️ {urun.saglik_notu}
+            </p>
+          )}
           {izleme.hedef_fiyat != null && (
             <div className="text-xs text-slate-500">
               hedefin: {tl(izleme.hedef_fiyat)}

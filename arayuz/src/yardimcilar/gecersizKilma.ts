@@ -52,3 +52,9 @@ export function izlemeSilAnahtarlari(): SorguAnahtari[] {
 export function kaynakEkleAnahtarlari(id: number): SorguAnahtari[] {
   return [anahtar.izleme(id), anahtar.izlemeler, anahtar.firsatlar]
 }
+
+// F7 — işaret yalnızca detay sayfasında gösteriliyor; fiyat ve liste
+// değişmez.
+export function kaynakSaglikOnaylaAnahtarlari(id: number): SorguAnahtari[] {
+  return [anahtar.izleme(id)]
+}

@@ -11,6 +11,8 @@ Temel ilke: YANLIŞ ALARM, KAÇIRILMIŞ FIRSATTAN PAHALIDIR. Kullanıcı bir kez
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, field
 
 
@@ -248,3 +250,147 @@ def en_iyi_kaynak(okumalar: list[KaynakOkumasi]) -> KaynakOkumasi | None:
     if fiyatlilar:
         return min(fiyatlilar, key=lambda o: o.fiyat)
     return adaylar[0]
+
+
+# ─────────────────────────── Kural sağlığı (F7) ───────────────────────────
+#
+# Site sayfasını değiştirince fiyat çoğu zaman tümden kaybolmaz: JSON-LD
+# gider, kural seçicisi ya da sayfa metni (regex) aynı sayıyı bulmaya devam
+# eder — ama artık daha zayıf bir yöntemle. Ya da link başka bir ürüne
+# yönlenir (varyant, kaldırılmış ilan) ve fiyat koruma katmanından geçecek
+# kadar yakındır. İkisi de SESSİZ hatadır. Buradaki kurallar yalnızca
+# İŞARET üretir: okuma reddedilmez, uyarı bastırılmaz, yeni uyarı yok.
+#
+# EŞİKLER ÖLÇÜLMEMİŞ BAŞLANGIÇ DEĞERLERİDİR: gerçek başlık çiftleri ve
+# kaynak başına okuma yöntemi geçmişi yoktu.
+
+GUVEN_SIRASI = {"regex": 0, "meta": 1, "secici": 2, "json-ld": 3}
+GUVEN_DUSUS_ESIGI = 2          # referansın altında art arda bu kadar okuma
+BASLIK_DEGISIM_ESIGI = 2       # referanstan belirgin farklı art arda okuma
+BASLIK_ORTAK_ESIK = 0.5        # ortak belirteç oranı bunun altındaysa farklı
+BASLIK_EN_AZ_BELIRTEC = 2      # altında karar yok
+BASLIK_ORTUSME_EN_AZ = 3       # bu ve üstünde örtüşme katsayısı, altında Jaccard
+BASLIK_AZAMI_UZUNLUK = 120     # ayikla._baslik_temizle ile aynı (testle bağlı)
+
+
+def guven_izle(referans: str | None, onceki: str | None, yeni: str | None,
+               dusuk_seri: int) -> tuple[str | None, int]:
+    """Okuma yöntemi referansını ve "referansın altında" serisini günceller.
+
+    - Yöntemsiz okuma ("yok"/None) durumu değiştirmez.
+    - İlk yöntemli okuma referansı kurar.
+    - Referanstan zayıf okuma seriyi artırır; referans KENDİLİĞİNDEN ALÇALMAZ
+      (yalnızca elle onayla).
+    - Referans seviyesi ya da üstü seriyi sıfırlar; art arda iki daha güçlü
+      okuma (`onceki == yeni`) referansı yükseltir — tek turluk iyileşme
+      dalgalanma olabilir.
+    """
+    if yeni not in GUVEN_SIRASI:
+        return referans, dusuk_seri
+    if referans not in GUVEN_SIRASI:
+        return yeni, 0
+    if GUVEN_SIRASI[yeni] < GUVEN_SIRASI[referans]:
+        return referans, dusuk_seri + 1
+    if GUVEN_SIRASI[yeni] > GUVEN_SIRASI[referans] and onceki == yeni:
+        return yeni, 0
+    return referans, 0
+
+
+def guven_dustu_mu(referans: str | None, guncel: str | None,
+                   dusuk_seri: int) -> bool:
+    """Okuma yöntemi referansın altına düştü ve en az `GUVEN_DUSUS_ESIGI`
+    okumadır orada mı?"""
+    if referans not in GUVEN_SIRASI or guncel not in GUVEN_SIRASI:
+        return False
+    return (GUVEN_SIRASI[guncel] < GUVEN_SIRASI[referans]
+            and dusuk_seri >= GUVEN_DUSUS_ESIGI)
+
+
+_KATLAMA = str.maketrans({"İ": "i", "I": "i", "ı": "i", "₺": " tl "})
+_BASLIK_GURULTU = [
+    re.compile(r"\d[\d.,]*\s*(tl|try)\b"),                       # fiyat
+    re.compile(r"%\s*\d+|\d+\s*%"),                              # yüzde
+    re.compile(r"\b\d+\s*(taksit|ay|adet|satici|magaza|teklif|yorum|"
+               r"degerlendirme|soru|urun|kisi)\w*"),             # sayaç
+    re.compile(r"\(\s*\d+\s*\)"),                                # (34)
+    re.compile(r"\bson\s+\d+\b"),
+    re.compile(r"\b\d+\s*yil\b"),
+]
+_HARF_RAKAM_SINIRI = re.compile(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])")
+_BASLIK_DURAK = frozenset({
+    "ve", "ile", "icin", "the", "and", "for", "with", "ya", "da", "de", "bir",
+    "kampanya", "kampanyali", "indirim", "indirimli", "firsat", "firsati",
+    "kargo", "ucretsiz", "bedava", "hizli", "ayni", "gun", "stokta", "stok",
+    "yok", "tukendi", "son", "adet", "yeni", "orijinal", "resmi", "distributor",
+    "garanti", "garantili", "fiyat", "fiyati", "fiyatlari", "ozellikleri",
+    "ozellik", "yorum", "yorumlari", "inceleme", "satin", "al", "en", "ucuz",
+    "ucuzu", "karsilastir", "karsilastirma", "modelleri", "teklif", "satici",
+    "magaza", "tl", "try",
+})
+
+
+def baslik_belirtecleri(baslik: str | None) -> frozenset[str]:
+    """Başlığın karşılaştırılabilir belirteçleri.
+
+    Büyük/küçük harf, Türkçe karakter, fiyat, yüzde, sayaç ("23 satıcı",
+    "(34 yorum)"), kampanya sözcükleri ve sözcük sırası farkı yok sayılır.
+    Rakamlar tek başına da KALIR: "4070" → "4060" varyant değişimidir.
+    `BASLIK_AZAMI_UZUNLUK`a ulaşmış başlığın son sözcüğü atılır: kırpılmış
+    olabilir ("512" → "51")."""
+    if not baslik:
+        return frozenset()
+    baslik = baslik.strip()
+    if len(baslik) >= BASLIK_AZAMI_UZUNLUK and " " in baslik:
+        baslik = baslik.rsplit(" ", 1)[0]
+    metin = unicodedata.normalize("NFKD", baslik.translate(_KATLAMA))
+    metin = "".join(c for c in metin if not unicodedata.combining(c)).lower()
+    for kalip in _BASLIK_GURULTU:
+        metin = kalip.sub(" ", metin)
+    metin = re.sub(r"[^a-z0-9]", " ", metin)
+    metin = _HARF_RAKAM_SINIRI.sub(" ", metin)
+    sonuc = set()
+    for b in metin.split():
+        if b.isdigit():
+            b = b.lstrip("0") or "0"
+        elif len(b) == 1:
+            continue
+        if b not in _BASLIK_DURAK:
+            sonuc.add(b)
+    return frozenset(sonuc)
+
+
+def baslik_degisti_mi(referans: str | None, yeni: str | None) -> bool:
+    """İki başlık belirgin farklı ürünü mü anlatıyor?
+
+    Ortak belirteç oranı `BASLIK_ORTAK_ESIK`ın altındaysa ya da İKİ YÖNDE de
+    farklı rakam belirteci varsa (128 GB → 256 GB) evet. Başlığın eki düşerse
+    örtüşme katsayısı (kesişim / küçük küme) bunu yutar. Taraflardan birinde
+    `BASLIK_EN_AZ_BELIRTEC`ten az belirteç varsa karar yok (False)."""
+    r, y = baslik_belirtecleri(referans), baslik_belirtecleri(yeni)
+    kucuk = min(len(r), len(y))
+    if kucuk < BASLIK_EN_AZ_BELIRTEC:
+        return False
+    ortak = len(r & y)
+    oran = ortak / kucuk if kucuk >= BASLIK_ORTUSME_EN_AZ else ortak / len(r | y)
+    rd = {b for b in r if b.isdigit()}
+    yd = {b for b in y if b.isdigit()}
+    return oran < BASLIK_ORTAK_ESIK or bool(rd - yd and yd - rd)
+
+
+def baslik_izle(referans: str | None, yeni: str | None,
+                farkli_seri: int) -> tuple[str | None, int]:
+    """Başlık referansını ve "referanstan farklı" serisini günceller.
+    Referans KENDİLİĞİNDEN KAYMAZ: küçük adımlarla değişen başlık da
+    referansa göre ölçülür. Benzer başlığa dönmek seriyi sıfırlar."""
+    if not yeni:
+        return referans, farkli_seri
+    if not referans:
+        return yeni, 0
+    if baslik_degisti_mi(referans, yeni):
+        return referans, farkli_seri + 1
+    return referans, 0
+
+
+def urun_degismis_olabilir(farkli_seri: int) -> bool:
+    """Başlık art arda `BASLIK_DEGISIM_ESIGI` okumadır referanstan farklı mı?"""
+    return farkli_seri >= BASLIK_DEGISIM_ESIGI

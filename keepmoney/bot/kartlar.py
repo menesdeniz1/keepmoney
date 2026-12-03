@@ -197,6 +197,14 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     bayat_gun = getattr(u, "fiyat_bayat_gun", None)
     if bayat_gun is not None:
         satirlar.append(f"🕰 {bayat_gun} gün önceki fiyat")
+    # F7 — fiyatı veren kaynağın sağlığı; kural ve cümle serviste. İşaret
+    # varsa yalnızca uyarı notu, yoksa okuma yöntemi. Cümle kazınmış başlık
+    # ve host içerebilir: kaçışlı.
+    from ..servisler import urun as urun_svc
+    if not_ := urun_svc.urun_saglik_notu(u):
+        satirlar.append(f"⚠️ {_govde(not_)}")
+    elif m := urun_svc.urun_guven_metni(u):
+        satirlar.append(f"🔎 Fiyat okuma: {m}")
     if izleme.hedef_fiyat:
         # F3 — karar serviste; eski fiyatla "HEDEFTE" denmez, nedeni yazılır.
         # Fiyatı bilinmeyen üründe yalnızca hedef yazılır.
