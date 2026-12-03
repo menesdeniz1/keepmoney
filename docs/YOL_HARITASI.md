@@ -359,10 +359,11 @@ ve `yigin` sahibinin kullanmadığı yığını sınıyor. Tam yerel koşu ~6 da
 **Dosyalar:** `.github/workflows/ci.yml` · `.github/dependabot.yml` ·
 `CLAUDE.md` · dal koruma ayarı
 
-**Bitti ölçütü:** [x] bir PR'da 5 iş koşuyor ve birleşebiliyor · [x] `main`'e
-push'ta 8 iş koşuyor · [ ] hızlı koşu komutu 2 dakikanın altında — **açık:**
-3 Aralık 2026 ölçümü 2 dk 28 sn (1459 test; 39 saniyelik tek test
-düzeltilmeden önce 3 dk 07 sn). Kalan süre tek bir teste değil pakete yayılı.
+**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] bir PR'da 5 iş koşuyor ve
+birleşebiliyor · [x] `main`'e push'ta 8 iş koşuyor · [x] hızlı koşu komutu
+2 dakikanın altında: 1461 test 51 sn. Önce 3 dk 07 sn idi; 39 saniyelik tek
+test düzeltilince 2 dk 28 sn, testlerde bcrypt maliyeti 4'e indirilince 51 sn
+(sahibinin onayıyla; üretim maliyeti değişmedi, ayrı testle korunuyor).
 
 #### C3 — Belgeleri gerçeğe çek *(K)* · soru 4
 
