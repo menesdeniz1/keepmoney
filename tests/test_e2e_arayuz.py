@@ -79,6 +79,9 @@ def sunucu(tmp_path_factory):
         # Testte gerçek Telegram/SMTP yok; uçların dürüst hata vermesi
         # de doğrulanan davranışın parçası.
         "KEEPMONEY_TELEGRAM_BOT_TOKEN": "",
+        # SMTP açıkça KAPALI: kabukta ya da `.env`de tanımlı bir sunucu,
+        # "e-posta gönderimi kapalı" görünümünü sınayan testleri değiştirmesin.
+        "KEEPMONEY_SMTP_SUNUCU": "",
         # Her test KENDİ hesabını açıyor ve hepsi 127.0.0.1'den geliyor.
         # Üretim limiti (saatte 5 kayıt/IP) burada testleri kilitler.
         # SINIR KAPATILMIYOR, yalnızca bu koşum için genişletiliyor —
@@ -1242,12 +1245,17 @@ def test_uyaridan_takipten_cikar_onay_ister(sayfa, sunucu):
 
 # ── Ayarlar ve hesap ─────────────────────────────────────────────
 
-def test_ayarlar_dogrulama_uyarisi_gosterir(sayfa, sunucu):
+def test_ayarlar_smtp_yokken_dogrulama_uyarisi_gizli(sayfa, sunucu):
+    """Bu sunucuda SMTP yok: e-posta doğrulanamaz, yani "doğrulanmadı"
+    uyarısı çözülemez. Çözülemeyen uyarı ve işe yaramayan düğme gösterilmez;
+    sayfanın geri kalanı yerinde. (SMTP'li görünüm vitest'te sınanıyor.)"""
     eposta = _kayit_ol(sayfa, sunucu)
     sayfa.goto(f"{sunucu}/ayarlar", wait_until="networkidle")
     assert eposta in sayfa.content()
-    assert "doğrulanmadı" in sayfa.content()
     assert "Hesabı sil" in sayfa.content()
+    assert "doğrulanmadı" not in sayfa.content()
+    expect(sayfa.get_by_role(
+        "button", name="Doğrulama bağlantısını yeniden gönder")).to_have_count(0)
 
 
 def test_telegram_yapilandirilmamissa_durust_hata(sayfa, sunucu):
