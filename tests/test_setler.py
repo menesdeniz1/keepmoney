@@ -286,6 +286,25 @@ def test_fiyat_yasi_eski_fiyatta_dolu_bugun_okunanda_none(db):
     assert r["fiyat_ts"] is not None
 
 
+def test_kilitli_uyede_fiyat_yasi_yok(db):
+    """Kilitli üyede gösterilen fiyat sabitlenmiş fiyattır, okuma değil:
+    ürünün fiyatı bayat olsa da "N gün önceki fiyat" ona iliştirilmez."""
+    u = kullanici(db)
+    simdi = utc_simdi()
+    kilitli = uye_kur(db, u, fiyat=8000, son_kontrol=simdi, kilitli=True,
+                      kilitli_fiyat=7000)
+    k = db.query(Source).filter(Source.product_id == kilitli.product_id).one()
+    db.add(PriceReading(product_id=kilitli.product_id, source_id=k.id,
+                        fiyat=8000, ts=simdi - timedelta(days=5)))
+    s = set_kur(db, u, [kilitli])
+
+    r = satir(tablo(db, u, s), kilitli.id)
+
+    assert r["fiyat"] == 7000
+    assert r["fiyat_bayat_gun"] is None
+    assert r["fiyat_ts"] is not None             # ürünün okuma zamanı durur
+
+
 # ─────────────────────────── sahiplik ───────────────────────────
 
 def test_baskasinin_seti_karsilastirilamaz(db):

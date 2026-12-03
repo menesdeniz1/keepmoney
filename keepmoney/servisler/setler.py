@@ -277,7 +277,10 @@ def _karsilastirma_satiri(w: Watch) -> dict:
     satir.update(_pazar_alanlari(urun))
     # `fiyat_yasini_isle` bu nitelikleri yazdı (bkz. `karsilastir`).
     satir["fiyat_ts"] = getattr(urun, "fiyat_ts", None)
-    satir["fiyat_bayat_gun"] = getattr(urun, "fiyat_bayat_gun", None)
+    # Kilitli üyede gösterilen fiyat kullanıcının sabitlediği fiyattır, bir
+    # okuma değil: "N gün önceki fiyat" ona iliştirilmez.
+    satir["fiyat_bayat_gun"] = (None if w.kilitli
+                                else getattr(urun, "fiyat_bayat_gun", None))
     return satir
 
 
