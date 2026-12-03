@@ -38,6 +38,38 @@ if any(y in _ADRES for y in _YASAK):
         "  set KEEPMONEY_VERITABANI_URL=            (Windows)\n"
         "  unset KEEPMONEY_VERITABANI_URL           (macOS/Linux)")
 
+# ── Parola özeti testlerde UCUZ ───────────────────────────────────
+#
+# Üretim bcrypt'i varsayılan maliyetle (12 tur, bu makinede ~0,2 sn) çalıştırır.
+# Testlerin çoğu kayıt + giriş yaptığı için hızlı koşunun üçte ikisi buna
+# gidiyordu (ölçüldü: 1459 test 149 sn → 50 sn). Testlerde maliyet 4'e iner.
+#
+# ÜRETİM KODU DEĞİŞMEZ: `guvenlik.parola_hashle` hâlâ argümansız
+# `bcrypt.gensalt()` çağırır; burada yalnızca o çağrının varsayılanı değişir.
+# Açık `rounds` veren çağrı olduğu gibi geçer.
+#
+# Bu satırlar uygulama modülleri içe aktarılmadan ÖNCE durmalı:
+# `servisler/kullanici.py` sahte hash'i yüklenirken BİR KEZ üretir ve gerçek
+# hash'lerle aynı maliyeti taşımak zorundadır (zamanlama ile hesap
+# numaralandırma koruması).
+#
+# Üretim maliyetinin düşmediğini asıl `gensalt` ile
+# `test_guvenlik_denetimi.py::test_uretimde_bcrypt_maliyeti_dusmedi` doğrular.
+import bcrypt
+
+BCRYPT_TEST_TURU = 4
+# conftest iki ayrı adla yüklenirse (ör. `tests.conftest` ve `conftest`) asıl
+# fonksiyon kaybolmasın: sarmalayıcı onu üstünde taşır.
+BCRYPT_ASIL_GENSALT = getattr(bcrypt.gensalt, "_asil", bcrypt.gensalt)
+
+
+def _ucuz_gensalt(rounds: int = BCRYPT_TEST_TURU, prefix: bytes = b"2b") -> bytes:
+    return BCRYPT_ASIL_GENSALT(rounds=rounds, prefix=prefix)
+
+
+_ucuz_gensalt._asil = BCRYPT_ASIL_GENSALT
+bcrypt.gensalt = _ucuz_gensalt
+
 # ── Geliştiricinin `.env` dosyası TESTLERE KARIŞMAZ ───────────────
 #
 # `Ayarlar` normalde `.env` okur. O dosya CI'da YOKTUR ama geliştiricinin

@@ -679,6 +679,34 @@ def test_olmayan_kullanicida_da_parola_dogrulaniyor(db, monkeypatch):
         "kullanıcı yokken bcrypt çalışmadı — süre farkı hesabı ele veriyor")
 
 
+# conftest.py testlerde bcrypt maliyetini düşürür (hız). Aşağıdaki iki test o
+# kısayolun iki ucunu tutar: üretim maliyeti düşmedi, ve sahte hash gerçek
+# hash'lerle aynı maliyette kaldı (yoksa yukarıdaki süre eşitliği bozulur).
+
+def test_uretimde_bcrypt_maliyeti_dusmedi(monkeypatch):
+    import bcrypt
+
+    from keepmoney import guvenlik
+    from tests.conftest import BCRYPT_ASIL_GENSALT
+
+    monkeypatch.setattr(bcrypt, "gensalt", BCRYPT_ASIL_GENSALT)
+    h = guvenlik.parola_hashle("dogru-parola-123")
+
+    assert int(h.split("$")[2]) >= 12, "üretimde bcrypt maliyeti 12'nin altına indi"
+    assert guvenlik.parola_dogrula("dogru-parola-123", h)
+
+
+def test_testlerde_sahte_hash_gercek_hashle_ayni_maliyette():
+    from keepmoney import guvenlik
+    from tests.conftest import BCRYPT_TEST_TURU
+
+    gercek = guvenlik.parola_hashle("parola1234")
+
+    assert int(gercek.split("$")[2]) == BCRYPT_TEST_TURU
+    assert ksvc._SAHTE_HASH.split("$")[2] == gercek.split("$")[2], (
+        "sahte hash başka maliyette — conftest'teki sıra bozulmuş olabilir")
+
+
 # ══════════ 9. Hesap silme ucunda parola deneme freni yoktu ══════════
 #
 # ÖLÇÜLDÜ (düzeltmeden önce): oturumu ele geçiren biri `DELETE /api/auth/hesap`
