@@ -28,7 +28,8 @@ class Ayarlar(BaseSettings):
     ortam: Literal["gelistirme", "test", "uretim"] = "gelistirme"
 
     # ── Veritabanı ────────────────────────────────────────────────
-    veritabani_url: str = "sqlite:///./data/keepmoney.sqlite"
+    # repr=False: PostgreSQL adresi parola taşır (`postgresql+psycopg://k:PAROLA@h/db`).
+    veritabani_url: str = Field("sqlite:///./data/keepmoney.sqlite", repr=False)
 
     # Günlük otomatik yedeğin (keepmoney/yedek.py) İKİNCİ hedefi. Asıl kopya
     # her zaman veritabanının yanındaki `yedekler/` klasörüne yazılır; aynı
@@ -41,8 +42,12 @@ class Ayarlar(BaseSettings):
     # repoya sabit bir secret gömmektense her restart'ta oturum düşsün.
     # En az MIN_ANAHTAR_BAYT olmalı (RFC 7518 §3.2): kısa HMAC anahtarı
     # brute-force'a açıktır ve token sahteciliği demektir.
-    jwt_gizli_anahtar: str = ""
-    jwt_omur_dk: int = 60 * 24 * 7          # 7 gün
+    #
+    # SIR ALANLARI `repr=False`: `repr(Ayarlar())` (hata ayıklama çıktısı, istisna
+    # izi, log) değeri YAZMASIN. Tip `str` kalır — kullanım yerleri değişmez.
+    jwt_gizli_anahtar: str = Field("", repr=False)
+    # Alt sınırlar: 0 ve eksi bu alanlarda anlamsız (anında dolan token/çerez).
+    jwt_omur_dk: int = Field(60 * 24 * 7, ge=1)          # 7 gün
 
     # Literal, `str` DEĞİL. Serbest string olsaydı ortam değişkeninden
     # "none" verilebilirdi — imza doğrulamasının tümden kapatılması, yani
@@ -62,21 +67,22 @@ class Ayarlar(BaseSettings):
     # bırakmak "parolamı unuttum" akışının sessizce çalışmaması demektir —
     # açılışta uyarılır.
     smtp_sunucu: str = ""
-    smtp_port: int = 587                 # 465 → doğrudan SSL, diğerleri STARTTLS
+    smtp_port: int = Field(587, ge=1, le=65535)   # 465 → doğrudan SSL, diğerleri STARTTLS
     smtp_kullanici: str = ""
-    smtp_parola: str = ""
+    smtp_parola: str = Field("", repr=False)
     eposta_gonderen: str = "KeepMoney <noreply@keepmoney.com>"
 
     # Kullanıcıya gönderilen bağlantıların tabanı (arayüzün adresi).
     site_adresi: str = "http://localhost:5173"
 
     # Tek kullanımlık bağlantı ömürleri.
-    parola_sifirlama_omru_dk: int = 30   # kısa: e-posta kutusu ele geçebilir
-    eposta_dogrulama_omru_saat: int = 48
+    # kısa: e-posta kutusu ele geçebilir
+    parola_sifirlama_omru_dk: int = Field(30, ge=1)
+    eposta_dogrulama_omru_saat: int = Field(48, ge=1)
 
     # ── Telegram ──────────────────────────────────────────────────
-    telegram_bot_token: str | None = None
-    telegram_baglama_omru_dk: int = 10      # deep-link token ömrü
+    telegram_bot_token: str | None = Field(None, repr=False)
+    telegram_baglama_omru_dk: int = Field(10, ge=1)      # deep-link token ömrü
 
     # Botun @kullanıcı adı (baştaki @ olmadan). Deep-link BUNA göre kurulur:
     # `https://t.me/<ad>?start=<token>`. Sabit yazılıydı ("KeepMoneyBot") —
@@ -116,10 +122,11 @@ class Ayarlar(BaseSettings):
     # istatistikleri herkese açıktı (ÖLÇÜLDÜ: kimliksiz 200).
     # Tanımlıysa `Authorization: Bearer <token>` zorunlu olur.
     # Üretimde BOŞ bırakılırsa uç KAPANIR (404) — açık bırakmaktansa.
-    metrik_tokeni: str = ""
+    metrik_tokeni: str = Field("", repr=False)
 
     # ── Kota (ücretsiz katman) ────────────────────────────────────
-    kullanici_basina_izleme_limiti: int = 30
+    # 0 serbest: hiç izleme eklenemez (servisler/izleme.py `mevcut >= limit`).
+    kullanici_basina_izleme_limiti: int = Field(30, ge=0)
 
     # ── Hız sınırları ─────────────────────────────────────────────
     # Sabit yazılıydı. Yapılandırılabilir olmalı çünkü doğru değer dağıtıma
@@ -127,12 +134,14 @@ class Ayarlar(BaseSettings):
     # düşük, halka açık bir kayıt sayfasında ise yüksek olabilir. Ayrıca
     # uçtan uca testler gerçek sunucuya karşı birden çok hesap açıyor.
     # Varsayılanlar üretim için makul değerler; SINIRIN KENDİSİ kapanmaz.
-    giris_limiti: int = 8                # başarısız deneme / pencere
-    giris_penceresi_sn: int = 300
-    kayit_limiti: int = 5                # IP başına hesap açma / pencere
-    kayit_penceresi_sn: int = 3600
-    sifirlama_limiti: int = 5            # parola sıfırlama isteği / pencere
-    sifirlama_penceresi_sn: int = 3600
+    # Alt sınır 1: 0 "sınır kapalı" DEĞİL — `HizSinirlayici` ilk kayıttan sonra
+    # herkesi kilitler (`len(kuyruk) >= 0`); pencere 0 ise sayaç hiç tutmaz.
+    giris_limiti: int = Field(8, ge=1)           # başarısız deneme / pencere
+    giris_penceresi_sn: int = Field(300, ge=1)
+    kayit_limiti: int = Field(5, ge=1)           # IP başına hesap açma / pencere
+    kayit_penceresi_sn: int = Field(3600, ge=1)
+    sifirlama_limiti: int = Field(5, ge=1)       # parola sıfırlama isteği / pencere
+    sifirlama_penceresi_sn: int = Field(3600, ge=1)
 
     # ── Tarama ────────────────────────────────────────────────────
     # Playwright'ın kendi indirdiği tarayıcı yerine SİSTEM chromium'unu
@@ -146,7 +155,7 @@ class Ayarlar(BaseSettings):
     # Tarayıcı süreci ölçümlerini KENDİ ucundan yayınlar; API'nin /metrics'i
     # onları göremez (ayrı süreç = ayrı kayıt defteri, bkz. olcumler.py).
     # 0 = kapalı.
-    tarayici_metrik_portu: int = 9100
+    tarayici_metrik_portu: int = Field(9100, ge=0, le=65535)
 
     @field_validator("cors_kaynaklari", "guvenilen_vekiller", mode="before")
     @classmethod

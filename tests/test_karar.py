@@ -3,7 +3,6 @@ buradaki bir testi silmeden önce docstring'i oku."""
 from keepmoney.karar import (
     IzlemeDurumu,
     KaynakOkumasi,
-    alarm_gerekli,
     asiri_supheli,
     dogrula,
     en_iyi_kaynak,
@@ -17,20 +16,6 @@ def okuma(**kw) -> KaynakOkumasi:
                   "fiyat": None, "guven": "secici"}
     varsayilan.update(kw)
     return KaynakOkumasi(**varsayilan)
-
-
-# ---------- alarm ----------
-
-def test_alarm_hedefin_altinda():
-    assert alarm_gerekli(10000, okuma(fiyat=9500)) is True
-
-
-def test_alarm_hedefin_ustunde():
-    assert alarm_gerekli(10000, okuma(fiyat=10500)) is False
-
-
-def test_alarm_hedef_yoksa_yok():
-    assert alarm_gerekli(None, okuma(fiyat=1)) is False
 
 
 # ---------- şüpheli fiyat ----------

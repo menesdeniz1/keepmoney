@@ -15,11 +15,14 @@ KURALLAR
     koşan testler böylece kendi geçici klasörlerine yazar.
   • Ad: `<veritabanı adı>-YYYY-AA-GG.sqlite` (gerçek kurulumda
     `keepmoney-YYYY-AA-GG.sqlite`) — Türkiye günü (zaman.py, K10).
-  • Kopya `sqlite3` yedek API'siyle, salt-okur kaynaktan; önce `.tmp`e yazılır,
+  • Kopya `sqlite3` yedek API'siyle, salt-okur kaynaktan; önce ÇAĞRIYA ÖZGÜ
+    bir `.tmp`e yazılır (eşzamanlı iki çağrı aynı dosyayı ezmesin),
     `PRAGMA integrity_check` "ok" değilse SİLİNİR (MİMARİ K39: doğrulanmayan
-    yedek yedek değildir).
+    yedek yedek değildir). Çökmeden kalan eski `.tmp`ler bir sonraki yedekte
+    temizlenir.
   • Döndürme: yalnızca bu veritabanının ad kalıbına uyan dosyalardan en
-    yeni 7'si kalır. Kalıba uymayan dosyaya (elle alınmış yedekler) DOKUNULMAZ.
+    yeni 7'si kalır — ek yedek dizininde de. Kalıba uymayan dosyaya (elle
+    alınmış yedekler) DOKUNULMAZ.
   • `gunluk_yedek` ASLA istisna fırlatmaz: yedek, asıl komutu engellememeli.
 """
 from __future__ import annotations
@@ -32,6 +35,7 @@ import shutil
 import sqlite3
 import sys
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -47,6 +51,9 @@ KOPYA_ZAMAN_ASIMI_SN = 15
 # Kaynak bağlantının tek bir kilit denemesinde bekleyeceği süre (busy_timeout).
 _KAYNAK_KILIT_BEKLEME_SN = 1.0
 _SQLITE_DONE = getattr(sqlite3, "SQLITE_DONE", 101)
+# Çökmüş bir yedekten kalan geçici dosya bu süreden sonra artık sayılır; daha
+# yenisine başka bir süreç yazıyor olabilir, dokunulmaz.
+_ESKI_GECICI_SN = 3600
 
 Durum = Literal["alindi", "vardi", "atlandi", "hata"]
 
@@ -81,6 +88,33 @@ def _ad_kalibi(stem: str) -> re.Pattern[str]:
     return re.compile(re.escape(stem) + r"-(\d{4}-\d{2}-\d{2})\.sqlite")
 
 
+def _gecici_kalibi(stem: str) -> re.Pattern[str]:
+    # `<ad>-YYYY-AA-GG.sqlite[.<benzersiz>].tmp` — `_gecici_yol`un ürettikleri
+    # (ve eski sürümün ortak `.tmp`si).
+    return re.compile(re.escape(stem)
+                      + r"-\d{4}-\d{2}-\d{2}\.sqlite(?:\.[\w-]+)?\.tmp")
+
+
+def _gecici_yol(hedef: Path) -> Path:
+    """Çağrıya özgü geçici ad: eşzamanlı iki yedek aynı `.tmp`yi ezmesin.
+    Aynı klasörde kalır ki `os.replace` atomik olsun."""
+    return hedef.with_name(f"{hedef.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
+
+
+def _eski_gecicileri_sil(klasor: Path, stem: str) -> None:
+    """Çökmeden kalmış eski geçici dosyaları siler; en iyi çaba."""
+    if not klasor.is_dir():
+        return
+    kalip = _gecici_kalibi(stem)
+    sinir = time.time() - _ESKI_GECICI_SN
+    for yol in klasor.iterdir():
+        if not kalip.fullmatch(yol.name):
+            continue
+        with contextlib.suppress(OSError):
+            if yol.is_file() and yol.stat().st_mtime < sinir:
+                yol.unlink()
+
+
 def _veritabani_dosyasi(url) -> Path:
     """URL'den SQLite dosya yolu; dosya tabanlı SQLite değilse `_Atla`."""
     from sqlalchemy.engine import make_url
@@ -107,10 +141,13 @@ def _yedek_klasoru(vt: Path) -> Path:
 
 def _yedekler(vt: Path) -> list[tuple[date, Path]]:
     """Bu veritabanının ad kalıbına TAM uyan yedekleri — eskiden yeniye."""
-    klasor = _yedek_klasoru(vt)
+    return _klasordeki_yedekler(_yedek_klasoru(vt), vt.stem)
+
+
+def _klasordeki_yedekler(klasor: Path, stem: str) -> list[tuple[date, Path]]:
     if not klasor.is_dir():
         return []
-    kalip = _ad_kalibi(vt.stem)
+    kalip = _ad_kalibi(stem)
     bulunan = []
     for yol in klasor.iterdir():
         m = kalip.fullmatch(yol.name)
@@ -177,8 +214,14 @@ def _kopyala(kaynak: Path, hedef: Path) -> None:
 def _dondur(vt: Path) -> list[str]:
     """Bu veritabanının en yeni SAKLANAN_YEDEK dışındaki yedeklerini siler;
     silinemeyenleri döner. Başka veritabanının yedeklerine dokunmaz."""
+    return _klasoru_dondur(_yedek_klasoru(vt), vt.stem)
+
+
+def _klasoru_dondur(klasor: Path, stem: str) -> list[str]:
+    """`_dondur`un klasör sürümü: ana dizin ve ek dizin AYNI politikayı
+    kullanır (ek dizin eskiden hiç budanmıyor, sınırsız büyüyordu)."""
     sorunlar = []
-    yedekler = _yedekler(vt)
+    yedekler = _klasordeki_yedekler(klasor, stem)
     for _, yol in yedekler[:-SAKLANAN_YEDEK]:
         try:
             yol.unlink()
@@ -187,15 +230,19 @@ def _dondur(vt: Path) -> list[str]:
     return sorunlar
 
 
-def _ek_kopya(dosya: Path, ek_dizin: str) -> None:
+def _ek_kopya(dosya: Path, ek_dizin: str, stem: str) -> list[str]:
+    """Yedeği ek dizine kopyalar, ek dizini ana dizindeki politikayla budar.
+    Budama notlarını döner (kopya başarısızsa istisna fırlar, budanmaz)."""
     hedef_klasor = Path(ek_dizin)
     hedef_klasor.mkdir(parents=True, exist_ok=True)
-    gecici = hedef_klasor / (dosya.name + ".tmp")
+    gecici = _gecici_yol(hedef_klasor / dosya.name)
     try:
         shutil.copy2(dosya, gecici)
         os.replace(gecici, hedef_klasor / dosya.name)
     finally:
         gecici.unlink(missing_ok=True)
+    _eski_gecicileri_sil(hedef_klasor, stem)
+    return [f"ek dizin: {n}" for n in _klasoru_dondur(hedef_klasor, stem)]
 
 
 def gunluk_yedek(url=None, *, bugun: date | None = None,
@@ -217,13 +264,22 @@ def gunluk_yedek(url=None, *, bugun: date | None = None,
             return YedekSonucu("vardi", yol=hedef)
 
         klasor.mkdir(parents=True, exist_ok=True)
-        gecici = hedef.with_name(hedef.name + ".tmp")
-        gecici.unlink(missing_ok=True)          # yarıda kalmış eski deneme
+        gecici = _gecici_yol(hedef)             # çağrıya özgü: yarışta çakışmaz
+        _eski_gecicileri_sil(klasor, vt.stem)   # çökmüş eski denemelerin artığı
         _kopyala(vt, gecici)
         denetim = _butunluk_denetimi(gecici)
         if denetim != "ok":
             return YedekSonucu("hata", sebep=f"bütünlük denetimi başarısız: {denetim}")
-        os.replace(gecici, hedef)
+        try:
+            os.replace(gecici, hedef)
+        except OSError:
+            # Eşzamanlı başka bir çağrı yedeği bizden önce yerine koymuş olabilir;
+            # Windows'ta aynı hedefe iki `replace` birbirini reddedebilir
+            # (PermissionError). Hedef varsa iş görülmüştür: geçici dosya
+            # `finally`de silinir.
+            if hedef.is_file():
+                return YedekSonucu("vardi", yol=hedef)
+            raise
         gecici = None
 
         notlar = _dondur(vt)
@@ -232,7 +288,7 @@ def gunluk_yedek(url=None, *, bugun: date | None = None,
             ek_dizin = ayarlar().yedek_ek_dizini
         if ek_dizin:
             try:
-                _ek_kopya(hedef, ek_dizin)
+                notlar += _ek_kopya(hedef, ek_dizin, vt.stem)
             except Exception as e:
                 notlar.append(f"ek dizine kopyalanamadı ({ek_dizin}): {e}")
         return YedekSonucu("alindi", yol=hedef, sebep="; ".join(notlar) or None)
