@@ -17,6 +17,7 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli detay <id> --json
 .venv\Scripts\python.exe -m keepmoney.cli firsatlar --json
 .venv\Scripts\python.exe -m keepmoney.cli setler --json
+.venv\Scripts\python.exe -m keepmoney.cli karsilastir <set_id> --json
 .venv\Scripts\python.exe -m keepmoney.cli uyarilar --okunmamis --json
 .venv\Scripts\python.exe -m keepmoney.cli ekle <url> --hedef <fiyat>
 .venv\Scripts\python.exe -m keepmoney.cli hedef <id> <fiyat|yok>

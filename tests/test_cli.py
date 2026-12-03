@@ -640,6 +640,178 @@ def test_set_komutlari_hatalari_anlasilir(fabrika, db, capsys, monkeypatch):
     assert len(jcalistir(fabrika, capsys, "setler")[1]) == 1
 
 
+# ── B2: karsilastir <set_id> ─────────────────────────────────────
+# Alanlar `set_svc.karsilastir`ta hesaplanır (bkz. tests/test_setler.py);
+# burada yalnızca biçim, sıra, hata yolu ve salt-okurluk sınanır.
+
+_aday_no = {"n": 0}
+
+
+def _aday(db, u, *, fiyat=None, ad=None, hedef=None, aktif=True, kilitli=False,
+          kilitli_fiyat=None, durum="OK", satici_sayisi=None, ikinci_fiyat=None,
+          okuma_gun_once=None) -> Watch:
+    from datetime import timedelta
+
+    from keepmoney.models import PriceReading
+    from keepmoney.zaman import utc_simdi
+
+    _aday_no["n"] += 1
+    n = _aday_no["n"]
+    simdi = utc_simdi()
+    p = Product(ad=ad or f"Monitör {n}", guncel_fiyat=fiyat, son_kontrol=simdi)
+    db.add(p)
+    db.flush()
+    k = Source(product_id=p.id, url=f"https://magaza.com/aday-{n}",
+               host="magaza.com", durum=durum, son_kontrol=simdi, son_fiyat=fiyat,
+               satici_sayisi=satici_sayisi, ikinci_fiyat=ikinci_fiyat)
+    db.add(k)
+    db.flush()
+    if okuma_gun_once is not None:
+        db.add(PriceReading(product_id=p.id, source_id=k.id, fiyat=fiyat,
+                            ts=simdi - timedelta(days=okuma_gun_once)))
+    w = Watch(user_id=u.id, product_id=p.id, hedef_fiyat=hedef, aktif=aktif,
+              kilitli=kilitli, kilitli_fiyat=kilitli_fiyat)
+    db.add(w)
+    db.flush()
+    return w
+
+
+def _uye_satirlari(out: str) -> list[str]:
+    return [s for s in out.splitlines() if s.startswith("#")]
+
+
+def test_karsilastir_metin_dokuz_uye_artan_fiyat(fabrika, db, capsys):
+    u = kullanici(db)
+    fiyatlar = [9100, 7400, 12500, 8800, 6900, 10400, 7500, 11000, 9900]
+    uyeler = [_aday(db, u, fiyat=f, ad=f"Aday {i}") for i, f in enumerate(fiyatlar)]
+    s = _set_kur(db, u, *uyeler, ad="Monitör adayları")
+    s.hedef_butce = 15000
+    db.commit()
+
+    kod, out, _ = calistir(fabrika, capsys, "karsilastir", str(s.id))
+
+    assert kod == 0
+    bas = out.splitlines()[0]
+    assert "Monitör adayları" in bas and "9 üye" in bas and "15.000,00 TL" in bas
+    satirlar = _uye_satirlari(out)
+    assert len(satirlar) == 9
+    fiyat_sirasi = sorted(range(9), key=lambda i: fiyatlar[i])
+    assert satirlar == [f"#{uyeler[i].id}  Aday {i}" for i in fiyat_sirasi]
+
+
+def test_karsilastir_ikinci_satici_pahali_ifadesi(fabrika, db, capsys):
+    u = kullanici(db)
+    w = _aday(db, u, fiyat=10000, satici_sayisi=4, ikinci_fiyat=11800)
+    esit = _aday(db, u, fiyat=9000, satici_sayisi=2, ikinci_fiyat=9000)
+    s = _set_kur(db, u, w, esit)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+
+    assert "4 satıcı, 2. satıcı %18 pahalı" in out
+    assert "2 satıcı" in out and out.count("pahalı") == 1   # fark 0: ifade yok
+
+
+def test_karsilastir_fiyatsiz_uye_sebebiyle_sonda(fabrika, db, capsys):
+    u = kullanici(db)
+    yok = _aday(db, u, fiyat=None, durum="STOKTA_YOK")
+    ucuz = _aday(db, u, fiyat=5000)
+    s = _set_kur(db, u, yok, ucuz)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+
+    assert [x.split()[0] for x in _uye_satirlari(out)] == [f"#{ucuz.id}", f"#{yok.id}"]
+    assert out.rstrip().splitlines()[-1].strip().startswith("stokta yok")
+
+
+def test_karsilastir_bayat_fiyat_metni(fabrika, db, capsys):
+    u = kullanici(db)
+    bayat = _aday(db, u, fiyat=8000, okuma_gun_once=5, ad="Bayat")
+    taze = _aday(db, u, fiyat=9000, okuma_gun_once=0, ad="Taze")
+    s = _set_kur(db, u, bayat, taze)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+    satirlar = out.splitlines()
+    bayat_detay = satirlar[satirlar.index(f"#{bayat.id}  Bayat") + 1]
+    taze_detay = satirlar[satirlar.index(f"#{taze.id}  Taze") + 1]
+
+    assert "gün önceki fiyat" in bayat_detay
+    assert "gün önceki fiyat" not in taze_detay
+
+
+def test_karsilastir_duraklatilmis_ve_kilitli_isaretleri(fabrika, db, capsys):
+    u = kullanici(db)
+    durak = _aday(db, u, fiyat=8000, aktif=False, ad="Durak")
+    kilit = _aday(db, u, fiyat=12000, kilitli=True, kilitli_fiyat=7000, ad="Kilit")
+    s = _set_kur(db, u, durak, kilit)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+
+    assert _uye_satirlari(out) == [f"#{kilit.id}  Kilit  (kilitli)",
+                                   f"#{durak.id}  Durak  (duraklatıldı)"]
+    assert "7.000,00 TL" in out
+
+
+def test_karsilastir_hedef_metinleri(fabrika, db, capsys):
+    u = kullanici(db)
+    ustte = _aday(db, u, fiyat=10000, hedef=9000)
+    altta = _aday(db, u, fiyat=8000, hedef=9000)
+    s = _set_kur(db, u, ustte, altta)
+
+    out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
+
+    assert "hedefe 1.000,00 TL (%11,1) var" in out
+    assert "hedef 9.000,00 TL, hedefte" in out
+
+
+def test_karsilastir_json_servis_alanlari_ve_tarihler(fabrika, db, capsys):
+    u = kullanici(db)
+    w = _aday(db, u, fiyat=10000, hedef=9000, satici_sayisi=4, ikinci_fiyat=11800,
+              okuma_gun_once=3)
+    s = _set_kur(db, u, w)
+
+    kod, veri = jcalistir(fabrika, capsys, "karsilastir", str(s.id))
+
+    assert kod == 0
+    assert set(veri) == {"id", "ad", "hedef_butce", "uye_sayisi", "uyeler"}
+    r = veri["uyeler"][0]
+    for alan in ("izleme_id", "urun_id", "fiyat", "toplama_girer", "kaynak_durumu",
+                 "fiyat_yok_sebebi", "satici_sayisi", "ikinci_fiyat",
+                 "ikinci_fark_yuzde", "hedefe_uzaklik_tl", "hedefe_uzaklik_yuzde",
+                 "fiyat_ts", "fiyat_bayat_gun", "son_kontrol"):
+        assert alan in r
+    assert r["ikinci_fark_yuzde"] == 18.0
+    assert isinstance(r["fiyat_ts"], str) and isinstance(r["son_kontrol"], str)
+    datetime.fromisoformat(r["fiyat_ts"])
+    datetime.fromisoformat(r["son_kontrol"])
+
+
+def test_karsilastir_baskasinin_ve_olmayan_set_ayni_hata(fabrika, db, capsys):
+    sahip = kullanici(db)
+    kullanici(db, "b@x.com")
+    s = _set_kur(db, sahip, _aday(db, sahip, fiyat=5000))
+
+    beklenen = jcalistir(fabrika, capsys, "set-ekle", "999", "1", "--eposta", "b@x.com")
+    assert beklenen[0] == 1
+    for sid in (str(s.id), "999"):
+        assert jcalistir(fabrika, capsys, "karsilastir", sid,
+                         "--eposta", "b@x.com") == beklenen
+    kod, out, err = calistir(fabrika, capsys, "karsilastir", str(s.id),
+                             "--eposta", "b@x.com")
+    assert kod == 1 and out == "" and err.startswith("Hata:")
+
+
+def test_karsilastir_salt_okur_yedek_almaz(fabrika, db, capsys, monkeypatch):
+    assert "karsilastir" not in cli.YAZAN_KOMUTLAR
+
+    def patlat(url):
+        raise AssertionError("salt-okur komut yedek almamalı")
+
+    monkeypatch.setattr(cli, "gunluk_yedek", patlat)
+    u = kullanici(db)
+    s = _set_kur(db, u, _aday(db, u, fiyat=5000))
+    assert calistir(fabrika, capsys, "karsilastir", str(s.id))[0] == 0
+
+
 # ── Otomatik günlük yedek ────────────────────────────────────────
 # Geçici DOSYA veritabanı: yedek onun yanındaki `yedekler/` klasörüne düşer.
 # Bellek içi veritabanıyla koşan yukarıdaki testlerde yedek `atlandi` olur;
