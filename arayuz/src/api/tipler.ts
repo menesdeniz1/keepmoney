@@ -221,6 +221,51 @@ export interface SetGecmisNoktasi {
   eksik: boolean
 }
 
+/**
+ * B3 — karşılaştırma tablosunun bir adayı (`GET /setler/{id}/karsilastir`).
+ * Alanların hepsi sunucuda hesaplanır (`servisler/setler.py::karsilastir`);
+ * arayüz yalnızca biçimler. `fiyat === null` iken `fiyat_yok_sebebi` kaynak
+ * durum kodudur (metni `yardimcilar/kaynakDurumu.ts`).
+ */
+export interface KarsilastirmaSatiri {
+  izleme_id: number
+  urun_id: number | null
+  ad: string
+  kategori: string | null
+  kilitli: boolean
+  aktif: boolean
+  fiyat: number | null
+  toplama_girer: boolean
+  satici: string | null
+  kaynak_durumu: string | null
+  fiyat_yok_sebebi: string | null
+  satici_sayisi: number | null
+  ikinci_fiyat: number | null
+  /** 2. satıcının en ucuza göre farkı (%, bir ondalık). */
+  ikinci_fark_yuzde: number | null
+  hedef_fiyat: number | null
+  /** fiyat − hedef; ≤ 0 ise hedefte. */
+  hedefe_uzaklik_tl: number | null
+  hedefe_uzaklik_yuzde: number | null
+  fiyat_ts: string | null
+  fiyat_bayat_gun: number | null
+  son_kontrol: string | null
+  puan: number | null
+  yorum_sayisi: number | null
+  sinyal: Sinyal | null
+  yuzdelik: number | null
+  gecmis_gun: number | null
+}
+
+/** B3 — `uyeler` sunucunun sırasıyla: fiyatlılar artan, fiyatsızlar sonda. */
+export interface SetKarsilastirma {
+  id: number
+  ad: string
+  hedef_butce: number | null
+  uye_sayisi: number
+  uyeler: KarsilastirmaSatiri[]
+}
+
 /** Toplu üyelik sonucu — KISMİ BAŞARI taşır: eklenenler ve sebepleriyle
  *  atlananlar. "Bir şeyler oldu" demek yerine hangi ürünün neden alınmadığı
  *  söylenir. */

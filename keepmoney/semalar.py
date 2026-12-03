@@ -401,6 +401,51 @@ class SetGecmisNoktasi(BaseModel):
     eksik: bool = False
 
 
+class KarsilastirmaSatiri(BaseModel):
+    """B3 — karşılaştırma tablosunun bir adayı.
+
+    Alanların TAMAMI `servisler/setler.py::karsilastir` çıktısıdır; burada
+    hiçbir şey hesaplanmaz. `fiyat` None ise `fiyat_yok_sebebi` kaynak durum
+    kodudur (arayüz metni `yardimcilar/kaynakDurumu.ts`), ürünü olmayan
+    üyede o da None olur.
+    """
+    izleme_id: int
+    urun_id: int | None = None
+    ad: str
+    kategori: str | None = None
+    kilitli: bool = False
+    aktif: bool = True
+    fiyat: float | None = None
+    toplama_girer: bool = False
+    satici: str | None = None
+    kaynak_durumu: str | None = None
+    fiyat_yok_sebebi: str | None = None
+    satici_sayisi: int | None = None
+    ikinci_fiyat: float | None = None
+    ikinci_fark_yuzde: float | None = None
+    hedef_fiyat: float | None = None
+    hedefe_uzaklik_tl: float | None = None
+    hedefe_uzaklik_yuzde: float | None = None
+    fiyat_ts: datetime | None = None
+    fiyat_bayat_gun: int | None = None
+    son_kontrol: datetime | None = None
+    puan: float | None = None
+    yorum_sayisi: int | None = None
+    sinyal: str | None = None
+    yuzdelik: int | None = None
+    gecmis_gun: int | None = None
+
+
+class KarsilastirmaYaniti(BaseModel):
+    """B3 — `GET /api/setler/{id}/karsilastir`. `uyeler` servisin sırasıyla
+    gelir: fiyatlılar artan fiyatla, fiyatsızlar sonda."""
+    id: int
+    ad: str
+    hedef_butce: float | None = None
+    uye_sayisi: int = 0
+    uyeler: list[KarsilastirmaSatiri] = Field(default_factory=list)
+
+
 # ─────────────────────────── Uyarı ───────────────────────────
 
 # BACKLOG G2: `?tur=` süzgeci — `Literal` olarak tiplemek FastAPI'ye

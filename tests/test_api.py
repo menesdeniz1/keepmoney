@@ -832,6 +832,78 @@ def test_set_gecmisi_baskasinin_seti_404(istemci, db):
                        headers=b2).status_code == 404
 
 
+# ─────────────────── set karşılaştırma tablosu (B3) ───────────────────
+
+def _karsilastirma_seti(istemci, db, b) -> int:
+    """Üç üyeli set: 2000 TL, 1000 TL ve fiyatı olmayan (sona düşmeli).
+    Eklenme sırası fiyat sırasından farklı: sıralamayı uç değil servis yapar."""
+    s = istemci.post("/api/setler", headers=b, json={"ad": "Adaylar"}).json()
+    for yol, fiyat in (("pahali", 2000), ("fiyatsiz", None), ("ucuz", 1000)):
+        i = istemci.post("/api/izlemeler", headers=b, json={
+            "url": f"https://magaza.com/{yol}", "set_idler": [s["id"]]}).json()["id"]
+        w = db.query(Watch).filter(Watch.id == i).one()
+        w.product.guncel_fiyat = fiyat
+        if fiyat == 1000:
+            w.hedef_fiyat = 1200
+            k = w.product.sources[0]
+            k.satici_sayisi, k.son_fiyat, k.ikinci_fiyat = 3, 1000, 1180
+    db.commit()
+    return s["id"]
+
+
+def test_set_karsilastir_servis_ciktisini_sirali_dondurur(istemci, db):
+    from fastapi.encoders import jsonable_encoder
+
+    from keepmoney.models import User
+    from keepmoney.servisler import setler as set_svc
+
+    b = kayit_ol(istemci)
+    set_id = _karsilastirma_seti(istemci, db, b)
+
+    y = istemci.get(f"/api/setler/{set_id}/karsilastir", headers=b)
+    assert y.status_code == 200
+    veri = y.json()
+
+    # Uç yeni kural yazmaz: yanıt servis çıktısının ta kendisi. Şema bir
+    # alanı düşürse ya da yeniden hesaplasa bu eşitlik bozulur.
+    db.expire_all()
+    k = db.query(User).one()
+    servis = set_svc.karsilastir(db, set_svc.getir(db, k, set_id))
+    assert veri == jsonable_encoder(servis)
+
+    fiyatlar = [r["fiyat"] for r in veri["uyeler"]]
+    assert fiyatlar == [1000, 2000, None]
+    assert veri["uye_sayisi"] == 3
+    fiyatsiz = veri["uyeler"][-1]
+    assert fiyatsiz["fiyat_yok_sebebi"] == "BEKLEMEDE"
+    ucuz = veri["uyeler"][0]
+    assert ucuz["satici_sayisi"] == 3
+    assert ucuz["ikinci_fark_yuzde"] == 18.0
+    assert ucuz["hedefe_uzaklik_tl"] == -200
+
+
+def test_set_karsilastir_baskasinin_seti_ve_olmayan_set_404(istemci, db):
+    """Öbür set uçlarıyla (`getir`, `gecmis`) aynı cevap: başkasının seti
+    ile olmayan set ayırt edilemez."""
+    b1 = kayit_ol(istemci, eposta="a@ornek.com")
+    b2 = kayit_ol(istemci, eposta="c@ornek.com")
+    set_id = _karsilastirma_seti(istemci, db, b1)
+
+    baskasi = istemci.get(f"/api/setler/{set_id}/karsilastir", headers=b2)
+    olmayan = istemci.get("/api/setler/99999/karsilastir", headers=b1)
+    getir_baskasi = istemci.get(f"/api/setler/{set_id}", headers=b2)
+    assert baskasi.status_code == olmayan.status_code == \
+        getir_baskasi.status_code == 404
+    assert baskasi.json() == olmayan.json()
+
+
+def test_set_karsilastir_oturumsuz_401(istemci, db):
+    b = kayit_ol(istemci)
+    set_id = _karsilastirma_seti(istemci, db, b)
+    istemci.cookies.clear()
+    assert istemci.get(f"/api/setler/{set_id}/karsilastir").status_code == 401
+
+
 def test_set_silinince_uyeler_silinmez(istemci, db):
     b = kayit_ol(istemci)
     s = istemci.post("/api/setler", headers=b, json={"ad": "Set"}).json()
