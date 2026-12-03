@@ -13,6 +13,9 @@ Gönderim başarısızsa bayrak çevrilmez → sonraki turda yeniden denenir.
 ÇOKLU WORKER: her uyarı göndermeden önce süreli bir kirayla SAHİPLENİLİR
 (`Alert.gonderim_kira_bitis`, `_sahiplen`) — iki süreç aynı uyarıyı iki kez
 göndermez. Ürün taramasındaki kirayla aynı desen (MIMARI K67).
+
+ERTELEME: `Alert.iletim_sonrasi` gelecekteyse (ör. sessiz saatte yazılmış
+uyarı) o an gelene kadar seçilmez; NULL ya da geçmişse hemen iletilir.
 """
 from __future__ import annotations
 
@@ -116,12 +119,19 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
     Kirası süren uyarı (başka süreç şu an gönderiyor) seçilmez; asıl kapı
     yine de `_sahiplen` — seçim ile sahiplenme arasında başka süreç
     uyarıyı alabilir.
+
+    Zamanı gelmemiş uyarı (`iletim_sonrasi > şimdi`) SORGUDA elenir, Python'da
+    değil: sorgu `created_at` sıralı ve `limit`li; seçilip atlansaydı eski
+    ertelenmiş uyarılar kuyruğun başını tıkayıp yenilerin önünü keserdi.
     """
+    simdi = utc_simdi()
     bekleyen = (
         db.query(Alert)
         .filter(Alert.telegram_gonderildi.is_(False),
                 Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
-                _kirasiz(utc_simdi()))
+                _kirasiz(simdi),
+                (Alert.iletim_sonrasi.is_(None))
+                | (Alert.iletim_sonrasi <= simdi))
         .order_by(Alert.created_at)
         .limit(limit)
         .all()
@@ -152,7 +162,8 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
             continue
 
         try:
-            basarili = await postaci.gonder(chat_id, uyari_mesaji(uyari))
+            basarili = await postaci.gonder(
+                chat_id, uyari_mesaji(uyari, simdi=utc_simdi()))
         except SonraDene as e:
             # Hız sınırı: bu uyarı da kalanlar da sonraki tura. Sayaç
             # ARTMAZ — uyarıda kusur yok; devam etmek yalnızca sınırı uzatır.
