@@ -16,7 +16,7 @@ from ..ayarlar import ayarlar
 from ..db import init_db
 from ..gunluk import kur as gunluk_kur
 from ..gunluk import log
-from .izleme import IstekKimligi, beklenmeyen_hata, dogrulama_hatasi
+from .izleme import HataYakalayici, IstekKimligi, beklenmeyen_hata, dogrulama_hatasi
 from .koruma import GuvenlikBasliklari
 from .olcum import OlcumAraKatmani
 from .rotalar import auth, disa_aktar, firsatlar, izlemeler, setler, sistem, uyarilar
@@ -60,6 +60,11 @@ def uygulama_olustur() -> FastAPI:
     # Sıra önemli — `add_middleware` ile eklenen SON katman EN DIŞTA çalışır.
     # İstek kimliği en dışta olmalı: güvenlik başlıkları ya da CORS
     # aşamasında oluşan bir hata bile kimlikli loglanabilsin.
+    #
+    # `HataYakalayici` İLK eklenir = EN İÇTE: işlenmemiş istisnayı 500 yanıtına
+    # çevirir ve yanıt aşağıdaki güvenlik/CORS katmanlarından geçerek döner
+    # (dıştaki `ServerErrorMiddleware` işleyicisi bu katmanların dışındadır).
+    app.add_middleware(HataYakalayici)
     app.add_middleware(IstekKimligi)
     app.add_middleware(GuvenlikBasliklari)
     app.add_middleware(

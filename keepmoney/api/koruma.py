@@ -435,6 +435,12 @@ class GuvenlikBasliklari(BaseHTTPMiddleware):
             "base-uri 'self'; "
             "form-action 'self'",
         )
+        if istek.url.path == "/api" or istek.url.path.startswith("/api/"):
+            # API yanıtları kişisel veri taşır (izlemeler, fiyat geçmişi,
+            # e-posta): tarayıcı/ara bellek diske yazmasın. Yalnızca `/api`;
+            # statik dosyaların kendi önbellek başlıkları (statik.py) kalır.
+            # `setdefault`: rota kendi değerini verdiyse (CSV) ezilmez.
+            yanit.headers.setdefault("Cache-Control", "no-store")
         if a.uretim_mi:
             # Yalnızca üretimde: yerelde HTTP kullanılıyor ve HSTS tarayıcıda
             # kalıcı olarak kayıtlı kalıp geliştirmeyi bozar.

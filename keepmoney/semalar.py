@@ -8,7 +8,7 @@ verilmeli. İkisini tek sınıfa bindirmek, zamanla ya API'yi ya şemayı rehin 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
     AliasChoices,
@@ -17,10 +17,11 @@ from pydantic import (
     EmailStr,
     Field,
     HttpUrl,
+    StringConstraints,
     field_validator,
 )
 
-from .guvenlik import MAKS_PAROLA_BAYT
+from .guvenlik import INT4_UST, MAKS_PAROLA_BAYT
 from .models import PARA_UST_SINIR
 
 # ── İstek boyut sınırları ─────────────────────────────────────────
@@ -34,6 +35,19 @@ MAKS_SABLON_UZUNLUGU = 64
 # 100 gerçekçi her kullanımın çok üstünde, tek istekte binlerce üyelik
 # satırı yazılmasının ise önünde.
 MAKS_SET_IDLER = 100
+#
+# Kimlikler (yol, sorgu, gövde): id sütunları PostgreSQL'de int4. Sınırsız
+# `int`, 2**31'i aşan değerde sürücüde taşma (OverflowError / DataError →
+# 500) üretiyordu; burada 422 ile reddedilir. `Kimlik` yol/sorgu/gövdede
+# ortak; `Kayma` (offset) 0'dan başlar.
+Kimlik = Annotated[int, Field(ge=1, le=INT4_UST)]
+Kayma = Annotated[int, Field(ge=0, le=INT4_UST)]
+# Boşluk kırpılır, sonra boş olamaz: "   " adlı set kabul ediliyordu.
+KirpilmisAd = Annotated[str, StringConstraints(
+    strip_whitespace=True, min_length=1, max_length=60)]
+# Para alt sınırı bir kuruş: `gt=0`, 0.001'i kabul edip sütunda 0.0'a
+# yuvarlatıyordu (hedef "0" olarak saklanıyordu).
+PARA_ALT_SINIR = 0.01
 #
 # Fiyat/bütçe alanlarında `allow_inf_nan=False`: Python'un JSON çözücüsü
 # `Infinity`/`NaN` kabul ediyor ve `gt=0` sonsuzu durdurmuyor (ÖLÇÜLDÜ:
@@ -271,18 +285,18 @@ class UrunDetay(UrunOzet):
 class IzlemeEkleIstegi(BaseModel):
     """Kullanıcı sadece linki yapıştırır; ad/kategori sayfadan çıkarılır."""
     url: HttpUrl
-    hedef_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    hedef_fiyat: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                       allow_inf_nan=False)
-    acil_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    acil_fiyat: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                      allow_inf_nan=False)
     # Bir ürün BİRDEN ÇOK sette olabilir (bkz. models.set_uyeleri).
-    set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
+    set_idler: list[Kimlik] | None = Field(default=None, max_length=MAKS_SET_IDLER)
 
 
 class IzlemeGuncelleIstegi(BaseModel):
-    hedef_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    hedef_fiyat: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                       allow_inf_nan=False)
-    acil_fiyat: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    acil_fiyat: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                      allow_inf_nan=False)
     aktif: bool | None = None
     kilitli: bool | None = None
@@ -290,11 +304,11 @@ class IzlemeGuncelleIstegi(BaseModel):
                                         allow_inf_nan=False)
     # F5 — elle girilen ek maliyet (kargo vb.). 0 reddedilir; kaldırmak için
     # `null` (servis `_degerleri_dogrula` ile aynı sınırlar).
-    ek_maliyet: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    ek_maliyet: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                      allow_inf_nan=False)
     # PATCH semantiği: anahtarın VARLIĞI "üyelikleri şu listeye eşitle"
     # demek. Boş liste "hiçbir sette olmasın" — silme değil, tanım.
-    set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
+    set_idler: list[Kimlik] | None = Field(default=None, max_length=MAKS_SET_IDLER)
     sustur_gun: int | None = Field(default=None, ge=0, le=365)
     # BACKLOG E1/E3 — worker.py'nin yüzde kuralı (E2) 1-90 aralığını kabul
     # ediyor; sınırlar orayla EŞLEŞMELİ.
@@ -369,8 +383,8 @@ class IzlemeDetay(IzlemeYaniti):
 
 
 class SetIstegi(BaseModel):
-    ad: str = Field(min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    ad: KirpilmisAd
+    hedef_butce: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                       allow_inf_nan=False)
     sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
@@ -378,7 +392,7 @@ class SetIstegi(BaseModel):
 class UyelikIstegi(BaseModel):
     """Sete toplu ürün ekleme. Üst sınır var: sınırsız liste, tek istekte
     binlerce satır yazma girişimine açık kapı bırakır."""
-    izleme_idler: list[int] = Field(min_length=1, max_length=200)
+    izleme_idler: list[Kimlik] = Field(min_length=1, max_length=200)
 
 
 class UyelikSonucu(BaseModel):
@@ -398,8 +412,8 @@ class SetGuncelleIstegi(BaseModel):
     zorunlu olduğu için "sadece bütçeyi değiştir" isteği 422 dönüyordu.
     Oluşturma ile güncellemenin sözleşmesi aynı değildir.
     """
-    ad: str | None = Field(default=None, min_length=1, max_length=60)
-    hedef_butce: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+    ad: KirpilmisAd | None = None
+    hedef_butce: float | None = Field(default=None, ge=PARA_ALT_SINIR, le=PARA_UST_SINIR,
                                       allow_inf_nan=False)
     sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 

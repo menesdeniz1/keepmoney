@@ -23,7 +23,7 @@ def olustur(istek: semalar.SetIstegi, k: Kullanici, db: DB):
 
 
 @router.get("/{set_id}", response_model=semalar.SetYaniti)
-def getir(set_id: int, k: Kullanici, db: DB):
+def getir(set_id: semalar.Kimlik, k: Kullanici, db: DB):
     try:
         return svc.ozet(db, svc.getir(db, k, set_id))
     except svc.SetHatasi as e:
@@ -31,7 +31,7 @@ def getir(set_id: int, k: Kullanici, db: DB):
 
 
 @router.patch("/{set_id}", response_model=semalar.SetYaniti)
-def guncelle(set_id: int, istek: semalar.SetGuncelleIstegi, k: Kullanici, db: DB):
+def guncelle(set_id: semalar.Kimlik, istek: semalar.SetGuncelleIstegi, k: Kullanici, db: DB):
     try:
         s = svc.guncelle(db, k, set_id, **istek.model_dump(exclude_unset=True))
     except svc.SetHatasi as e:
@@ -40,7 +40,7 @@ def guncelle(set_id: int, istek: semalar.SetGuncelleIstegi, k: Kullanici, db: DB
 
 
 @router.delete("/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
-def sil(set_id: int, k: Kullanici, db: DB):
+def sil(set_id: semalar.Kimlik, k: Kullanici, db: DB):
     try:
         svc.sil(db, k, set_id)
     except svc.SetHatasi as e:
@@ -48,7 +48,7 @@ def sil(set_id: int, k: Kullanici, db: DB):
 
 
 @router.get("/{set_id}/gecmis", response_model=list[semalar.SetGecmisNoktasi])
-def gecmis(set_id: int, k: Kullanici, db: DB):
+def gecmis(set_id: semalar.Kimlik, k: Kullanici, db: DB):
     """Setin gün başına toplam geçmişi — bkz. `servisler/setler.py::gecmis`."""
     try:
         return svc.gecmis(db, k, set_id)
@@ -57,7 +57,7 @@ def gecmis(set_id: int, k: Kullanici, db: DB):
 
 
 @router.get("/{set_id}/karsilastir", response_model=semalar.KarsilastirmaYaniti)
-def karsilastir(set_id: int, k: Kullanici, db: DB):
+def karsilastir(set_id: semalar.Kimlik, k: Kullanici, db: DB):
     """Adaylar yan yana (B3) — bkz. `servisler/setler.py::karsilastir`.
     Salt-okur; sahiplik `getir` içinde denetlenir."""
     try:
@@ -67,7 +67,7 @@ def karsilastir(set_id: int, k: Kullanici, db: DB):
 
 
 @router.post("/{set_id}/uyeler", response_model=semalar.UyelikSonucu)
-def uyeleri_ekle(set_id: int, istek: semalar.UyelikIstegi,
+def uyeleri_ekle(set_id: semalar.Kimlik, istek: semalar.UyelikIstegi,
                  k: Kullanici, db: DB):
     """Seçilen izlemeleri sete ekler — KISMİ BAŞARIYA izin verir.
 
@@ -85,7 +85,7 @@ def uyeleri_ekle(set_id: int, istek: semalar.UyelikIstegi,
 
 @router.delete("/{set_id}/uyeler/{izleme_id}",
                status_code=status.HTTP_204_NO_CONTENT)
-def uye_cikar(set_id: int, izleme_id: int, k: Kullanici, db: DB):
+def uye_cikar(set_id: semalar.Kimlik, izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
     """Ürünü setten çıkarır. İZLEME SİLİNMEZ — yalnızca gruplamadan çıkar."""
     try:
         varmis = svc.uye_cikar(db, k, set_id, izleme_id)
