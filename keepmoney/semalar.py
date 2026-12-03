@@ -288,6 +288,10 @@ class IzlemeGuncelleIstegi(BaseModel):
     kilitli: bool | None = None
     kilitli_fiyat: float | None = Field(default=None, ge=0, le=PARA_UST_SINIR,
                                         allow_inf_nan=False)
+    # F5 — elle girilen ek maliyet (kargo vb.). 0 reddedilir; kaldırmak için
+    # `null` (servis `_degerleri_dogrula` ile aynı sınırlar).
+    ek_maliyet: float | None = Field(default=None, gt=0, le=PARA_UST_SINIR,
+                                     allow_inf_nan=False)
     # PATCH semantiği: anahtarın VARLIĞI "üyelikleri şu listeye eşitle"
     # demek. Boş liste "hiçbir sette olmasın" — silme değil, tanım.
     set_idler: list[int] | None = Field(default=None, max_length=MAKS_SET_IDLER)
@@ -343,6 +347,12 @@ class IzlemeYaniti(BaseModel):
     # E1 — "Aldım" zamanı (naive UTC); kilitsizken ve E1 göçünden önce
     # kilitlenenlerde boş. Salt okunur: yalnızca `aldim`/`vazgec` yazar.
     kilit_ts: datetime | None = None
+    # F5 — elle girilen ek maliyet (kargo vb.); yoksa None.
+    ek_maliyet: float | None = None
+    # Ürün fiyatı + ek maliyet (`izleme.etkin_fiyat`) — hedef/acil kararı
+    # bununla. VARSAYILANI YOK (F3'ün `hedefte`si gibi): servis doldurmadan
+    # doğrulanan yanıt hata versin, sessizce None demesin.
+    etkin_fiyat: float | None
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 
@@ -399,6 +409,8 @@ class SetUyesi(BaseModel):
     izleme_id: int
     ad: str
     fiyat: float | None = None
+    # F5 — `fiyat`a eklenmiş tutar; kilitli üyede None.
+    ek_maliyet: float | None = None
     kilitli: bool = False
     # BACKLOG F1: üye satırına sinyal rozeti (A6) — `Product` sütunu, ek
     # sorgu yok (bkz. UrunOzet'teki aynı gerekçe, `_UYELERLE` zaten
@@ -461,6 +473,10 @@ class KarsilastirmaSatiri(BaseModel):
     kilitli: bool = False
     aktif: bool = True
     fiyat: float | None = None
+    # F5 — sıra ve hedefe uzaklık bununla (ek maliyet dahil); kilitlide
+    # ödenen. `fiyat` mağaza fiyatı kalır (pazar alanlarıyla aynı birim).
+    etkin_fiyat: float | None = None
+    ek_maliyet: float | None = None
     toplama_girer: bool = False
     satici: str | None = None
     kaynak_durumu: str | None = None

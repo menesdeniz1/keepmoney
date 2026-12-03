@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiHatasi, api } from '../api/istemci'
 import type { Izleme } from '../api/tipler'
 import AlimBolumu from '../bilesenler/AlimBolumu'
+import { EK_MALIYET_ACIKLAMASI } from '../yardimcilar/bicim'
 
 type Girdi = Parameters<typeof AlimBolumu>[0]['izleme']
 
@@ -20,7 +21,8 @@ function izleme(ek: Partial<Girdi> = {}): Girdi {
     kilitli_fiyat: null,
     kilit_ts: null,
     alim_sonrasi_bitis: null,
-    urun: { guncel_fiyat: 1000 },
+    etkin_fiyat: 1000,
+    ek_maliyet: null,
     ...ek,
   }
 }
@@ -61,9 +63,34 @@ describe('AlimBolumu', () => {
     await waitFor(() => expect(screen.queryByLabelText('Ödenen fiyat')).toBeNull())
   })
 
+  it('F5: ek maliyet varsa öneri etkin fiyat, yanında "ek maliyet dahil" notu', () => {
+    ciz(izleme({ etkin_fiyat: 1250, ek_maliyet: 250 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
+    expect((screen.getByLabelText('Ödenen fiyat') as HTMLInputElement).value).toBe('1250')
+    expect(screen.getByText('ek maliyet dahil').getAttribute('title'))
+      .toBe(EK_MALIYET_ACIKLAMASI)
+  })
+
+  it('F5: ek maliyet yoksa öneri ham fiyat, not yok', () => {
+    ciz(izleme())
+    fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
+    expect((screen.getByLabelText('Ödenen fiyat') as HTMLInputElement).value).toBe('1000')
+    expect(screen.queryByText('ek maliyet dahil')).toBeNull()
+  })
+
+  it('F5: kilitliyken ek maliyet olsa da öneri ödenen fiyat, not yok', () => {
+    ciz(izleme({
+      kilitli: true, kilitli_fiyat: 950, kilit_ts: '2026-12-02T10:00:00',
+      etkin_fiyat: 1250, ek_maliyet: 250,
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ödenen fiyatı düzelt' }))
+    expect((screen.getByLabelText('Ödenen fiyat') as HTMLInputElement).value).toBe('950')
+    expect(screen.queryByText('ek maliyet dahil')).toBeNull()
+  })
+
   it('alan boşsa fiyatsız çağrılır (sunucu güncel fiyatı kullanır)', async () => {
     const casus = vi.spyOn(api, 'aldim').mockResolvedValue(YANIT)
-    ciz(izleme({ urun: { guncel_fiyat: null } }))
+    ciz(izleme({ etkin_fiyat: null }))
     fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
     expect((screen.getByLabelText('Ödenen fiyat') as HTMLInputElement).value).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'Onayla' }))
@@ -73,7 +100,7 @@ describe('AlimBolumu', () => {
   it('sunucu hata iletisini gösterir', async () => {
     vi.spyOn(api, 'aldim').mockRejectedValue(
       new ApiHatasi('Ürünün güncel fiyatı bilinmiyor; ödediğin fiyatı yaz', 409))
-    ciz(izleme({ urun: { guncel_fiyat: null } }))
+    ciz(izleme({ etkin_fiyat: null }))
     fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
     fireEvent.click(screen.getByRole('button', { name: 'Onayla' }))
     expect((await screen.findByRole('alert')).textContent)
@@ -125,7 +152,7 @@ describe('AlimBolumu', () => {
 
   it('eski hata yeni eyleme taşınmaz: 409 → İptal iletiyi kaldırır', async () => {
     vi.spyOn(api, 'aldim').mockRejectedValue(new ApiHatasi('Fiyat bilinmiyor', 409))
-    ciz(izleme({ urun: { guncel_fiyat: null } }))
+    ciz(izleme({ etkin_fiyat: null }))
     fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
     fireEvent.click(screen.getByRole('button', { name: 'Onayla' }))
     await screen.findByRole('alert')

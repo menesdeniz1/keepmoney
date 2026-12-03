@@ -58,15 +58,20 @@ export interface UyariTaslagi {
   hedefFiyat: number | null
   yuzde: number | null
   yenidenKurGun: number
+  /** F5 — elle girilen ek maliyet (kargo vb.); null = yok / kaldır. */
+  ekMaliyet: number | null
 }
+
+type TaslakKaynagi = Pick<Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_gun' | 'ek_maliyet'>
 
 /** Mevcut izlemeden başlangıç taslağı çıkarır — sayfa ilk açıldığında
  *  form GERÇEK kayıtlı durumla başlasın diye. */
-export function taslakBaslangici(izleme: Pick<Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_gun'>): UyariTaslagi {
+export function taslakBaslangici(izleme: TaslakKaynagi): UyariTaslagi {
   return {
     hedefFiyat: izleme.hedef_fiyat,
     yuzde: izleme.dusus_yuzdesi,
     yenidenKurGun: izleme.yeniden_kur_gun ?? YENIDEN_KUR_VARSAYILAN,
+    ekMaliyet: izleme.ek_maliyet,
   }
 }
 
@@ -78,12 +83,18 @@ export function taslakBaslangici(izleme: Pick<Izleme, 'hedef_fiyat' | 'dusus_yuz
  * durumda EKLENMEZ: DIP, `_hatirlatma_zamani`/cooldown KULLANMIYOR
  * (worker.py'de `son_bildirim_ts` güncellenmiyor), yani "N gün susar"
  * DIP-yalnız modda gerçeği yansıtmaz.
+ *
+ * F5 — ek maliyet varken hedef ek maliyet DAHİL tutarla karşılaştırılır
+ * (sunucu, `izleme.etkin_fiyat`); cümle bunu söyler. Ek maliyet taslaktan
+ * okunur: kaydedilecek olanı anlatır.
  */
 export function ozetCumlesi(taslak: UyariTaslagi, medyan90: number | null): string {
   const kosullar: string[] = []
 
   if (taslak.hedefFiyat != null) {
-    kosullar.push(`${tl(taslak.hedefFiyat)} altına inince`)
+    kosullar.push(taslak.ekMaliyet != null
+      ? `ek maliyet dahil ${tl(taslak.hedefFiyat)} altına inince`
+      : `${tl(taslak.hedefFiyat)} altına inince`)
   }
   if (taslak.yuzde != null) {
     const esik = yuzdeOnizlemesi(medyan90, taslak.yuzde)
@@ -111,6 +122,8 @@ export function taslaktanPatchGovdesi(taslak: UyariTaslagi) {
     hedef_fiyat: taslak.hedefFiyat,
     dusus_yuzdesi: taslak.yuzde,
     yeniden_kur_gun: taslak.yenidenKurGun,
+    // F5 — boş alan açık null: kayıtlı ek maliyeti kaldırır.
+    ek_maliyet: taslak.ekMaliyet,
   }
 }
 
@@ -124,13 +137,13 @@ export interface UyariFormu {
   yuzdeAcik: boolean
   yuzdeMetin: string
   yenidenKurGun: number
+  /** F5 — isteğe bağlı; boş = ek maliyet yok. */
+  ekMaliyetMetin: string
 }
 
 /** Formun başlangıç durumu — `taslakBaslangici` üzerine kurulu (aynı
  *  mantık bileşende satır içinde ikinci kez yazılmasın). */
-export function formBaslangici(
-  izleme: Pick<Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_gun'>,
-): UyariFormu {
+export function formBaslangici(izleme: TaslakKaynagi): UyariFormu {
   const t = taslakBaslangici(izleme)
   return {
     hedefAcik: t.hedefFiyat != null,
@@ -138,11 +151,15 @@ export function formBaslangici(
     yuzdeAcik: t.yuzde != null,
     yuzdeMetin: t.yuzde != null ? String(t.yuzde) : '',
     yenidenKurGun: t.yenidenKurGun,
+    ekMaliyetMetin: t.ekMaliyet != null ? String(t.ekMaliyet) : '',
   }
 }
 
 export const HEDEF_GECERSIZ_MESAJI =
   'Hedef fiyatı gir ya da "Hedef fiyat" kutusunun işaretini kaldır.'
+
+export const EK_MALIYET_GECERSIZ_MESAJI =
+  "Ek maliyet 0'dan büyük bir tutar olmalı; kaldırmak için alanı boş bırak."
 
 /**
  * Formdan taslak + doğrulama hatası.
@@ -153,11 +170,15 @@ export const HEDEF_GECERSIZ_MESAJI =
  * yolu kutunun işaretini kaldırmak.
  *
  * YÜZDE: davranış değişmedi (boş → null).
+ *
+ * EK MALİYET (F5): boş → null (kayıtlı ek maliyeti kaldırır); 0, negatif ya
+ * da sayı olmayan değer `ekHata` döner ve bileşen GÖNDERMEZ (sunucu 0'ı
+ * zaten reddeder; "ücretsiz" bilgisi tutulmuyor, kaldırmak boş bırakmaktır).
  */
 export function formdanTaslak(
   form: UyariFormu,
   yuzdeMumkunMu: boolean,
-): { taslak: UyariTaslagi; hata: string | null } {
+): { taslak: UyariTaslagi; hata: string | null; ekHata: string | null } {
   let hedefFiyat: number | null = null
   let hata: string | null = null
   if (form.hedefAcik) {
@@ -170,8 +191,20 @@ export function formdanTaslak(
     }
   }
   const yuzde = form.yuzdeAcik && yuzdeMumkunMu ? Number(form.yuzdeMetin) || null : null
+  let ekMaliyet: number | null = null
+  let ekHata: string | null = null
+  const ekMetin = form.ekMaliyetMetin.trim()
+  if (ekMetin !== '') {
+    const sayi = Number(ekMetin)
+    if (!Number.isFinite(sayi) || sayi <= 0) {
+      ekHata = EK_MALIYET_GECERSIZ_MESAJI
+    } else {
+      ekMaliyet = sayi
+    }
+  }
   return {
-    taslak: { hedefFiyat, yuzde, yenidenKurGun: form.yenidenKurGun },
+    taslak: { hedefFiyat, yuzde, yenidenKurGun: form.yenidenKurGun, ekMaliyet },
     hata,
+    ekHata,
   }
 }

@@ -78,17 +78,39 @@ export type HedefRozeti =
  * (`izleme.hedefte`; fiyat 7 günden eskiyse hedefin altında olsa da yanlış).
  * Burada yalnızca okunur: `hedefte` → 🎯, `eski_fiyatla_hedef_alti` → "fiyat
  * eski", ikisi de değilse ve hedef/fiyat varsa kalan mesafe; yoksa null.
+ *
+ * F5 — kalan mesafe ETKİN fiyattan (sunucunun `etkin_fiyat`ı: ürün fiyatı +
+ * ek maliyet), hedef kararıyla aynı tutar.
  */
 export function hedefRozeti(
-  izleme: Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti' | 'hedef_fiyat'> & {
-    urun: Pick<Izleme['urun'], 'guncel_fiyat'>
-  },
+  izleme: Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti' | 'hedef_fiyat' | 'etkin_fiyat'>,
 ): HedefRozeti | null {
   if (izleme.hedefte) return { tur: 'hedefte' }
   if (izleme.eski_fiyatla_hedef_alti) return { tur: 'eski' }
-  const guncel = izleme.urun.guncel_fiyat
-  if (guncel === null || izleme.hedef_fiyat === null) return null
-  return { tur: 'kalan', fark: guncel - izleme.hedef_fiyat }
+  if (izleme.etkin_fiyat === null || izleme.hedef_fiyat === null) return null
+  return { tur: 'kalan', fark: izleme.etkin_fiyat - izleme.hedef_fiyat }
+}
+
+/** F5 — "ek maliyet dahil" satırının açıklaması (title). */
+export const EK_MALIYET_ACIKLAMASI =
+  'Ürün fiyatı + elle girilen ek maliyet (kargo vb.). Hedef, acil fiyat ve set bütçesi bununla karşılaştırılır.'
+
+/** F5 — manşet fiyatın altındaki "ek maliyet dahil X" satırı; ek maliyet ya
+ *  da fiyat yoksa null (ek girilmemiş izlemede hiçbir metin değişmez). */
+export function ekMaliyetSatiri(
+  i: Pick<Izleme, 'ek_maliyet' | 'etkin_fiyat'>,
+): string | null {
+  if (i.ek_maliyet === null || i.etkin_fiyat === null) return null
+  return `ek maliyet dahil ${tl(i.etkin_fiyat)}`
+}
+
+/** F5 — grafikteki hedef çizgisi. Grafik HAM mağaza fiyatlarını çizer;
+ *  ek maliyet varken doğru eşik `hedef − ek`tir. Hedef yoksa ya da ek
+ *  hedefi tüketiyorsa (hedef − ek ≤ 0) çizgi yok. */
+export function grafikHedefi(hedef: number | null, ek: number | null): number | null {
+  if (hedef == null) return null
+  if (ek == null) return hedef
+  return hedef - ek > 0 ? hedef - ek : null
 }
 
 /**

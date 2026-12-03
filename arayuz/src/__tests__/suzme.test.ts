@@ -48,6 +48,8 @@ function izleme(parcaGirdi: Partial<Izleme> & { urun: UrunOzet }): Izleme {
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
     kilit_ts: null,
+    ek_maliyet: null,
+    etkin_fiyat: parcaGirdi.urun.guncel_fiyat,
     ...parcaGirdi,
   }
 }

@@ -10,6 +10,7 @@ from datetime import date
 from sqlalchemy.orm import Session, selectinload
 
 from .. import analiz
+from ..fiyat import ek_maliyetle
 from ..models import PriceReading, Product, User, Watch, WatchSet
 from . import izleme as izleme_svc
 from . import urun as urun_svc
@@ -134,6 +135,10 @@ def uye_fiyati(w: Watch) -> float | None:
     yazılmamışsa `urun.FiyatYasiBilinmiyor` yükselir — sessizce taze
     sayılmaz. `ozet()` ve `karsilastir()` yaşı kendileri işler; worker
     `_tek_set_uyarisi`'nda işler.
+
+    EK MALİYET (F5): kilitsiz üye etkin fiyatla (`izleme.etkin_fiyat`:
+    ürün fiyatı + ek maliyet) girer; kilitli üyeye ek eklenmez
+    (`kilitli_fiyat` ödenen toplamdır).
     """
     if w.kilitli:
         return w.kilitli_fiyat
@@ -144,7 +149,7 @@ def uye_fiyati(w: Watch) -> float | None:
         return None
     if not _satin_alinabilir_mi(urun):
         return None
-    return urun.guncel_fiyat
+    return izleme_svc.etkin_fiyat(w)
 
 
 def ozet(db: Session, s: WatchSet) -> dict:
@@ -193,8 +198,12 @@ def ozet(db: Session, s: WatchSet) -> dict:
                 "ad": w.product.ad if w.product else "?",
                 # Kilitli üyede kilitli fiyat gösterilir: toplam da onu
                 # kullanıyor, ekranda başka bir sayı görmek kafa karıştırırdı.
+                # F5 — kilitsizde etkin fiyat (ek maliyet dahil): satırların
+                # toplamı yazan toplamı tutsun.
                 "fiyat": (w.kilitli_fiyat if w.kilitli
-                          else (w.product.guncel_fiyat if w.product else None)),
+                          else izleme_svc.etkin_fiyat(w)),
+                # `fiyat`a eklenmiş tutar; kilitli üyede None.
+                "ek_maliyet": None if w.kilitli else w.ek_maliyet,
                 "kilitli": bool(w.kilitli),
                 "sinyal": w.product.sinyal if w.product else None,
                 "yuzdelik": w.product.yuzdelik if w.product else None,
@@ -240,14 +249,18 @@ def _pazar_alanlari(urun: Product) -> dict:
 
 def _karsilastirma_satiri(w: Watch) -> dict:
     urun = w.product
+    # `fiyat` mağaza fiyatıdır (kilitlide ödenen): pazar alanlarıyla
+    # (`ikinci_fiyat`, `ikinci_fark_yuzde`) aynı birim. F5 — sıra ve hedefe
+    # uzaklık ETKİN fiyatla (ek maliyet dahil; kilitlide ödenen toplam).
     fiyat = (w.kilitli_fiyat if w.kilitli
              else (urun.guncel_fiyat if urun else None))
+    etkin = w.kilitli_fiyat if w.kilitli else izleme_svc.etkin_fiyat(w)
     hedef = w.hedef_fiyat
     uzaklik_tl = uzaklik_yuzde = None
-    if fiyat is not None and hedef is not None:
-        uzaklik_tl = round(fiyat - hedef, 2)
+    if etkin is not None and hedef is not None:
+        uzaklik_tl = round(etkin - hedef, 2)
         if hedef:
-            uzaklik_yuzde = round((fiyat - hedef) / hedef * 100, 1)
+            uzaklik_yuzde = round((etkin - hedef) / hedef * 100, 1)
 
     satir = {
         "izleme_id": w.id,
@@ -257,6 +270,8 @@ def _karsilastirma_satiri(w: Watch) -> dict:
         "kilitli": bool(w.kilitli),
         "aktif": bool(w.aktif),
         "fiyat": fiyat,
+        "etkin_fiyat": etkin,
+        "ek_maliyet": None if w.kilitli else w.ek_maliyet,
         "toplama_girer": uye_fiyati(w) is not None,
         "satici": urun.guncel_satici if urun else None,
         "kaynak_durumu": None,
@@ -306,7 +321,8 @@ def karsilastir(db: Session, s: WatchSet) -> dict:
     ürünlerin, kaynakların toplu yüklenmesi orada). Böyle yüklenmiş sette
     üye sayısından bağımsız olarak EN ÇOK BİR sorgu açılır: fiyat yaşı.
 
-    Sıra: fiyatı bilinenler artan fiyatla (eşitlikte izleme kimliği),
+    Sıra: fiyatı bilinenler ek maliyet dahil fiyata (`etkin_fiyat`, F5)
+    göre artan (eşitlikte izleme kimliği),
     fiyatı bilinmeyenler — ürünü olmayan üye dahil — en sonda, kendi
     içinde izleme kimliğiyle. Fiyatsız aday tablodan DÜŞMEZ: neden fiyatı
     olmadığı (`fiyat_yok_sebebi`) da karar için bilgidir.
@@ -314,8 +330,8 @@ def karsilastir(db: Session, s: WatchSet) -> dict:
     uyeler = list(s.watches)
     urun_svc.fiyat_yasini_isle(db, (w.product for w in uyeler))
     satirlar = [_karsilastirma_satiri(w) for w in uyeler]
-    satirlar.sort(key=lambda r: (r["fiyat"] is None,
-                                 r["fiyat"] if r["fiyat"] is not None else 0,
+    satirlar.sort(key=lambda r: (r["etkin_fiyat"] is None,
+                                 r["etkin_fiyat"] if r["etkin_fiyat"] is not None else 0,
                                  r["izleme_id"]))
     return {
         "id": s.id,
@@ -337,6 +353,10 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
     ÜYE FİYATI BİLİNMEYEN GÜN EKSİK İŞARETLENİR, sıfır sayılmaz: kısmi
     toplamı çizmek "bugün ucuzladı" yanılgısı yaratırdı — `ozet()`teki
     "eksik üyeyle hedefte deme" ilkesiyle aynı gerekçe.
+
+    EK MALİYET (F5): kilitsiz üyenin günlük fiyatına bugünkü ek maliyeti
+    eklenir (ek maliyet tarihçesi yok — geçmiş günlere sabit uygulanır; son
+    nokta `ozet` toplamını tutar). Kilitli üyeye eklenmez.
 
     CANLI HESAPLANIR, hiçbir yerde saklanmaz: üye eklenip çıkarılınca
     (`s.watches` değişince) bir sonraki çağrıda otomatik yeniden hesaplanır
@@ -381,7 +401,7 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
             if fiyat is None:
                 eksik = True
             else:
-                toplam += fiyat
+                toplam += ek_maliyetle(fiyat, w.ek_maliyet)
         sonuc.append({"gun": gun, "toplam": None if eksik else round(toplam, 2),
                       "eksik": eksik})
     return sonuc

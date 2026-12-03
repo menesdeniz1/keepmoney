@@ -26,6 +26,8 @@ function izleme(ek: Partial<Izleme> = {}): Izleme {
     yeniden_kur_gun: null,
     son_bildirim_ts: null,
     kilit_ts: null,
+    ek_maliyet: null,
+    etkin_fiyat: 1000,
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
     urun: {

@@ -29,6 +29,8 @@ function izleme(urun: Partial<UrunOzet>): Izleme {
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
     kilit_ts: null,
+    ek_maliyet: null,
+    etkin_fiyat: urun.guncel_fiyat === undefined ? 1000 : urun.guncel_fiyat,
     urun: {
       id: 1,
       ad: 'Kulaklık',

@@ -57,6 +57,9 @@ import { magazaAdi, tooltipVerisiOlustur, type TooltipVerisi } from '../yardimci
 interface Props {
   gecmis: FiyatNoktasi[]
   hedefFiyat?: number | null
+  /** Hedef çizgisinin etiketi (F5: ek maliyet varken "düşülmüş" olduğu
+   *  söylenir). */
+  hedefEtiketi?: string
   baglam?: Baglam | null
   yukseklik?: number
   seriler?: KaynakSerisi[]
@@ -126,6 +129,7 @@ function gunEtiketi(gun: string): string {
 export default function FiyatGrafigi({
   gecmis,
   hedefFiyat,
+  hedefEtiketi = 'hedefin',
   baglam,
   yukseklik = 280,
   seriler = [],
@@ -384,7 +388,7 @@ export default function FiyatGrafigi({
               y={hedefFiyat}
               stroke="#6366f1"
               strokeDasharray="6 3"
-              label={{ value: 'hedefin', position: 'insideBottomLeft', fontSize: 10 }}
+              label={{ value: hedefEtiketi, position: 'insideBottomLeft', fontSize: 10 }}
             />
           )}
 

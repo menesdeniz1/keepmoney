@@ -688,7 +688,8 @@ def _kart(**ek) -> str:
     k = _kaynak(satici_sayisi=None, ikinci_fiyat=None, son_fiyat=12999.0, **ek)
     u = SimpleNamespace(ad="SSD", guncel_fiyat=12999.0, guncel_satici=None, puan=None,
                         yorum_sayisi=None, sources=[k], guncel_kaynak_id=k.id)
-    return kartlar.urun_karti(SimpleNamespace(product=u, hedef_fiyat=None), None, "yorum")
+    w = SimpleNamespace(product=u, hedef_fiyat=None, ek_maliyet=None)
+    return kartlar.urun_karti(w, None, "yorum")
 
 
 def test_bot_kartta_okuma_yontemi():
@@ -713,5 +714,6 @@ def test_bot_sahte_urunde_satir_yok():
     """Alanları olmayan sahte ürün (test_bot `_SahteUrun` gibi) kırılmaz."""
     u = SimpleNamespace(ad="SSD", guncel_fiyat=1.0, guncel_satici=None, puan=None,
                         yorum_sayisi=None, sources=[])
-    metin = kartlar.urun_karti(SimpleNamespace(product=u, hedef_fiyat=None), None, "y")
+    w = SimpleNamespace(product=u, hedef_fiyat=None, ek_maliyet=None)
+    metin = kartlar.urun_karti(w, None, "y")
     assert "🔎" not in metin and "⚠️" not in metin

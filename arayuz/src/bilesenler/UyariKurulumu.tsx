@@ -39,11 +39,13 @@ export default function UyariKurulumu({
   // form yeni değerlere güncellenir; düzenlediyse yazdığı EZİLMEZ.
   const [kirli, setKirli] = useState(false)
   const [dogrulamaHatasi, setDogrulamaHatasi] = useState<string | null>(null)
+  const [ekDogrulamaHatasi, setEkDogrulamaHatasi] = useState<string | null>(null)
 
   // Sunucu değerleri değişince formu eşitle — "props'tan türetilmiş durum"
   // kalıbı (render sırasında, efekt değil: efektle yapmak bir kare bayat
   // değer gösterip ikinci render tetiklerdi).
-  const kaynakAnahtari = `${izleme.hedef_fiyat}|${izleme.dusus_yuzdesi}|${izleme.yeniden_kur_gun}`
+  const kaynakAnahtari =
+    `${izleme.hedef_fiyat}|${izleme.dusus_yuzdesi}|${izleme.yeniden_kur_gun}|${izleme.ek_maliyet}`
   const [sonKaynak, setSonKaynak] = useState(kaynakAnahtari)
   if (kaynakAnahtari !== sonKaynak) {
     setSonKaynak(kaynakAnahtari)
@@ -61,18 +63,20 @@ export default function UyariKurulumu({
     setForm((f) => ({ ...f, ...parca }))
     setKirli(true)
     setDogrulamaHatasi(null)
+    setEkDogrulamaHatasi(null)
   }
 
-  const { hedefAcik, hedefMetin, yuzdeAcik, yuzdeMetin, yenidenKurGun } = form
+  const { hedefAcik, hedefMetin, yuzdeAcik, yuzdeMetin, yenidenKurGun, ekMaliyetMetin } = form
   const yuzdeMumkunMu = yuzdeKullanilabilirMi(urun.gecmis_gun)
-  const { taslak, hata } = formdanTaslak(form, yuzdeMumkunMu)
+  const { taslak, hata, ekHata } = formdanTaslak(form, yuzdeMumkunMu)
   const onizleme = yuzdeOnizlemesi(urun.medyan90, taslak.yuzde)
   const ozet = ozetCumlesi(taslak, urun.medyan90)
 
   function kaydet(e: React.FormEvent) {
     e.preventDefault()
-    if (hata) {
+    if (hata || ekHata) {
       setDogrulamaHatasi(hata)
+      setEkDogrulamaHatasi(ekHata)
       return
     }
     const gonderilen = duzenlemeSayaci.current
@@ -188,6 +192,42 @@ export default function UyariKurulumu({
             )}
           </span>
         </label>
+
+        {/* F5 — isteğe bağlı ek maliyet. `min` YOK, bilerek: tarayıcının
+            kendi doğrulaması 0'ı sessiz bir balonla durdururdu; hedefteki
+            gibi kendi mesajımız gösterilir (`formdanTaslak`). */}
+        <div className="text-sm">
+          <label htmlFor="ek-maliyet" className="font-medium">
+            Ek maliyet (kargo vb.)
+          </label>{' '}
+          <span className="text-xs text-slate-500">isteğe bağlı</span>
+          <div className="mt-1 flex items-center gap-1.5">
+            <input
+              id="ek-maliyet"
+              type="number"
+              step="0.01"
+              inputMode="decimal"
+              aria-invalid={ekDogrulamaHatasi != null}
+              aria-describedby={ekDogrulamaHatasi ? 'ek-maliyet-hata' : undefined}
+              value={ekMaliyetMetin}
+              onChange={(e) => degistir({ ekMaliyetMetin: e.target.value })}
+              placeholder="örn. 250"
+              className="w-32 rounded-md border border-slate-300 px-3 py-1.5 text-sm
+                         dark:border-slate-700 dark:bg-slate-950"
+            />
+            <span className="text-slate-500">₺</span>
+          </div>
+          {ekDogrulamaHatasi && (
+            <p id="ek-maliyet-hata" role="alert"
+               className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {ekDogrulamaHatasi}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-slate-500">
+            Hedef, acil fiyat ve set bütçesi ürün fiyatı + bu tutarla
+            karşılaştırılır. Boş bırakırsan kaldırılır.
+          </p>
+        </div>
 
         <p className="flex items-start gap-2 text-sm text-slate-500 dark:text-slate-400">
           <span aria-hidden="true">✓</span>

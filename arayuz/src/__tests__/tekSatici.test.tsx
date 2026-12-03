@@ -93,7 +93,7 @@ function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
     kaynak_durumu: 'OK', fiyat_yok_sebebi: null, satici_sayisi: 4,
     ikinci_fiyat: 11200, ikinci_fark_yuzde: 12, tek_satici_notu: true,
     hedef_fiyat: null, hedefe_uzaklik_tl: null, hedefe_uzaklik_yuzde: null,
-    hedefte: false, eski_fiyatla_hedef_alti: false,
+    hedefte: false, eski_fiyatla_hedef_alti: false, etkin_fiyat: null, ek_maliyet: null,
     fiyat_ts: null, fiyat_bayat_gun: null, son_kontrol: null, puan: null,
     yorum_sayisi: null, sinyal: null, yuzdelik: null, gecmis_gun: null,
     ...ek,

@@ -86,6 +86,9 @@ def detay(izleme_id: int, k: Kullanici, db: DB):
         "urun": urun,
         "hedefte": hedef_durumu == "hedefte",
         "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
+        # F5 — aynı tuzak (A7): unutulursa ek maliyet görünmez.
+        "ek_maliyet": w.ek_maliyet,
+        "etkin_fiyat": svc.etkin_fiyat(w),
     }
 
 

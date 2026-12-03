@@ -15,7 +15,7 @@ import SetKarsilastirmaBolumu from '../bilesenler/SetKarsilastirmaBolumu'
 import SetUyeSecici from '../bilesenler/SetUyeSecici'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
 import SorguHatasi from '../bilesenler/SorguHatasi'
-import { kisaTl, tl } from '../yardimcilar/bicim'
+import { EK_MALIYET_ACIKLAMASI, kisaTl, tl } from '../yardimcilar/bicim'
 import { butceDurumu, enPahaliUye } from '../yardimcilar/setButcesi'
 import { eksikParcalar, SABLON_SECENEKLERI } from '../yardimcilar/setSablonlari'
 
@@ -335,6 +335,12 @@ export default function Setler() {
                       )}
                       {u.kilitli && (
                         <span className="text-xs text-slate-400">kilitli</span>
+                      )}
+                      {/* F5 — kilitsiz üyenin fiyatı ek maliyet dahil (toplamı tutar). */}
+                      {!u.kilitli && u.ek_maliyet != null && (
+                        <span className="text-xs text-slate-400" title={EK_MALIYET_ACIKLAMASI}>
+                          ek maliyet dahil
+                        </span>
                       )}
                       <span className="font-mono text-xs">
                         {u.fiyat != null

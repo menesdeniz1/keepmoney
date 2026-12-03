@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import aglar, analiz, karar, siteler
 from ..ayarlar import ayarlar
-from ..fiyat import tl
+from ..fiyat import ek_maliyetle, tl
 from ..models import (
     PARA_UST_SINIR,
     PriceReading,
@@ -515,10 +515,27 @@ def izlemeler(db: Session, kullanici: User,
 #
 # Kilitli ("aldım") izleme için ayrı dal YOK — bugünkü davranış: karar
 # güncel fiyata göre verilir (ödenen fiyata değil), yaş kuralı da aynen işler.
+#
+# F5 — karar ETKİN fiyatla (ürün fiyatı + elle girilen ek maliyet). Kilitli
+# izlemede de `kilitli_fiyat` bu karara girmez.
+#
+# ETKİN FİYAT — TEK kural (F5): hedefle ya da bütçeyle yapılan her
+# karşılaştırma (hedef/acil, set toplamı, karşılaştırma sırası ve uzaklığı,
+# ALIM_SONRASI, tarama sıklığındaki hedefe yakınlık) `guncel_fiyat +
+# ek_maliyet` ile yapılır. Fiyat hareketi sinyalleri (seri, sinyal/dip,
+# YUZDE, DIP, fırsatlar, koruma katmanı) ham fiyatla kalır: onlar ürünün
+# ortak serisinin özellikleri. Etkin fiyat hiçbir yere YAZILMAZ.
+
+
+def etkin_fiyat(w: Watch) -> float | None:
+    """Ürün fiyatı + izlemenin ek maliyeti (`fiyat.ek_maliyetle`); fiyat
+    bilinmiyorsa None, ek yoksa ürün fiyatının kendisi."""
+    return ek_maliyetle(w.product.guncel_fiyat if w.product else None,
+                        w.ek_maliyet)
 
 
 def hedef_durumu(w: Watch) -> str | None:
-    """İzlemenin hedefe göre durumu.
+    """İzlemenin hedefe göre durumu; fiyat = etkin fiyat (F5, `etkin_fiyat`).
 
     None: hedef ya da fiyat yok · "uzak": fiyat hedefin üstünde ·
     "eski": fiyat hedefin altında AMA fiyat eski (hedefte sayılmaz) ·
@@ -529,7 +546,7 @@ def hedef_durumu(w: Watch) -> str | None:
     """
     hedef = w.hedef_fiyat
     urun = w.product
-    fiyat = urun.guncel_fiyat if urun is not None else None
+    fiyat = etkin_fiyat(w)
     if not hedef or not fiyat:
         return None
     if fiyat > hedef:
@@ -544,13 +561,15 @@ def hedefte_mi(w: Watch) -> bool:
 
 def izlemeleri_isle(db: Session, izlemeler: list[Watch]) -> None:
     """Yanıt öncesi hazırlık: ürünlere fiyat yaşı (`urun.fiyat_yasini_isle`,
-    en çok bir sorgu), izlemelere `hedefte` / `eski_fiyatla_hedef_alti`
-    (`IzlemeYaniti` alanları — istek ömürlü düz nitelik, sütun değil)."""
+    en çok bir sorgu), izlemelere `hedefte` / `eski_fiyatla_hedef_alti` /
+    `etkin_fiyat` (`IzlemeYaniti` alanları — istek ömürlü düz nitelik,
+    sütun değil)."""
     urun_svc.fiyat_yasini_isle(db, (w.product for w in izlemeler))
     for w in izlemeler:
         durum = hedef_durumu(w)
         w.hedefte = durum == "hedefte"
         w.eski_fiyatla_hedef_alti = durum == "eski"
+        w.etkin_fiyat = etkin_fiyat(w)
 
 
 # BACKLOG D1: Keepa'nın Deals'ının uyarlanmışı — "iyi fiyatta" olanlar.
@@ -647,7 +666,7 @@ def _izleyen_sayaci(db: Session, urun_id: int, delta: int) -> None:
 # Python'un `json`u `Infinity`yi kabul ediyor, `gt=0` sonsuzu geçiriyor.
 # Sonuç: sonsuz/negatif hedef, 1-90 dışı yüzde, `timedelta`yı taşıran
 # susturma (OverflowError → 500). Sınırlar şemadakilerle AYNI tutulmalı.
-FIYAT_ALANLARI = ("hedef_fiyat", "acil_fiyat", "kilitli_fiyat")
+FIYAT_ALANLARI = ("hedef_fiyat", "acil_fiyat", "kilitli_fiyat", "ek_maliyet")
 TAMSAYI_SINIRLARI = {
     "dusus_yuzdesi": (1, 90),     # worker.py'nin yüzde kuralının aralığı
     "sustur_gun": (0, 365),       # 0 = susturmayı kaldır
@@ -657,7 +676,8 @@ TAMSAYI_SINIRLARI = {
 
 def _degerleri_dogrula(alanlar: dict) -> None:
     """Fiyatlar sonlu ve > 0 (kilitli fiyat ≥ 0: şema `ge=0` — bedelsiz
-    edinilmiş parça 0 ile kilitlenebilir), gün/yüzde alanları aralığında tam sayı olmalı.
+    edinilmiş parça 0 ile kilitlenebilir; ek maliyet 0 değil, kaldırmak
+    için `None` — F5), gün/yüzde alanları aralığında tam sayı olmalı.
     `None` "temizle" anlamına geldiği için (PATCH semantiği) burada geçerli."""
     for ad in FIYAT_ALANLARI:
         deger = alanlar.get(ad)
@@ -770,14 +790,14 @@ def ekle(db: Session, kullanici: User, url: str,
 # Kuralların gerekçesi için bkz. `ortak.alanlari_uygula`.
 GUNCELLENEBILIR = frozenset({
     "hedef_fiyat", "acil_fiyat", "aktif", "kilitli", "kilitli_fiyat",
-    "dusus_yuzdesi", "yeniden_kur_gun",
+    "dusus_yuzdesi", "yeniden_kur_gun", "ek_maliyet",
 })
 
 # Bunlara açıkça `null` gönderilmesi "değeri SİL" demektir.
 # `aktif`/`kilitli` burada YOK: onlar boolean, null'un anlamı yok.
 TEMIZLENEBILIR = frozenset({
     "hedef_fiyat", "acil_fiyat", "kilitli_fiyat",
-    "dusus_yuzdesi", "yeniden_kur_gun",
+    "dusus_yuzdesi", "yeniden_kur_gun", "ek_maliyet",
 })
 
 
@@ -810,6 +830,13 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     yazılır, kilit açılınca silinir; zaten kilitliyken yeniden kilitlemek
     (ödenen fiyat düzeltilse de) DEĞİŞTİRMEZ — alım tarihi ilk "aldım"dır.
     API PATCH'i, `aldim` ve `vazgec` hepsi buradan geçer: kural tek yerde.
+
+    EK MALİYET (F5): ödenen fiyat (`kilitli_fiyat`) TOPLAMDIR — fiyatsız
+    kilitlemede güncel fiyat + ek maliyet sabitlenir (aynı istekte gelen ek
+    de dahil: kilit kuralı `alanlari_uygula`dan sonra çalışır); ek kilitli
+    fiyata bir daha eklenmez, kilitliyken ek değişirse ödenen değişmez. Ek
+    değişimi bildirim geçmişini ve susturmayı SIFIRLAMAZ: hedef
+    değişimindeki sıfırlama "yeni eşik" niyetidir, ek ise bir düzeltmedir.
     """
     w = izleme_getir(db, kullanici, izleme_id)
 
@@ -858,8 +885,9 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
             w.kilitli_fiyat is None
             or (not eski_kilitli and alanlar.get("kilitli_fiyat") is None)):
         # Kilitlenirken fiyat verilmediyse O ANKİ güncel fiyatı sabitle —
-        # önceki bir kilitten kalmış değeri değil.
-        w.kilitli_fiyat = w.product.guncel_fiyat
+        # önceki bir kilitten kalmış değeri değil. F5: ödenen toplamdır,
+        # ek maliyet dahil (`etkin_fiyat`).
+        w.kilitli_fiyat = etkin_fiyat(w)
     if w.kilitli and not eski_kilitli:
         w.kilit_ts = utc_simdi()
 
@@ -911,9 +939,9 @@ def aldim(db: Session, kullanici: User, izleme_id: int,
     """"Bunu aldım" (E1): izlemeyi kilitler, set toplamına ödenen fiyatla
     girer, worker artık fiyat uyarısı üretmez.
 
-    `fiyat` verilirse ödenen fiyat odur; verilmezse `guncelle`nin kuralı
-    işler (kilitlenirken o anki güncel fiyat, zaten kilitliyken mevcut ödenen
-    fiyat kalır). Zaten kilitliyken `fiyat` ile çağrı ödenen fiyatı düzeltir,
+    `fiyat` verilirse ödenen fiyat odur — ödenen TOPLAMDIR (ek maliyet
+    dahil, F5); verilmezse `guncelle`nin kuralı işler (kilitlenirken o anki
+    güncel fiyat + ek maliyet, zaten kilitliyken mevcut ödenen fiyat kalır). Zaten kilitliyken `fiyat` ile çağrı ödenen fiyatı düzeltir,
     alım tarihi (`kilit_ts`) yerinde kalır. Kural `guncelle`de, burada yok.
     """
     w = izleme_getir(db, kullanici, izleme_id)

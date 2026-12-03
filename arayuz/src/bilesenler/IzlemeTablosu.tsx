@@ -1,7 +1,10 @@
 import { Link } from 'react-router-dom'
 
 import type { Izleme } from '../api/tipler'
-import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl, yuzde } from '../yardimcilar/bicim'
+import {
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl,
+  tl, yuzde,
+} from '../yardimcilar/bicim'
 import type { SiralamaSecenegi } from '../yardimcilar/siralama'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
@@ -96,6 +99,7 @@ export default function IzlemeTablosu({
           {izlemeler.map((izleme) => {
             const { urun } = izleme
             const durum = hedefRozeti(izleme)
+            const ekSatiri = ekMaliyetSatiri(izleme)
             const medyanFarki =
               urun.medyan90 != null && urun.guncel_fiyat != null
                 ? ((urun.guncel_fiyat - urun.medyan90) / urun.medyan90) * 100
@@ -132,6 +136,15 @@ export default function IzlemeTablosu({
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {tl(urun.guncel_fiyat)}
                   <FiyatYasi urun={urun} className="block font-sans" />
+                  {ekSatiri && (
+                    <span
+                      data-testid="ek-maliyet-satiri"
+                      className="block font-sans text-xs text-slate-500 dark:text-slate-400"
+                      title={EK_MALIYET_ACIKLAMASI}
+                    >
+                      {ekSatiri}
+                    </span>
+                  )}
                 </td>
                 <td
                   className={`px-3 py-2 text-right tabular-nums ${

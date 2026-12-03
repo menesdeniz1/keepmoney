@@ -109,3 +109,24 @@ def test_kurus_alti_hane_yuvarlanir():
     assert parse_tl(149.985000001) == 149.99
     assert parse_tl("149,985001 TL") == 149.99
     assert parse_tl(0.004) is None                   # yuvarlanınca 0: fiyat değil
+
+
+# ── F5: ek maliyet (kargo vb.) ──
+
+def test_ek_maliyetle():
+    from keepmoney.fiyat import ek_maliyetle
+
+    assert ek_maliyetle(None, 500) is None                 # fiyat yok
+    assert ek_maliyetle(1234.5678, None) == 1234.5678      # ek yok: yuvarlanmaz
+    assert 18999.9 + 0.2 != 19000.1                        # ham toplam kayar
+    assert ek_maliyetle(18999.9, 0.2) == 19000.1           # kuruşa yuvarlı
+
+
+def test_ek_dahil_metni():
+    from keepmoney.fiyat import ek_dahil_metni
+
+    assert ek_dahil_metni(18499.0, None) == "18.499,00 TL"      # bugünkü metin
+    assert ek_dahil_metni(None, None) == "—"
+    assert ek_dahil_metni(None, 500.0) == "— (+500,00 TL ek maliyet)"
+    assert ek_dahil_metni(18499.0, 500.0) == (
+        "18.499,00 TL + 500,00 TL ek maliyet = 18.999,00 TL")

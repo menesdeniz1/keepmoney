@@ -199,7 +199,7 @@ PARA_SUTUNLARI = [
     ("sources", "bekleyen_fiyat"), ("price_readings", "fiyat"),
     ("watch_sets", "hedef_butce"), ("watches", "hedef_fiyat"),
     ("watches", "acil_fiyat"), ("watches", "kilitli_fiyat"),
-    ("watches", "son_bildirim_fiyat"),
+    ("watches", "son_bildirim_fiyat"), ("watches", "ek_maliyet"),
 ]
 
 
@@ -256,7 +256,7 @@ def test_para_sutununa_atanan_deger_kurusa_yuvarlanir():
     olmalı, yoksa "hedef değişti mi" karşılaştırması motora göre değişir."""
     from keepmoney.models import Product, Watch, para_sutunlari
 
-    assert len(para_sutunlari()) == 12
+    assert len(para_sutunlari()) == 13            # F5: watches.ek_maliyet
     w = Watch(hedef_fiyat=99.999)
     assert w.hedef_fiyat == 100.0
     w.acil_fiyat = 149.985000001
