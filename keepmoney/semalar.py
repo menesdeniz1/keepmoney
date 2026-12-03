@@ -149,6 +149,11 @@ class KaynakYaniti(BaseModel):
     # tablosu, o fiyata neden temkinli yaklaşıldığını tek bakışta anlatır.
     satici_sayisi: int | None = None
     ikinci_fiyat: float | None = None
+    # F6 — 2. fiyatın bu kaynağın en ucuzuna göre farkı (%, bir ondalık) ve
+    # tek satıcı notu (fark > %10). Kural `karar.tek_saticiya_bagli`;
+    # arayüz yeniden hesaplamaz.
+    ikinci_fark_yuzde: float | None = None
+    tek_satici_notu: bool = False
 
 
 class KaynakOnerisi(BaseModel):
@@ -423,6 +428,7 @@ class KarsilastirmaSatiri(BaseModel):
     satici_sayisi: int | None = None
     ikinci_fiyat: float | None = None
     ikinci_fark_yuzde: float | None = None
+    tek_satici_notu: bool = False                # F6, `urun_svc.pazar_ozeti`
     hedef_fiyat: float | None = None
     hedefe_uzaklik_tl: float | None = None
     hedefe_uzaklik_yuzde: float | None = None

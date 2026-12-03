@@ -28,6 +28,7 @@ function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
     satici_sayisi: null,
     ikinci_fiyat: null,
     ikinci_fark_yuzde: null,
+    tek_satici_notu: false,
     hedef_fiyat: null,
     hedefe_uzaklik_tl: null,
     hedefe_uzaklik_yuzde: null,

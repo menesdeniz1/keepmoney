@@ -85,6 +85,15 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
                     <>
                       <div className="whitespace-nowrap">{r.satici_sayisi} satıcı</div>
                       {not && <div className="text-slate-500 dark:text-slate-400">{not}</div>}
+                      {/* F6 — karar sunucuda (`tek_satici_notu`); burada yalnızca gösterim. */}
+                      {r.tek_satici_notu && (
+                        <div
+                          className="text-amber-700 dark:text-amber-400"
+                          data-testid={`tek-satici-${r.izleme_id}`}
+                        >
+                          fiyat tek satıcıya bağlı
+                        </div>
+                      )}
                     </>
                   ) : (
                     <span className="text-slate-400">—</span>

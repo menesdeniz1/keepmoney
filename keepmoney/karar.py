@@ -79,10 +79,39 @@ def pazar_aykiri(okuma: KaynakOkumasi, oran: float = PAZAR_AYKIRI_ORAN) -> bool:
     mağaza satıyor. Sinyal, kıyaslanacak ikinci bir fiyatın VARLIĞINDA ve
     aradaki farkın büyüklüğünde.
     """
-    fp, ikinci = okuma.fiyat, okuma.ikinci_fiyat
-    if fp is None or ikinci is None or fp <= 0:
+    return ikinci_orantisiz_mi(okuma.fiyat, okuma.ikinci_fiyat, oran)
+
+
+def ikinci_orantisiz_mi(en_ucuz: float | None, ikinci: float | None,
+                        oran: float = PAZAR_AYKIRI_ORAN) -> bool:
+    """`pazar_aykiri`nın ham fiyatlarla hali: ikinci en ucuz, en ucuzun
+    `oran` katından FAZLA mı? Bot kartının "tek satıcı belirgin ucuz"
+    uyarısı da bunu sorar — yuvarlanmış yüzdeyle değil (sınırda kaybolurdu)."""
+    if en_ucuz is None or ikinci is None or en_ucuz <= 0:
         return False
-    return ikinci > fp * oran
+    return ikinci > en_ucuz * oran
+
+
+# Tek satıcı notu (F6): ikinci en ucuz, en ucuzdan bu yüzdeden FAZLA pahalıysa
+# görünen fiyat tek bir satıcıya bağlıdır — o satıcı tükenince fiyat sıçrar.
+# Şüphe değil bilgi: okuma reddedilmez, yalnızca kullanıcıya söylenir.
+# `PAZAR_AYKIRI_ORAN` (1,5 kat) üstü ayrı ve daha güçlü uyarıdır.
+TEK_SATICI_FARK_YUZDE = 10.0
+
+
+def ikinci_fark_yuzde(en_ucuz: float | None, ikinci: float | None) -> float | None:
+    """İkinci en ucuz, en ucuzdan yüzde kaç pahalı? Eksik ya da geçersiz
+    girdide (fiyat yok, en ucuz ≤ 0) None. Yuvarlanmaz — gösterim çağıranın."""
+    if en_ucuz is None or ikinci is None or en_ucuz <= 0:
+        return None
+    return (ikinci - en_ucuz) / en_ucuz * 100
+
+
+def tek_saticiya_bagli(fark_yuzde: float | None) -> bool:
+    """Fark `TEK_SATICI_FARK_YUZDE`'yi AŞIYOR mu (tam %10 değil)? Kayan nokta
+    gürültüsü (11.000 / 10.000 → %10,000000000000002) sınırı bozmasın diye
+    karşılaştırma 6 basamakta yapılır."""
+    return fark_yuzde is not None and round(fark_yuzde, 6) > TEK_SATICI_FARK_YUZDE
 
 
 def fiyat_supheli(okuma: KaynakOkumasi, durum: IzlemeDurumu,

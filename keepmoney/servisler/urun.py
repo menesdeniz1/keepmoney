@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import exists, func
 from sqlalchemy.orm import Session
 
-from .. import affiliate, analiz
+from .. import affiliate, analiz, karar
+from ..fiyat import tl
 from ..models import PriceReading, Product, User, Watch
 from ..zaman import tr_bugun, tr_gun, utc_simdi
 
@@ -268,6 +269,58 @@ def kaynak_serileri(urun: Product, gecmis: list[analiz.Okuma],
     return sonuc
 
 
+def _kaynak_pazari(k) -> dict:
+    """Tek kaynağın pazar derinliği + tek satıcı kararı (F6).
+
+    Fark kaynağın KENDİ en ucuzuna (`son_fiyat` — toplayıcıdaki ilk satır)
+    göre; kural `karar.ikinci_fark_yuzde` / `karar.tek_saticiya_bagli`.
+    Gösterim için bir ondalığa yuvarlanır, karar yuvarlanmamış değerle."""
+    fark = karar.ikinci_fark_yuzde(k.son_fiyat, k.ikinci_fiyat)
+    return {
+        "satici_sayisi": k.satici_sayisi,
+        "ikinci_fiyat": k.ikinci_fiyat,
+        "ikinci_fark_yuzde": round(fark, 1) if fark is not None else None,
+        "tek_satici_notu": karar.tek_saticiya_bagli(fark),
+    }
+
+
+BOS_PAZAR = {"satici_sayisi": None, "ikinci_fiyat": None,
+             "ikinci_fark_yuzde": None, "tek_satici_notu": False}
+
+
+def pazar_kaynagi(urun: Product):
+    """Pazar bilgisinin okunduğu TEK kaynak (F6): satıcı sayısı dolu
+    kaynaklardan satıcı sayısı en büyük olanı; yoksa None. Seçim başka
+    yerde yazılmaz."""
+    pazarli = [k for k in urun.sources if k.satici_sayisi]
+    if not pazarli:
+        return None
+    return max(pazarli, key=lambda s: s.satici_sayisi or 0)
+
+
+def pazar_ozeti(urun: Product) -> dict:
+    """Ürünün pazar özeti (F6), `pazar_kaynagi`nın seçtiği kaynaktan.
+
+    Bot kartı (`kartlar._pazar_satiri`), set karşılaştırması
+    (`setler._pazar_alanlari`), CLI ve worker'ın uyarı notu bunu çağırır.
+    Pazar kaynağı yoksa `BOS_PAZAR`."""
+    k = pazar_kaynagi(urun)
+    if k is None:
+        return dict(BOS_PAZAR)
+    return _kaynak_pazari(k)
+
+
+def tek_satici_cumlesi(ozet: dict) -> str | None:
+    """Tek satıcı notunun TEK metni (CLI, bot, uyarı gövdesi, F6); not
+    geçerli değilse None. Yalnızca sayı ve sabit kelime: Markdown kaçışı
+    gerekmez."""
+    if not ozet.get("tek_satici_notu"):
+        return None
+    yuzde = f"{ozet['ikinci_fark_yuzde']:.1f}".replace(".", ",").removesuffix(",0")
+    return (f"Bu fiyat tek satıcıya bağlı: 2. en ucuz satıcı "
+            f"{tl(ozet['ikinci_fiyat'])} (%{yuzde} daha pahalı).")
+
+
 def _kaynak(k) -> dict:
     """Kaynağı API biçimine çevirir; çıkış linkini burada üretir."""
     cikis, ortaklik_var = affiliate.cikis_linki(k.url)
@@ -276,7 +329,7 @@ def _kaynak(k) -> dict:
         "son_fiyat": k.son_fiyat, "durum": k.durum,
         "son_kontrol": k.son_kontrol,
         "cikis_url": cikis, "ortaklik": ortaklik_var,
-        "satici_sayisi": k.satici_sayisi, "ikinci_fiyat": k.ikinci_fiyat,
+        **_kaynak_pazari(k),
     }
 
 

@@ -839,7 +839,9 @@ def test_karsilastir_ikinci_satici_pahali_ifadesi(fabrika, db, capsys):
     out = calistir(fabrika, capsys, "karsilastir", str(s.id))[1]
 
     assert "4 satıcı, 2. satıcı %18 pahalı" in out
-    assert "2 satıcı" in out and out.count("pahalı") == 1   # fark 0: ifade yok
+    # Fark 0: ifade yok. (%18 > %10: ilk adayda F6 tek satıcı notu da
+    # "daha pahalı" der; sayılan yalnızca "2. satıcı %N pahalı" ifadesi.)
+    assert "2 satıcı" in out and out.count("2. satıcı %") == 1
 
 
 def test_karsilastir_kucuk_ikinci_satici_farki(fabrika, db, capsys):

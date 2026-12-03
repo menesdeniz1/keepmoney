@@ -208,6 +208,9 @@ def k_detay(db: Session, a) -> tuple[object, str]:
     satirlar.append("Kaynaklar:")
     satirlar += [f"  - {kn['host']}: {kn['durum']} · {tl(kn['son_fiyat'])} · "
                  f"{_zaman(_dt(kn['son_kontrol']))}" for kn in u["kaynaklar"]]
+    # F6 — pazar kaynağı seçimi ve cümle serviste (`urun_svc.pazar_ozeti`).
+    if not_ := urun_svc.tek_satici_cumlesi(urun_svc.pazar_ozeti(w.product)):
+        satirlar.append(f"Pazar: {not_}")
     if b:
         satirlar += [
             f"Analiz: {b['emoji']} {b['sinyal']} — {b['yorum']}",
@@ -417,7 +420,11 @@ def _karsilastirma_satiri(r: dict) -> str:
         parcalar.append(puan)
     if r["sinyal"]:
         parcalar.append(f"sinyal {r['sinyal']}")
-    return f"{bas}\n    " + " · ".join(parcalar)
+    metin = f"{bas}\n    " + " · ".join(parcalar)
+    # F6 — tek satıcı notu: karar ve cümle serviste (`urun_svc`).
+    if not_ := urun_svc.tek_satici_cumlesi(r):
+        metin += f"\n    {not_}"
+    return metin
 
 
 def k_karsilastir(db: Session, a) -> tuple[object, str]:
