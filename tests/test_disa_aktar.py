@@ -413,8 +413,9 @@ def test_liste_csv_urun_basina_sorgu_acmiyor(istemci, db):
         event.remove(motor, "before_cursor_execute", yakala)
 
     assert len(excel_gibi_oku(y)) == 4               # başlık + 3 ürün
-    # kullanıcı + izlemeler + ürünler + setler + kaynaklar = 5
-    assert len(sorgular) <= 5, f"{len(sorgular)} SELECT: {sorgular}"
+    # kullanıcı + izlemeler + ürünler + setler + kaynaklar = 5, `izlemeler()`
+    # B1'den beri fiyat yaşı için tek gruplu sorgu daha açıyor = 6
+    assert len(sorgular) <= 6, f"{len(sorgular)} SELECT: {sorgular}"
 
 
 def test_izlemeler_ucu_kaynak_sorgusu_acmiyor(istemci, db):

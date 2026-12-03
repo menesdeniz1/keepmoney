@@ -216,6 +216,13 @@ class UrunOzet(BaseModel):
     medyan90: float | None = None
     yuzdelik: int | None = None
     gecmis_gun: int | None = None
+    # B1 — fiyatın GERÇEK yaşı. `son_kontrol` fiyat okunmasa da yenilenir;
+    # `fiyat_ts` fiyatlı son okumanın zamanıdır (sütun değil, servis
+    # türetir: bkz. servisler/urun.py::fiyat_yasini_isle). `fiyat_bayat_gun`
+    # "N gün önceki fiyat" metnindeki N — yalnızca fiyat son kontrolden daha
+    # eski bir Türkiye gününe aitse dolu; yüzler kuralı yeniden hesaplamaz.
+    fiyat_ts: datetime | None = None
+    fiyat_bayat_gun: int | None = None
 
 
 class KaynakSerisi(BaseModel):

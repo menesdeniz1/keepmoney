@@ -29,6 +29,7 @@ from ..models import (
 )
 from ..zaman import utc_simdi
 from .ortak import alanlari_uygula
+from .urun import fiyat_yasini_isle
 
 # URL'den atılacak takip parametreleri. Aynı ürünün linki farklı kampanya
 # etiketleriyle geldiğinde AYNI kaynağa düşsün — yoksa aynı sayfa 5 kez
@@ -383,11 +384,14 @@ def izlemeler(db: Session, kullanici: User,
     yukleme = [selectinload(Watch.product), selectinload(Watch.setler)]
     if kaynaklarla:
         yukleme.append(selectinload(Watch.product).selectinload(Product.sources))
-    return (db.query(Watch)
-            .options(*yukleme)
-            .filter(Watch.user_id == kullanici.id)
-            .order_by(Watch.created_at.desc())
-            .all())
+    sonuc = (db.query(Watch)
+             .options(*yukleme)
+             .filter(Watch.user_id == kullanici.id)
+             .order_by(Watch.created_at.desc())
+             .all())
+    # B1 — fiyatın gerçek yaşı: izleme sayısından bağımsız TEK gruplu sorgu.
+    fiyat_yasini_isle(db, (w.product for w in sonuc))
+    return sonuc
 
 
 # BACKLOG D1: Keepa'nın Deals'ının uyarlanmışı — "iyi fiyatta" olanlar.
@@ -420,7 +424,7 @@ def firsatlar(
     `gecmis_gun < en_az_gun` (ya da hiç yok) olan ürün SESSİZCE elenir: 3
     günlük veriden "fırsat" demek yalan olur.
     """
-    return (
+    sonuc = (
         db.query(Watch)
         .join(Product, Watch.product_id == Product.id)
         .options(selectinload(Watch.product), selectinload(Watch.setler))
@@ -433,6 +437,9 @@ def firsatlar(
         .order_by(Product.yuzdelik.desc())
         .all()
     )
+    # B1 — `izlemeler()` ile aynı: en çok BİR gruplu sorgu (boş listede hiç).
+    fiyat_yasini_isle(db, (w.product for w in sonuc))
+    return sonuc
 
 
 def izleme_getir(db: Session, kullanici: User, izleme_id: int) -> Watch:
@@ -593,6 +600,7 @@ def ekle(db: Session, kullanici: User, url: str,
 
     db.commit()
     db.refresh(w)
+    fiyat_yasini_isle(db, [w.product])     # yanıt `IzlemeYaniti` (B1)
     return w
 
 
@@ -698,6 +706,7 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
 
     db.commit()
     db.refresh(w)
+    fiyat_yasini_isle(db, [w.product])     # yanıt `IzlemeYaniti` (B1)
     return w
 
 

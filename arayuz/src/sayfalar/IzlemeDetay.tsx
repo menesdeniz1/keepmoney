@@ -5,6 +5,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react'
 import { csvAdresleri } from '../api/istemci'
 import { useIzleme, useIzlemeGuncelle, useIzlemeSil, useSetler } from '../api/kancalar'
 import CsvIndir from '../bilesenler/CsvIndir'
+import FiyatYasi from '../bilesenler/FiyatYasi'
 import KaynakOnerileri from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
 import Onay from '../bilesenler/Onay'
@@ -70,6 +71,7 @@ export default function IzlemeDetay() {
         </div>
         <div className="text-right">
           <div className="font-mono text-2xl font-bold">{tl(urun.guncel_fiyat)}</div>
+          <FiyatYasi urun={urun} className="block" />
           {izleme.hedef_fiyat != null && (
             <div className="text-xs text-slate-500">
               hedefin: {tl(izleme.hedef_fiyat)}

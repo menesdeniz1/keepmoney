@@ -12,6 +12,7 @@ from sqlalchemy import exists
 from ...ayarlar import ayarlar
 from ...eposta import gonderim_yapilandirildi
 from ...models import DomainHealth, PriceReading, Product
+from ...servisler import urun as urun_svc
 from ...zaman import utc_simdi
 from ..deps import DB, Kullanici
 
@@ -149,9 +150,10 @@ def domain_sagligi(k: Kullanici, db: DB):
 @router.get("/api/sistem/ozet")
 def ozet(k: Kullanici, db: DB):
     """Tarama kapsamı — kullanıcının "sistem çalışıyor mu" sorusuna cevap."""
-    _ = k
     sinir = utc_simdi() - timedelta(hours=24)
     return {
+        # B1 — tazelik: kural serviste (CLI `durum` de aynı fonksiyonu kullanır).
+        **urun_svc.tazelik_ozeti(db, k),
         "toplam_urun": db.query(Product).count(),
         # Zamanlayıcının `bayat_urun` ölçümüyle AYNI tanım: son 24 saatte
         # BAŞARILI okuması (PriceReading satırı) olmayan ürün. `son_kontrol`
