@@ -50,7 +50,7 @@ kaynak_okuma = Counter(
 
 okuma_suresi = Histogram(
     "keepmoney_okuma_suresi_saniye",
-    "Tek kaynak okuma süresi",
+    "Tek kaynak çekim süresi (host bekleme süresi hariç)",
     ["domain"],
     buckets=(0.5, 1, 2, 5, 10, 20, 40),
 )

@@ -20,6 +20,7 @@ from datetime import UTC, datetime, time, timedelta
 
 from sqlalchemy import case, exists, func, literal_column, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import analiz, ayikla, karar, olcumler, siteler
 from .cekici import Cekici
@@ -343,7 +344,10 @@ class Tarayici:
             log.debug("%s için %.1f sn beklendi", kaynak.host, bekleme)
 
         kural = siteler.kural(kaynak.url)
-        cekim = self.cekici.cek(kaynak.url, kural)
+        # Yalnızca ÇEKİM süresi (host bekleme süresi hariç): "bu site ne kadar
+        # yavaş yanıtlıyor" sorusunun ölçüsü; throttle beklemesi onu gizlerdi.
+        with olcumler.okuma_suresi.labels(domain=kaynak.host).time():
+            cekim = self.cekici.cek(kaynak.url, kural)
 
         if cekim.engellendi:
             ceza = self.throttle.cezalandir(kaynak.host)
@@ -389,6 +393,14 @@ class Tarayici:
             self.throttle.odullendir(kaynak.host)
             kaynak.durum = "STOKTA_YOK"
             kaynak.hata_serisi = 0
+            # Başarılı fiyat okumasındaki gibi (`karar.dogrula` + aşağıdaki
+            # `OK` yolu): sayfa sağlam okundu, önceki arıza bitti. Bayrak
+            # kalırsa kaynak düzelip yeniden bozulduğunda ikinci arıza SESSİZ
+            # kalırdı. `asiri_supheli_seri` de sıfırlanır: kalırsa kaynak
+            # stokta yokken bile "bozuk" sayılır ve bayrak her tur düşüp
+            # KAYNAK_BOZUK her tur yeniden yazılırdı.
+            kaynak.bozuk_uyarildi = False
+            kaynak.asiri_supheli_seri = 0
             kaynak.son_kontrol = utc_simdi()
             self._sonucu_kaydet(kaynak.host, "stok_yok")
             log.info("Stokta yok: %s", kaynak.url)
@@ -798,7 +810,13 @@ class Tarayici:
                 log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
                          sonuc.taranan_urun)
                 break
-            urun_id = urun.id     # çağrıdan sonra nesne expire olmuş olur
+            try:
+                urun_id = urun.id     # çağrıdan sonra nesne expire olmuş olur
+            except ObjectDeletedError:
+                # Liste seçildikten sonra (önceki ürünlerin taraması sürerken)
+                # başka bir süreç ürünü sildi: öğe atlanır, tur sürer.
+                log.info("Ürün tur sırasında silinmiş, atlandı")
+                continue
             if not self.kirala_ve_tara(urun, sonuc):
                 log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
         return sonuc
@@ -817,7 +835,11 @@ class Tarayici:
         # alınana kadar ORM nesnesine dokunmak `PendingRollbackError`
         # fırlatıyordu — hata turdan dışarı sızıyor, kalan ürünler hiç
         # taranmıyordu.
-        urun_id, urun_ad = urun.id, urun.ad
+        try:
+            urun_id, urun_ad = urun.id, urun.ad
+        except ObjectDeletedError:
+            log.info("Ürün taranmadan önce silinmiş, atlandı")
+            return False
         kira = self._kirala(urun_id, sira_sarti=sira_sarti)
         if kira is None:
             return False
@@ -953,11 +975,13 @@ class Tarayici:
         # çıkmaz. Sessiz saatte yazılan normal uyarı `iletim_sonrasi` ile
         # sessiz saatin bitişine ertelenir; gönderici o ana kadar seçmez.
         # ACİL geçişte erteleme yok: o geçişin bütün uyarıları hemen gider.
+        # "ACİL geçiş" = ACİL uyarısı GERÇEKTEN yazıldı (aşağıda); eşikte olup
+        # fren yüzünden yazılmadıysa gece ertelemesi sürer.
         #
         # Eskiden uyarı hiç yazılmıyordu ("durum güncellenmediği için sabah
         # kendiliğinden tetiklenir" varsayımı). Worker elle açıldığı için
         # sabah taraması çoğu zaman yoktu ve olay kayboluyordu.
-        erteleme = None if acil else self._iletim_ertelemesi(simdi)
+        erteleme = self._iletim_ertelemesi(simdi)
 
         uretilen = 0
 
@@ -976,6 +1000,7 @@ class Tarayici:
         if hedefte and self._hatirlatma_zamani(w, fiyat, simdi, acil):
             onek = "🚨 ACİL — " if acil else "🎯 "
             if acil:
+                erteleme = None
                 # ACİL sessiz saati bu izleme için DELER: gece ertelenmiş
                 # uyarıları (ör. 02:00'nin "🎯 45.000"i) 08:00'de eski
                 # fiyatla tek başına gitmesin, ACİL ile birlikte şimdi
@@ -1008,7 +1033,8 @@ class Tarayici:
         # yoktu: fiyat hiç değişmese de her tur yeni DIP uyarısı yazılıyordu.
         # Şema değiştirmeden fren: son 24 saatte bu izlemeye DIP gittiyse yok.
         elif (dip_kirildi and onceki_dip and baglam and baglam.gun_sayisi >= 7
-              and not self._yakin_dip_uyarisi_var(w, simdi)):
+              and not self._yakin_dip_uyarisi_var(w, simdi)
+              and not self._ayni_fiyat_icin_bildirildi(w, fiyat, simdi)):
             sure = baglam.en_dusuk_gun
             baslik = (f"📉 {urun.ad} son {sure} günün en düşüğünde"
                       if sure >= 7 else f"📉 {urun.ad} dip kırdı")
@@ -1052,11 +1078,13 @@ class Tarayici:
         BACKLOG E4: normal (HEDEF/YÜZDE) bekleme artık `w.yeniden_kur_gun`e
         (gün) göre — kullanıcı hiç seçmediyse `YENIDEN_KUR_VARSAYILAN_GUN`.
         `0` ("hiç") MUTLAK dur demektir: bir kez bildirildikten sonra bir
-        daha ASLA — ek düşüş istisnası da dahil, kullanıcı açıkça "rahatsız
-        etme" dedi.
+        daha ASLA — ek düşüş istisnası ve ACİL de dahil, kullanıcı açıkça
+        "rahatsız etme" dedi.
         """
         if w.son_bildirim_ts is None:
             return True
+        if w.yeniden_kur_gun == 0:
+            return False                  # ACİL dahil: "bir daha rahatsız etme"
         gecen = simdi - w.son_bildirim_ts
         if acil:
             # ACİL freni kullanıcıya HENÜZ ULAŞMAMIŞ bildirimi saymaz: gece
@@ -1066,8 +1094,6 @@ class Tarayici:
             if self._son_fiyat_uyarisi_ertelenmis(w, simdi):
                 return True
             return gecen > timedelta(hours=3)
-        if w.yeniden_kur_gun == 0:
-            return False
         kur_gun = (w.yeniden_kur_gun if w.yeniden_kur_gun is not None
                   else YENIDEN_KUR_VARSAYILAN_GUN)
         if gecen > timedelta(days=kur_gun):
@@ -1183,6 +1209,22 @@ class Tarayici:
             Alert.watch_id == w.id, Alert.tur == "DIP",
             Alert.created_at >= simdi - timedelta(hours=DIP_BEKLEME_SAAT),
         ).first() is not None
+
+    @staticmethod
+    def _ayni_fiyat_icin_bildirildi(w: Watch, fiyat: float,
+                                    simdi: datetime) -> bool:
+        """Bu izlemeye son `DIP_BEKLEME_SAAT` içinde HEDEF/YUZDE gittiyse ve
+        o bildirimin fiyatı bugünkünden düşük ya da eşitse: DIP aynı düşüşü
+        ikinci kez haber vermek olur (HEDEF sonrası taramada HEDEF freni
+        tutarken DIP zincirin sonraki halkasında yazılıyordu). Fiyat
+        bildirilenin ALTINA inerse yeni bir olaydır; DIP'in kendi koşulları
+        ve 24 saatlik freni (`_yakin_dip_uyarisi_var`) işler. 24 saatten
+        eski bildirim sayılmaz: o fiyat artık bir önceki olaydır.
+        """
+        return bool(
+            w.son_bildirim_ts and w.son_bildirim_fiyat
+            and simdi - w.son_bildirim_ts < timedelta(hours=DIP_BEKLEME_SAAT)
+            and fiyat >= w.son_bildirim_fiyat)
 
     def _set_uyarisi(self, w: Watch, simdi: datetime,
                      erteleme: datetime | None = None) -> int:
@@ -1357,9 +1399,12 @@ class Tarayici:
             return ARALIK_MIN_DK          # okunamıyorsa sık dene, sorunu gör
 
         # F5 — hedefe yakınlık etkin fiyatla (izleyenin ek maliyeti dahil):
-        # "hedefle her kıyas etkin" kuralı.
+        # "hedefle her kıyas etkin" kuralı. Duraklatılmış ve kilitli ("aldım")
+        # izlemenin hedefi sayılmaz: kimse o eşikten alarm beklemiyor
+        # (`_en_dusuk_hedef` ve odak sıralamasıyla aynı kural).
         mesafeler = [abs(ek_maliyetle(fiyat, w.ek_maliyet) - w.hedef_fiyat) / fiyat * 100
-                     for w in urun.watches if w.hedef_fiyat]
+                     for w in urun.watches
+                     if w.hedef_fiyat and w.aktif is True and not w.kilitli]
         if mesafeler and min(mesafeler) <= HEDEFE_YAKIN_YUZDE:
             return ARALIK_MIN_DK
 

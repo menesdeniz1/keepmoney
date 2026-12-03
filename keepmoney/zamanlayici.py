@@ -14,11 +14,17 @@ Bu döngü tek süreçte çalışır ve şunu yapar:
   3. ölçümleri güncelle
   4. uyu
 
-Bu süreçten birden çok çalıştırmak güvenli: `tur_calistir` her ürünü
-taramadan önce süreli bir kira (`Product.kira_bitis`) alır, iki süreç aynı
-ürünü taramaz (MIMARI K67). `SKIP LOCKED` gerekmez, SQLite'ta da çalışır.
-Uyarı iletimi (adım 2) de aynı desenle korunur (`Alert.gonderim_kira_bitis`):
-iki süreç aynı uyarıyı iki kez göndermez.
+Bu süreçten birden çok çalıştırmak VERİ açısından güvenli: `tur_calistir`
+her ürünü taramadan önce süreli bir kira (`Product.kira_bitis`) alır, iki
+süreç aynı ürünü taramaz (MIMARI K67). `SKIP LOCKED` gerekmez, SQLite'ta da
+çalışır. Uyarı iletimi (adım 2) de aynı desenle korunur
+(`Alert.gonderim_kira_bitis`): iki süreç aynı uyarıyı iki kez göndermez.
+
+Ama süreçler birbirini GÖRMEZ: `HostThrottle` (host başına asgari aralık ve
+bot koruması cezası) ile `TUR_ARALIGI_SN` süreç içi durumdur. N süreç aynı
+mağazaya, tek sürecin ayarladığı hızın yaklaşık N katıyla istek atabilir ve
+birinin aldığı ceza diğerlerine geçmez. Hız sınırı ancak tek süreçle
+korunur; birden çok süreç çalıştırmak bu sınırı gevşetir.
 """
 from __future__ import annotations
 
@@ -200,6 +206,32 @@ def tarayici_motorunu_denetle() -> None:
         sonuc="bu sitelerden fiyat okunamayacak")
 
 
+def kapanma_sinyallerini_bagla(dongu, durdur) -> None:
+    """SIGTERM/SIGINT (Windows'ta varsa SIGBREAK) gelince `durdur` çağrılsın.
+
+    Unix'te `loop.add_signal_handler`. Windows'ta (Proactor döngüsü) o
+    `NotImplementedError` verir; eskiden hata yutulup HİÇBİR işleyici
+    kurulmuyordu, yani nazik kapanma yoktu (Ctrl+C asyncio'yu keser, tur
+    thread'i yarım kalırdı). Yedek yol: `signal.signal`. İşleyici olay
+    döngüsünün dışında (ana thread'in sinyal bağlamında) koşar; asyncio
+    olayına doğrudan dokunmasın diye `durdur` `call_soon_threadsafe` ile
+    döngüye devredilir (Windows'ta asyncio uyanma tanıtıcısını kendisi kurar).
+    """
+    sinyaller = [signal.SIGTERM, signal.SIGINT]
+    sigbreak = getattr(signal, "SIGBREAK", None)     # yalnızca Windows
+    if sigbreak is not None:
+        sinyaller.append(sigbreak)
+
+    def devret(*_):
+        dongu.call_soon_threadsafe(durdur)
+
+    for sinyal in sinyaller:
+        try:
+            dongu.add_signal_handler(sinyal, durdur)
+        except NotImplementedError:
+            signal.signal(sinyal, devret)
+
+
 async def main() -> None:
     from .gunluk import kur
 
@@ -210,10 +242,7 @@ async def main() -> None:
 
     # Nazik kapanma: konteyner SIGTERM gönderir; yarım kalan tur bitsin,
     # tarayıcı düzgün kapansın.
-    dongu = asyncio.get_running_loop()
-    for sinyal in (signal.SIGTERM, signal.SIGINT):
-        with contextlib.suppress(NotImplementedError):
-            dongu.add_signal_handler(sinyal, z.durdur)
+    kapanma_sinyallerini_bagla(asyncio.get_running_loop(), z.durdur)
 
     await z.calistir()
 
