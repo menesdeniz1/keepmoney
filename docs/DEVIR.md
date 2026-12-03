@@ -497,10 +497,15 @@ girmez; `.env.example` yalnızca güvenli yer tutucu içerir.
 
 ### Her değişiklikten sonra
 
+Komutlar `CLAUDE.md`'deki "Geliştirme" bölümüyle aynıdır; iki koşu var:
+
 ```powershell
-pytest -q                    # tam paket (uçtan uca dahil, birkaç dakika)
-ruff check .
-cd arayuz ; npm run lint ; npx tsc --noEmit ; npm test ; cd ..
+# Hızlı koşu (~1 dk): gerçek tarayıcı testleri hariç. Çalışırken bunu kullan.
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --ignore=tests/test_e2e_arayuz.py --ignore=tests/test_playwright.py
+# Tam paket (~5 dk, Playwright dahil): PR açmadan önce bir kez.
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+.venv\Scripts\python.exe -m ruff check .
+cd arayuz ; npx tsc --noEmit ; npx vitest run ; npx eslint src ; cd ..
 ```
 
 Testler kodu ölçer, ortamı değil. Ortamın kendisini (paketler, chromium,
@@ -510,8 +515,10 @@ Testler kodu ölçer, ortamı değil. Ortamın kendisini (paketler, chromium,
 .\.venv\Scripts\python.exe betikler\kurulum.py dogrula
 ```
 
-Push ettikten sonra **CI'ı KONTROL ET**. Bir dönem üç commit boyunca CI
-kırmızıydı ve fark edilmedi — çünkü yalnızca yerel testler koşturuluyordu.
+Push ettikten sonra **CI'ı KONTROL ET** (`gh pr checks <no>` ya da
+`gh run list --branch <dal>`). Bir dönem üç commit boyunca CI kırmızıydı ve
+fark edilmedi — çünkü yalnızca yerel testler koşturuluyordu. PR'da beş iş
+koşar; `postgres`, `imaj` ve `yigin` için bkz. §2.
 
 ### Gerçek link denemesi
 
@@ -544,8 +551,8 @@ Seçici yazarken gereken döngü budur.
 
 ---
 
-*Son güncelleme: tam test paketi yeşil (uçtan uca dahil), arayüz temiz (eslint, tsc,
-18 vitest), `pip-audit` ve `npm audit` sıfır açık, `alembic check` temiz.
-CI bu makineden DOĞRULANAMADI: depo özel ve `gh` kurulu değil — push sonrası
-GitHub Actions'a elle bakılmalı. Docker da yerelde denenemedi (kurulu değil);
-imajı CI'daki `imaj` işi her push'ta derleyip ayağa kaldırıyor.*
+*Son ölçüm (4 Aralık 2026, `e18963b`): hızlı koşu 2243 test yeşil, vitest 482
+test yeşil, `ruff`, `tsc` ve `eslint` temiz; `main`'de CI'ın sekiz işi de
+yeşil. Depo herkese açık (`menesdeniz1/keepmoney`) ve CI bu makineden `gh`
+ile izleniyor. Docker yerelde kurulu değil; imajı CI'daki `imaj` işi `main`'e
+her push'ta ve elle tetiklemede derleyip ayağa kaldırıyor.*

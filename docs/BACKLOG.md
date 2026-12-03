@@ -1,5 +1,10 @@
 # Yapım listesi — Keepa refleksli arayüz
 
+> **ARŞİV — TAMAMLANDI.** Bu liste 31 Ağustos 2026'da 34/34 task ile kapandı;
+> yeni iş buradan alınmaz. Güncel plan `YOL_HARITASI.md`, güncel durum
+> `DEVIR.md`. Belge, kararların ve kabul ölçütlerinin kaydı olarak duruyor;
+> içindeki komutlar ve sayılar yazıldığı günü anlatır.
+
 **Bu dosya tek başına yeterlidir.** Projeye yeni başlayan biri yalnızca bunu
 okuyup çalışmaya başlayabilir: kurulum, kurallar, 34 task, kabul ölçütleri ve
 sıra burada. Mimari kararların gerekçesi `MIMARI.md`'de, projenin ölçülmüş
