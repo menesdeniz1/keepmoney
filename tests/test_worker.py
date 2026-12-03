@@ -2703,3 +2703,26 @@ def test_tur_calistir_duraklatilmis_urunu_taramaz(db):
     assert sonuc.taranan_urun == 0
     assert t.cekici.cagrilar == []
     assert p.sonraki_kontrol is None
+
+
+def test_penceresi_bosalan_urunde_gosterge_ve_rozet_temizlenir(db_uretim):
+    """D2: 100+ gün önce 6 okuma günü, son 90 günde yalnızca bugünkü okuma.
+    Gösterge tüm zamanları değil sinyal kapısının penceresini sayar (1) ve
+    bağlam hesaplanamadığı için önceden yazılmış rozet silinir."""
+    db = db_uretim
+    _, p, s, _, t = kur(db, fiyat="1000")
+    simdi = utc_simdi()
+    for gun in range(105, 99, -1):                # 105..100 gün önce
+        db.add(PriceReading(source_id=s.id, product_id=p.id,
+                            fiyat=1100, ts=simdi - timedelta(days=gun)))
+    p.sinyal, p.dip90, p.medyan90, p.yuzdelik = "dip", 900, 1000, 95
+    p.gecmis_gun = 6
+    db.commit()
+
+    t.urun_tara(p)
+    db.commit()
+
+    assert p.gecmis_gun == 1
+    assert p.sinyal is None
+    assert (p.dip90, p.medyan90, p.yuzdelik) == (None, None, None)
+    assert p.baglam_ts is not None
