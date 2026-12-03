@@ -31,6 +31,7 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  type MouseHandlerDataParam,
 } from 'recharts'
 
 import type { Baglam, FiyatNoktasi, Kaynak, KaynakSerisi } from '../api/tipler'
@@ -121,6 +122,15 @@ const SINYAL_RENGI: Record<string, string> = {
   pahali: '#dc2626',
 }
 
+// recharts 3 `onClick`'e günü tıklanan noktadan değil, HOVER durumundan
+// veriyor; hover ise `mousemove` ile, varsayılan olarak bir sonraki kareye
+// (requestAnimationFrame) ertelenerek güncelleniyor. Dokunuşun ürettiği
+// mousemove → click dizisinde tıklama eski (ya da boş → ilk gün) durumu
+// okuyordu. `mousemove` listeden çıkarılınca hover tıklamadan ÖNCE eşzamanlı
+// güncellenir; recharts 2'deki "tıklanan gün" davranışı korunur. Diğerleri
+// recharts'ın varsayılan listesi.
+const KISITLANAN_OLAYLAR = ['touchmove', 'pointermove', 'scroll', 'wheel'] as const
+
 function gunEtiketi(gun: string): string {
   const [, ay, tarih] = gun.split('-')
   return `${tarih}.${ay}`
@@ -165,9 +175,12 @@ export default function FiyatGrafigi({
     })
   }
 
-  function grafigeTiklandi(state: { activeLabel?: string; activeCoordinate?: { x: number; y: number } }) {
+  // recharts 3: `activeLabel` tipi `string | number | undefined`. X ekseni
+  // `gun` (YYYY-AA-GG metni) kategorisi olduğundan değer çalışma anında hep
+  // metin; `String` yalnızca tipi daraltır, davranışı değiştirmez.
+  function grafigeTiklandi(state: MouseHandlerDataParam) {
     if (state?.activeLabel == null || !state.activeCoordinate) return
-    const gun = state.activeLabel
+    const gun = String(state.activeLabel)
     const { x, y } = state.activeCoordinate
     // Aynı noktaya tekrar dokununca kapanır — sabitlemeyi kaldırmanın en
     // doğal yolu, ayrı bir "kapat" düğmesi aramaya gerek kalmaz.
@@ -211,6 +224,11 @@ export default function FiyatGrafigi({
   // kalınlığını değiştirmemeli.
   const enUcuzId = enUcuzKaynakId(suzulmusSeriler)
   const stiller = kaynakStilleri(seriler.map((s) => s.kaynak_id))
+
+  // recharts 3 `data` tipini ilk daldan çıkarıyor; iki görünümün satır tipi
+  // birleşim olarak açıkça verilir.
+  const grafikVerisi: ReadonlyArray<FiyatNoktasi | Record<string, string | number | null>> =
+    ayrilmisMi ? cokluVeri : veri
 
   const renk = baglam ? (SINYAL_RENGI[baglam.sinyal] ?? '#0ea5e9') : '#0ea5e9'
 
@@ -329,9 +347,10 @@ export default function FiyatGrafigi({
           koordinatına göre BU kutunun içinde konumlanıyor. */}
       <div className="relative">
         <ResponsiveContainer width="100%" height={yukseklik}>
-          <LineChart data={ayrilmisMi ? cokluVeri : veri}
+          <LineChart data={grafikVerisi}
                      margin={{ top: 8, right: 12, bottom: 4, left: 4 }}
-                     onClick={grafigeTiklandi}>
+                     onClick={grafigeTiklandi}
+                     throttledEvents={KISITLANAN_OLAYLAR}>
           <defs>
             {/* BACKLOG B4 — "arka plana soluk tarama deseni". 45°'lik
                 çizgiler; açık/karanlık temada da okunur kalsın diye orta
