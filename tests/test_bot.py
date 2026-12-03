@@ -371,6 +371,85 @@ async def test_aiogram_postacisi_klavyeyi_yalnizca_verilince_ekler():
     assert markup.inline_keyboard[1][1].callback_data == "ss:7:7"
 
 
+class _HataliBot:
+    """Sıradaki her `send_message` çağrısında listedeki sonucu verir:
+    None = başarılı, "400" = TelegramBadRequest, "429" = TelegramRetryAfter."""
+
+    def __init__(self, *sonuclar):
+        self.sonuclar = list(sonuclar)
+        self.cagrilar = []
+
+    async def send_message(self, chat_id, metin, **kw):
+        from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+        from aiogram.methods import SendMessage
+
+        self.cagrilar.append(kw)
+        sonuc = self.sonuclar.pop(0)
+        yontem = SendMessage(chat_id=chat_id, text=metin)
+        if sonuc == "400":
+            raise TelegramBadRequest(method=yontem, message="Bad Request: wrong url")
+        if sonuc == "429":
+            raise TelegramRetryAfter(method=yontem, message="Too Many Requests",
+                                     retry_after=7)
+
+
+_UYARI_KLAVYESI = kartlar.uyari_klavyesi(7, "https://m.com/u")
+
+
+@pytest.mark.asyncio
+async def test_klavye_reddedilirse_ayni_metin_klavyesiz_gider():
+    """Telegram klavyeyi reddederse (400) uyarı yine gitsin:
+    aynı metin bir kez klavyesiz denenir."""
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", None)
+    assert await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI) is True
+    assert len(bot.cagrilar) == 2
+    assert "reply_markup" in bot.cagrilar[0]
+    assert bot.cagrilar[1] == {"parse_mode": "Markdown"}
+
+
+@pytest.mark.asyncio
+async def test_klavyeli_ve_klavyesiz_gonderim_basarisizsa_false():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", "400")
+    assert await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI) is False
+    assert len(bot.cagrilar) == 2
+
+
+@pytest.mark.asyncio
+async def test_klavyeli_gonderimde_429_ikinci_deneme_yapmaz():
+    from keepmoney.bot.gonderici import SonraDene
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("429", None)
+    with pytest.raises(SonraDene) as hata:
+        await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI)
+    assert hata.value.bekle_sn == 7
+    assert len(bot.cagrilar) == 1
+
+
+@pytest.mark.asyncio
+async def test_klavyesiz_ikinci_denemede_429_sonra_dene_yukseltir():
+    from keepmoney.bot.gonderici import SonraDene
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", "429")
+    with pytest.raises(SonraDene):
+        await AiogramPostaci(bot).gonder("1", "metin", klavye=_UYARI_KLAVYESI)
+    assert len(bot.cagrilar) == 2
+
+
+@pytest.mark.asyncio
+async def test_klavyesiz_gonderim_hatasinda_ikinci_deneme_yok():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _HataliBot("400", None)
+    assert await AiogramPostaci(bot).gonder("1", "metin") is False
+    assert len(bot.cagrilar) == 1
+
+
 @pytest.mark.asyncio
 async def test_klavyesiz_uyari_eski_postaciyla_calisir(db):
     """Klavye parametresi bilmeyen postacı: düğmesiz uyarı ona

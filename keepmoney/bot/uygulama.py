@@ -481,9 +481,24 @@ class AiogramPostaci:
                      klavye: list[list[dict]] | None = None) -> bool:
         # Klavyesiz çağrı eskisiyle BİREBİR aynı kalır (`reply_markup`
         # hiç geçilmez); düğmeler yalnızca klavye verildiyse eklenir.
-        ek = {"reply_markup": _klavye(klavye)} if klavye else {}
+        if klavye:
+            # Düğmeler süs, uyarının kendisi değil: Telegram klavyeyi (ör.
+            # `url` düğmesindeki adresi) reddederse aynı hata her turda
+            # tekrarlanır, deneme sayacı dolar ve uyarı HİÇ gitmezdi. Klavye
+            # kurulamazsa ya da klavyeli gönderim hata verirse aynı metin bir
+            # kez klavyesiz denenir. 429 bunun dışında: hız sınırı klavyeden
+            # değil, tur durmalı.
+            try:
+                await self.bot.send_message(chat_id, metin, parse_mode="Markdown",
+                                            reply_markup=_klavye(klavye))
+                return True
+            except TelegramRetryAfter as e:
+                raise SonraDene(e.retry_after) from e
+            except Exception as e:
+                log.warning("Klavyeli gönderim başarısız (chat=%s), klavyesiz "
+                            "yeniden deneniyor: %s", chat_id, e)
         try:
-            await self.bot.send_message(chat_id, metin, parse_mode="Markdown", **ek)
+            await self.bot.send_message(chat_id, metin, parse_mode="Markdown")
             return True
         except TelegramRetryAfter as e:
             # 429 kalıcı hata DEĞİL: deneme sayacı yanmasın, tur dursun.
