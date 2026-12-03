@@ -172,6 +172,24 @@ def test_api_hedefte_alani_eski_fiyatta_yanlis(istemci, db):
     assert y.json()["hedefte"] is False
 
 
+def test_api_detay_eski_fiyatla_hedef_alti_alanini_doldurur(istemci, db):
+    """Detay ucu iki alanı da tek `hedef_durumu`ndan doldurur (CLI `detay`
+    gibi); eskiden yalnızca `hedefte` doluyordu, diğeri varsayılan False'a
+    düşüyordu."""
+    b = _api_girisi(istemci)
+    taze = _izleme(db, "taze", okuma_once=TAZE, eposta="api@ornek.com").id
+    eski = _izleme(db, "eski", okuma_once=ESKI, eposta="api@ornek.com").id
+    uzak = _izleme(db, "uzak", fiyat=1200.0, okuma_once=ESKI, eposta="api@ornek.com").id
+
+    def alanlar(izleme_id):
+        d = istemci.get(f"/api/izlemeler/{izleme_id}", headers=b).json()
+        return d["hedefte"], d["eski_fiyatla_hedef_alti"]
+
+    assert alanlar(eski) == (False, True)
+    assert alanlar(taze) == (True, False)
+    assert alanlar(uzak) == (False, False)
+
+
 def _cli(fabrika, capsys, *argv):
     kod = cli.main(list(argv), oturum_fabrikasi=fabrika)
     return kod, capsys.readouterr().out
@@ -225,6 +243,75 @@ def test_bot_liste_durum_ve_kart_eski_fiyatta_hedefte_demez(db):
     assert "🎯 Hedefin: 1.000,00 TL — fiyat eski, hedefte sayılmadı" in kart
     taze = next(w for w in izlemeler if w.product.ad == "C taze")
     assert "— HEDEFTE ✅" in kartlar.urun_karti(taze, None, "yorum")
+
+
+class _SahteMesaj:
+    """`hedef_yaniti`nın kullandığı kadar `Message`: yanıt verilen soru,
+    metin, sohbet ve `answer` (gönderilen metinler kaydedilir)."""
+
+    def __init__(self, izleme_id: int, metin: str, chat_id: str = "77"):
+        from types import SimpleNamespace
+
+        self.text = metin
+        self.chat = SimpleNamespace(id=chat_id)
+        self.reply_to_message = SimpleNamespace(
+            text=kartlar.hedef_iste_metni(izleme_id))
+        self.cevaplar: list[str] = []
+
+    async def answer(self, text, **_):
+        self.cevaplar.append(text)
+
+
+async def _hedef_yaz(motor, monkeypatch, izleme_id: int, hedef: str) -> str:
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    mesaj = _SahteMesaj(izleme_id, hedef)
+    await uygulama.hedef_yaniti(mesaj)
+    assert len(mesaj.cevaplar) == 1
+    return mesaj.cevaplar[0]
+
+
+def _bot_kullanicisi(db) -> None:
+    u = _kullanici(db)
+    u.telegram_chat_id = "77"
+    db.commit()
+
+
+async def test_bot_hedef_yaniti_eski_fiyatta_hedefte_demez(motor, db, monkeypatch):
+    """Handler yolundan: `izleme_getir` yaşı işlemez; handler işlemeseydi
+    karar `FiyatYasiBilinmiyor` ile çökerdi. Eski fiyatla kartın sözcükleri."""
+    _bot_kullanicisi(db)
+    w = _izleme(db, "Eski Ürün", fiyat=900.0, okuma_once=ESKI, hedef=None)
+
+    metin = await _hedef_yaz(motor, monkeypatch, w.id, "1000")
+
+    assert "HEDEFTE" not in metin
+    assert "fiyat eski, hedefte sayılmadı" in metin
+    assert "🕰 8 gün önceki fiyat" in metin
+
+
+async def test_bot_hedef_yaniti_taze_fiyatta_hedefte(motor, db, monkeypatch):
+    _bot_kullanicisi(db)
+    w = _izleme(db, "Taze Ürün", fiyat=900.0, okuma_once=TAZE, hedef=None)
+
+    metin = await _hedef_yaz(motor, monkeypatch, w.id, "1000")
+
+    assert "Şu an HEDEFTE ✅" in metin
+    assert "fiyat eski" not in metin
+
+
+async def test_bot_hedef_yaniti_hedef_ustunde_eski_fiyatta_yasi_soyler(
+        motor, db, monkeypatch):
+    """Hedefin üstünde ama bayat: kalan mesafe ve kartdaki gibi fiyatın yaşı."""
+    _bot_kullanicisi(db)
+    w = _izleme(db, "Uzak Ürün", fiyat=1200.0, okuma_once=ESKI, hedef=None)
+
+    metin = await _hedef_yaz(motor, monkeypatch, w.id, "1000")
+
+    assert "kaldı" in metin
+    assert "HEDEFTE" not in metin
+    assert "🕰 8 gün önceki fiyat" in metin
 
 
 # ─────────────────────────── fırsatlar ───────────────────────────

@@ -445,11 +445,25 @@ def sayi_coz(metin: str) -> float | None:
 
 
 def hedef_kondu_metni(izleme, hedef: float) -> str:
-    ad = _kirp(izleme.product.ad, 50) if izleme.product else "ürün"
-    fiyat = izleme.product.guncel_fiyat if izleme.product else None
+    """Hedef yazıldıktan sonraki onay.
+
+    F3 — "hedefte" kararı serviste (`izleme.hedef_durumu`), kartla aynı
+    sözcükler: fiyatı eski ürün hedefin altında olsa da "HEDEFTE" denmez.
+    Fiyatın yaşı da kartta olduğu gibi yazılır (hedefin üstünde olsa da).
+    İzleme fiyat yaşı işlenmiş gelmeli (`izleme.izlemeleri_isle`)."""
+    u = izleme.product
+    ad = _kirp(u.ad, 50) if u else "ürün"
     satirlar = [f"🎯 {_kalin(ad)}", f"Hedef: {tl(hedef)}"]
-    if fiyat:
-        fark = fiyat - hedef
-        satirlar.append("Şu an HEDEFTE ✅" if fark <= 0
-                        else f"Şu an {tl(fiyat)} — {kisa_tl(fark)} kaldı")
+    durum = izleme_svc.hedef_durumu(izleme)
+    if durum == "hedefte":
+        satirlar.append("Şu an HEDEFTE ✅")
+    elif durum == "eski":
+        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — fiyat eski, hedefte sayılmadı")
+    elif durum == "uzak":
+        satirlar.append(f"Şu an {tl(u.guncel_fiyat)} — "
+                        f"{kisa_tl(u.guncel_fiyat - izleme.hedef_fiyat)} kaldı")
+    # Kartla aynı satır (`urun_karti`, B1): yazılmamışsa yok.
+    bayat_gun = getattr(u, "fiyat_bayat_gun", None) if u else None
+    if bayat_gun is not None:
+        satirlar.append(f"🕰 {bayat_gun} gün önceki fiyat")
     return "\n".join(satirlar)

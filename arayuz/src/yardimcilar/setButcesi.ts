@@ -1,6 +1,6 @@
 /**
  * BACKLOG F1 — "₺104.826 / bütçe ₺90.000" yazıyordu, ne kadar aştığı yoktu.
- * Saf mantık, `bicim.ts::hedefeKalan` ile aynı katman ayrımı.
+ * Saf mantık, `bicim.ts::hedefRozeti` ile aynı katman ayrımı.
  *
  * Fiyatı eksik üye varken ya da set boşken aşıp aşmadığı BİLİNMİYOR —
  * `ozet()`teki "boş set hedefte sayılmaz" gerekçesiyle aynı: eksik toplamla

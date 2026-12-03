@@ -15,7 +15,7 @@ import SorguHatasi from '../bilesenler/SorguHatasi'
 const FiyatGrafigi = lazy(() => import('../bilesenler/FiyatGrafigi'))
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import YorumKarti from '../bilesenler/YorumKarti'
-import { goreliZaman, tl } from '../yardimcilar/bicim'
+import { ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl, tl } from '../yardimcilar/bicim'
 import { bulunamadiMi } from '../yardimcilar/hataDurumu'
 import { ondalik } from '../yardimcilar/karsilastirma'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
@@ -52,6 +52,7 @@ export default function IzlemeDetay() {
 
   const { urun } = izleme
   const rearmMetni = yenidenKurmaMetni(yenidenKurmaDurumu(izleme))
+  const hedefDurumu = hedefRozeti(izleme)
 
   return (
     <div className="space-y-5">
@@ -79,6 +80,25 @@ export default function IzlemeDetay() {
           {izleme.hedef_fiyat != null && (
             <div className="text-xs text-slate-500">
               hedefin: {tl(izleme.hedef_fiyat)}
+            </div>
+          )}
+          {/* F3 — "hedefte" kararı sunucunun (`hedefte` /
+              `eski_fiyatla_hedef_alti`); kart ile aynı yardımcı ve aynı metin. */}
+          {hedefDurumu && (
+            <div
+              data-testid="hedef-durumu"
+              className={`text-xs font-medium ${
+                hedefDurumu.tur === 'hedefte'
+                  ? 'text-green-600 dark:text-green-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+              title={hedefDurumu.tur === 'eski' ? ESKI_FIYAT_ACIKLAMASI : undefined}
+            >
+              {hedefDurumu.tur === 'hedefte'
+                ? '🎯 hedefte'
+                : hedefDurumu.tur === 'eski'
+                  ? '🕰 fiyat eski — hedefte sayılmadı'
+                  : `hedefe ${kisaTl(hedefDurumu.fark)} kaldı`}
             </div>
           )}
         </div>

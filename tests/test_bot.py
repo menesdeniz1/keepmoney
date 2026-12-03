@@ -967,6 +967,7 @@ def test_sayi_cozumu(metin, beklenen):
 
 def test_hedef_kondu_metni_kalan_farki_soyler(db):
     w = izleme(db, urun(db, "Ekran Kartı", fiyat=50000), hedef=45000)
+    izleme_svc.izlemeleri_isle(db, [w])
     metin = kartlar.hedef_kondu_metni(w, 45000)
     assert "45.000,00" in metin
     assert "kaldı" in metin
@@ -974,6 +975,7 @@ def test_hedef_kondu_metni_kalan_farki_soyler(db):
 
 def test_hedef_kondu_metni_hedefteyse_soyler(db):
     w = izleme(db, urun(db, "Kulaklık", fiyat=4000), hedef=5000)
+    izleme_svc.izlemeleri_isle(db, [w])
     assert "HEDEFTE" in kartlar.hedef_kondu_metni(w, 5000)
 
 

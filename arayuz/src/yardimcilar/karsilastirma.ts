@@ -4,6 +4,7 @@
  * yalnızca CLI'daki (`cli.py::_karsilastirma_satiri`) metinlerle aynı
  * cümleye çevrilir.
  */
+import type { KarsilastirmaSatiri } from '../api/tipler'
 import { tl } from './bicim'
 
 /** Python'un `round()`u (yarımda çifte yuvarlar) — CLI ile aynı tam sayı
@@ -28,13 +29,24 @@ export function ikinciSaticiNotu(fark: number | null): string | null {
   return n >= 1 ? `2. satıcı %${n} pahalı` : null
 }
 
-/** "hedefte" ya da "X TL (%Y) var"; fiyat ya da hedef yoksa (uzaklık
- *  null) null. */
+/** CLI'daki eski-fiyat cümlesi (`cli.py::_karsilastirma_satiri`). */
+export const ESKI_FIYAT_HEDEF_METNI = 'fiyat eski (hedefte sayılmadı)'
+
+/** "hedefte", "fiyat eski (hedefte sayılmadı)" ya da "X TL (%Y) var"; hiçbiri
+ *  değilse (fiyat ya da hedef yok) null.
+ *
+ *  F3 — "hedefte" kararı SUNUCUNUN (`hedefte` / `eski_fiyatla_hedef_alti`):
+ *  fiyatı 7 günden eski kilitsiz üye hedefin altında olsa da hedefte
+ *  değildir. Uzaklık yalnızca hedefin üstündeki mesafe için okunur — CLI ile
+ *  aynı sıra ve aynı cümleler. */
 export function hedefeUzaklikMetni(
-  uzaklikTl: number | null,
-  uzaklikYuzde: number | null,
+  r: Pick<KarsilastirmaSatiri,
+    'hedefte' | 'eski_fiyatla_hedef_alti' | 'hedefe_uzaklik_tl' | 'hedefe_uzaklik_yuzde'>,
 ): string | null {
-  if (uzaklikTl === null) return null
-  if (uzaklikTl <= 0) return 'hedefte'
-  return `${tl(uzaklikTl)}${uzaklikYuzde !== null ? ` (%${ondalik(uzaklikYuzde)})` : ''} var`
+  if (r.hedefte) return 'hedefte'
+  if (r.eski_fiyatla_hedef_alti) return ESKI_FIYAT_HEDEF_METNI
+  const uzaklikTl = r.hedefe_uzaklik_tl
+  if (uzaklikTl === null || uzaklikTl <= 0) return null
+  const yuzde = r.hedefe_uzaklik_yuzde
+  return `${tl(uzaklikTl)}${yuzde !== null ? ` (%${ondalik(yuzde)})` : ''} var`
 }

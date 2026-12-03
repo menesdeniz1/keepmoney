@@ -91,15 +91,6 @@ export function hedefRozeti(
   return { tur: 'kalan', fark: guncel - izleme.hedef_fiyat }
 }
 
-/** Hedefe kalan mesafe — kullanıcı "ne kadar kaldı" diye soruyor. */
-export function hedefeKalan(
-  guncel: number | null,
-  hedef: number | null,
-): { hedefte: boolean; fark: number } | null {
-  if (guncel === null || hedef === null) return null
-  return { hedefte: guncel <= hedef, fark: guncel - hedef }
-}
-
 /**
  * Bir zamanın Türkiye takvim GÜNÜ, "YYYY-MM-DD" anahtarı olarak.
  *
