@@ -62,6 +62,13 @@ def _tum_kurallar() -> dict[str, dict]:
             # kural dosyasına bakmaz.
             logger.error("site_kurali_bozuk", dosya=yol.name, hata=str(e))
             continue
+        if not isinstance(kural, dict):
+            # Liste, dize ya da sayı olan geçerli bir YAML (ör. yanlışlıkla
+            # `- a`): `.get` çağrısı tüm yükleyiciyi çökertir ve BÜTÜN site
+            # kuralları kaybolurdu. O dosya atlanır, diğerleri yüklenir.
+            logger.warning("site_kurali_sozluk_degil", dosya=yol.name,
+                           tur=type(kural).__name__)
+            continue
         domain = str(kural.get("domain") or "").lower().replace("www.", "")
         if not domain:
             logger.error("site_kurali_domainsiz", dosya=yol.name)

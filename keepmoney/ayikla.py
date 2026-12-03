@@ -17,6 +17,7 @@ tamamen ATLANIR — yanlış fiyat okumaktansa "fiyat yok" demek doğrudur.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -47,8 +48,18 @@ ENGEL_IZLERI = [
 ENGEL_YAPISAL = [
     "validatecaptcha",             # Amazon — yol öneki siteye göre değişiyor
     "captcha-delivery.com",        # DataDome (Trendyol vb.)
-    "/cdn-cgi/challenge-platform",  # Cloudflare
 ]
+
+# Cloudflare meydan okuma imzası. AYRI tutulur çünkü Cloudflare'in "JS
+# algılama" betiği (`/cdn-cgi/challenge-platform/scripts/jsd/main.js`,
+# `.../h/b/scripts/jsd/...`) Cloudflare arkasındaki HER sitenin NORMAL ürün
+# sayfasında da bulunur; meydan okuma sayfası değildir. Yolun tamamı imza
+# sayılınca fiyatı JSON-LD'de duran sağlam sayfalar "engelli" oluyordu.
+# Betik yolları çıkarıldıktan sonra kalan `challenge-platform` izi
+# (`.../h/b/orchestrate/...` vb.) gerçek meydan okumadır.
+_CF_MEYDAN_OKUMA = "/cdn-cgi/challenge-platform"
+_CF_JSD_BETIGI = re.compile(
+    r"/cdn-cgi/challenge-platform/[^\"'\s<>]*scripts/jsd/[^\"'\s<>]*")
 
 # ZAYIF yapısal imzalar — TEK BAŞINA engel sayılmaz. Gömülü reCAPTCHA normal
 # ürün sayfalarında da bulunur (bülten/yorum formu); imzayı mutlak saymak,
@@ -280,7 +291,10 @@ def _ld_bloklari(corba: BeautifulSoup) -> list:
         if not ham.strip():
             continue
         try:
-            out.append(json.loads(ham))
+            # strict=False: dize içindeki HAM satır sonu/sekme (çoğu sitede
+            # `description` alanı) katı modda hata verip bloğu sessizce
+            # düşürüyordu — fiyat da onunla gidiyordu.
+            out.append(json.loads(ham, strict=False))
         except (json.JSONDecodeError, ValueError):
             continue
     return out
@@ -331,13 +345,24 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
 
     # 2) Siteye özel + genel CSS seçiciler. Virgüllü listede parçalar SIRAYLA
     # denenir (bkz. `_sirali_sec`); her parçada en fazla 5 eleman.
-    seciciler = []
-    if site_cfg.get("fiyat_secici"):
-        seciciler += _secici_parcala(site_cfg["fiyat_secici"])
-    seciciler += GENEL_SECICILER
-    for secici in seciciler:
+    #
+    # `metin_alani` tanımlıysa GENEL seçiciler yalnızca o alanın içinde arar:
+    # belge genelinde aramak öneri karuselindeki fiyatı ana fiyat sanıp
+    # 'secici' güveniyle döndürüyordu (regex adımı alan dışına çıkmıyordu,
+    # seçici çıkıyordu). Alan sayfada YOKSA genel seçiciler eskisi gibi tüm
+    # belgede aranır (davranış korunur); regex adımı yine atlanır. Siteye özel
+    # `fiyat_secici` kural yazarının bilinçli seçimidir, daraltılmaz.
+    kapsam_secici = site_cfg.get("metin_alani")
+    kapsam = _sirali_ilk(corba, kapsam_secici) if kapsam_secici else None
+    genel_kok = kapsam if kapsam is not None else corba
+
+    seciciler = [(corba, s) for s in
+                 (_secici_parcala(site_cfg["fiyat_secici"])
+                  if site_cfg.get("fiyat_secici") else [])]
+    seciciler += [(genel_kok, s) for s in GENEL_SECICILER]
+    for kok, secici in seciciler:
         try:
-            for el in corba.select(secici)[:5]:
+            for el in kok.select(secici)[:5]:
                 v = parse_tl(el.get_text(strip=True)) or parse_tl(el.get("content"))
                 if v:
                     return v, "secici"
@@ -358,9 +383,7 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
     # 4) Son çare: gövde regex'i — DÜŞÜK GÜVEN.
     # Kapsam elementi tanımlıysa ve sayfada YOKSA bu adım atlanır (bkz. modül
     # docstring'i): fiyatsız sayfada yanlış fiyat okumaktansa "yok" demek doğru.
-    kapsam_secici = site_cfg.get("metin_alani")
     if kapsam_secici:
-        kapsam = _sirali_ilk(corba, kapsam_secici)
         if kapsam is None:
             return None, "yok"
     else:
@@ -384,41 +407,75 @@ def puan_ayikla(html: str) -> tuple[float | None, int | None]:
     """
     if not html:
         return None, None
-    for blok in _ld_bloklari(_corba(html)):
-        for obj in _ld_dugumler(blok):
-            agg = obj.get("aggregateRating")
-            if not isinstance(agg, dict):
-                continue
-            puan = None
-            try:
-                puan = float(str(agg.get("ratingValue")).replace(",", "."))
-            except (TypeError, ValueError):
-                pass
-            # 5'lik sisteme normalize et. `bestRating` varsa ölçek odur
-            # (10'luk ölçekte 8.6 eskiden 0.43 oluyordu); yoksa bazı siteler
-            # 100 üzerinden verir.
-            en_iyi = None
-            try:
-                en_iyi = float(str(agg.get("bestRating")).replace(",", "."))
-            except (TypeError, ValueError):
-                pass
-            if puan is not None and en_iyi and en_iyi > 0:
-                puan = puan * 5 / en_iyi
-                if not 0 <= puan <= 5:
-                    puan = None
-            elif puan is not None and puan > 5:
-                puan = puan / 20 if puan <= 100 else None
+    bloklar = _ld_bloklari(_corba(html))
 
-            sayi = None
+    # ÖNCE ana ürünün puanı (bkz. `_ld_ana_urun`); orada geçerli puan yoksa
+    # ItemList DIŞINDAKİ öbür düğümlere dönülür (fiyat bir Product bloğunda,
+    # `aggregateRating` aynı ürünün ayrı ikinci bloğunda olabiliyor). ItemList
+    # içindeki "önerilen ürün" puanı HİÇ okunmaz: bir kablonun 2.1 puanı
+    # ana ürünün puanı diye okunuyordu.
+    urun, _ = _ld_ana_urun(bloklar)
+
+    def adaylar():
+        if urun is not None:
+            yield from _ld_dugumler(urun, liste_atla=True)
+        for blok in bloklar:
+            yield from _ld_dugumler(blok, liste_atla=True)
+
+    for obj in adaylar():
+        agg = obj.get("aggregateRating")
+        if not isinstance(agg, dict):
+            continue
+        puan = _sonlu_sayi(agg.get("ratingValue"))
+        # 5'lik sisteme normalize et. `bestRating` varsa ölçek odur
+        # (10'luk ölçekte 8.6 eskiden 0.43 oluyordu); yoksa bazı siteler
+        # 100 üzerinden verir.
+        en_iyi = _sonlu_sayi(agg.get("bestRating"))
+        if puan is not None and en_iyi and en_iyi > 0:
+            puan = puan * 5 / en_iyi
+            if not 0 <= puan <= 5:
+                puan = None
+        elif puan is not None and puan > 5:
+            puan = puan / 20 if puan <= 100 else None
+
+        if puan is not None:
             ham = agg.get("reviewCount") or agg.get("ratingCount")
-            try:
-                sayi = int(str(ham).replace(".", "").replace(",", ""))
-            except (TypeError, ValueError):
-                pass
-
-            if puan is not None:
-                return puan, sayi
+            return puan, _yorum_sayisi(ham)
     return None, None
+
+
+def _sonlu_sayi(ham) -> float | None:
+    """'4,7' / 4.7 → float. NaN, sonsuz ve sayı olmayan → None
+    (`float('nan')` başarıyla ayrışır ve sonraki karşılaştırmalardan
+    SIZARDI)."""
+    try:
+        v = float(str(ham).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+_BINLIK_NOKTA = re.compile(r"\d{1,3}(?:\.\d{3})+")
+_BINLIK_VIRGUL = re.compile(r"\d{1,3}(?:,\d{3})+")
+
+
+def _yorum_sayisi(ham) -> int | None:
+    """Yorum sayısı: '1284', 1284.0, '1234.0' → 1234; '1.284' / '1,284'
+    (binlik gruplu) → 1284. NaN, sonsuz ve negatif → None.
+
+    Eskiden noktalar/virgüller silinip birleştiriliyordu: '1234.0' → 12340."""
+    if isinstance(ham, bool) or ham is None:
+        return None
+    metin = str(ham).strip()
+    if _BINLIK_NOKTA.fullmatch(metin) or _BINLIK_VIRGUL.fullmatch(metin):
+        return int(re.sub(r"[.,]", "", metin))
+    try:
+        v = float(metin)
+    except ValueError:
+        return None
+    if not math.isfinite(v) or v < 0:
+        return None
+    return int(v)
 
 
 # Yalnızca ekran okuyucular için konan, GÖRÜNMEZ başlıkların sınıf izleri.
@@ -519,6 +576,8 @@ def guclu_engel_mi(html: str) -> bool:
     # Yapısal imza ÖNCE: ucuz (ayrıştırma yok) ve dile bağlı değil.
     ham = html.lower()
     if any(iz in ham for iz in ENGEL_YAPISAL):
+        return True
+    if _CF_MEYDAN_OKUMA in _CF_JSD_BETIGI.sub("", ham):
         return True
     corba = _corba(html)
     baslik = (corba.title.get_text(strip=True).lower() if corba.title else "")
@@ -629,12 +688,21 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
     site_cfg = site_cfg or {}
     corba = _corba(html)
 
-    # 1) JSON-LD availability — sitenin kendi beyanı.
-    for blok in _ld_bloklari(corba):
-        for obj in _ld_dugumler(blok):
-            durum = str(obj.get("availability") or "").lower()
-            if durum and any(iz in durum for iz in STOK_YOK_SCHEMA):
-                return True
+    # 1) JSON-LD availability — sitenin kendi beyanı. YALNIZCA ana ürünün
+    # (ItemList dışı) kendisine ve teklif ağacına bakılır: "önerilen ürünler"
+    # listesindeki tükenmiş bir ürün, ana ürünü tükenmiş göstermemeli. JSON-LD'de
+    # hiç Product yoksa (tipsiz düğüm) ItemList dışı tüm düğümlere bakılır.
+    bloklar = _ld_bloklari(corba)
+    urun, _ = _ld_ana_urun(bloklar)
+    if urun is not None:
+        adaylar = _ld_dugumler(urun, liste_atla=True)
+    else:
+        adaylar = (obj for blok in bloklar
+                   for obj in _ld_dugumler(blok, liste_atla=True))
+    for obj in adaylar:
+        durum = str(obj.get("availability") or "").lower()
+        if durum and any(iz in durum for iz in STOK_YOK_SCHEMA):
+            return True
 
     # 2) Mikroveri beyanı: <link itemprop="availability" href=".../OutOfStock">
     for el in corba.select("[itemprop=availability]"):
