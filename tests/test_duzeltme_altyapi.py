@@ -268,7 +268,9 @@ def test_yuk_testi_gecici_dizindeki_dosyaya_izin_verir(tmp_path):
     import tempfile
     hedef = pathlib.Path(tempfile.gettempdir()) / "km_yuk_testi_deneme.sqlite"
     url = yt.veritabani_url_sec(str(hedef), str(tmp_path))
-    assert url == f"sqlite:///{hedef}"
+    # Kod yolu `resolve()` eder; Windows runner'da TEMP 8.3 kısa yol
+    # (`RUNNER~1`) olabilir. İki taraf da aynı biçime getirilir.
+    assert url == f"sqlite:///{hedef.resolve()}"
 
 
 def test_yuk_testi_gecici_olmayan_dosyada_durur(tmp_path, capsys):
