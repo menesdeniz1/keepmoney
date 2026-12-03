@@ -203,6 +203,18 @@ def test_aldim_fiyatsiz_guncel_fiyat_metin(fabrika, db, capsys):
     assert kod == 0
     assert f"#{w.id} Kulaklık: alındı: 1.500,00 TL (" in out
     assert "fiyat uyarısı gitmez" in out and f"vazgec {w.id}" in out
+    assert ("Fiyat 14 gün içinde ödediğinin altına inerse bir kez haber "
+            f"verilir; istemiyorsan: duraklat {w.id}") in out
+
+    # Zaten kilitliyken (ödenen fiyatı düzeltme) alım sonrası sözü verilmez:
+    # alım tarihi değişmedi; pencere dolmuş ya da uyarı gitmiş olabilir.
+    kod, out, _ = calistir(fabrika, capsys, "aldim", str(w.id), "1400")
+    assert kod == 0 and "alındı: 1.400,00 TL (" in out
+    assert "fiyat uyarısı gitmez" in out and "haber verilir" not in out
+
+    # JSON çıktısı yalnızca izleme gösterimi; not yok.
+    kod, veri = jcalistir(fabrika, capsys, "aldim", str(w.id))
+    assert kod == 0 and "duraklat" not in json.dumps(veri, ensure_ascii=False)
 
 
 def test_aldim_fiyatsiz_urunde_fiyat_istenir(fabrika, db, capsys):

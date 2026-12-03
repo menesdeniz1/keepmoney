@@ -14,6 +14,7 @@ const TUR_ETIKETI: Record<UyariTuru, string> = {
   SAHTE_INDIRIM: '🎭 Sahte indirim',
   SET_HEDEF: '📦 Set bütçesi',
   KAYNAK_BOZUK: '⚠️ Kaynak',
+  ALIM_SONRASI: '🧾 Aldıktan sonra ucuzladı',
 }
 
 const SUSTUR_GUN = 7

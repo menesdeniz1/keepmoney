@@ -2850,3 +2850,211 @@ def test_kilitli_izlemeye_sahte_indirim_uyarisi_gitmez(db_uretim):
     assert t.uyari_uret(p, eski_fiyat=1500.0) == 0
     db.commit()
     assert db.query(Alert).count() == 0
+
+
+# ── ALIM_SONRASI (E1): alımdan sonraki 14 gün içinde ucuzlarsa tek uyarı ──
+
+def _alimli_kur(db, fiyat="900", gun_once=3.0, odenen=1000.0, kilit_ts=True):
+    """1000'e "alınmış" izleme; `gun_once` gün önce kilitlenmiş. Hedef ve
+    yüzde eşiği de kurulu: kilit olmasa HEDEF çıkardı — kilitli izlemede
+    yalnızca ALIM_SONRASI çıkabildiği bu sayede sınanır."""
+    _, p, s, w, t = kur(db, fiyat=fiyat, hedef=950.0)
+    w.dusus_yuzdesi = 5
+    w.kilitli, w.kilitli_fiyat = True, odenen
+    w.kilit_ts = (utc_simdi() - timedelta(days=gun_once)) if kilit_ts else None
+    db.commit()
+    return p, s, w, t
+
+
+def _alim_sonrasi(db):
+    return db.query(Alert).filter(Alert.tur == "ALIM_SONRASI").all()
+
+
+def test_alim_sonrasi_ayni_gun_sifir_gun_gecti_demez(db_uretim, monkeypatch):
+    db = db_uretim
+    an = _tr_saatine_sabitle(monkeypatch, 15)
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(hours=3)          # bugün 12:00 (Türkiye)
+    db.commit()
+
+    t.urun_tara(p)
+
+    (u,) = _alim_sonrasi(db)
+    assert "Bugün aldın;" in u.mesaj
+    assert "0 gün" not in u.mesaj
+
+
+def test_alim_sonrasi_gun_takvim_gunudur_dun_aksam_bugun_degil(
+        db_uretim, monkeypatch):
+    """Dün 22:00'de alınıp bu sabah 09:00'da okunan düşüş: aradan 24 saat
+    geçmedi ama alım BUGÜN değil."""
+    db = db_uretim
+    an = _tr_saatine_sabitle(monkeypatch, 9)
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(hours=11)         # dün 22:00 (Türkiye)
+    db.commit()
+
+    t.urun_tara(p)
+
+    (u,) = _alim_sonrasi(db)
+    assert "Alımın üzerinden 1 gün geçti;" in u.mesaj
+    assert "Bugün" not in u.mesaj
+
+
+def test_alim_sonrasi_ucuzlayinca_tek_uyari_frene_dokunmaz(db_uretim):
+    db = db_uretim
+    p, s, w, t = _alimli_kur(db)
+    _sabit_medyan_gecmisi(db, p, s)              # kilitsizken YUZDE/DIP olurdu
+    eski_ts = utc_simdi() - timedelta(days=30)
+    w.son_bildirim_ts, w.son_bildirim_fiyat = eski_ts, 1234.0
+    db.commit()
+
+    t.urun_tara(p)
+
+    uyarilar = _alim_sonrasi(db)
+    assert len(uyarilar) == 1
+    u = uyarilar[0]
+    assert u.watch_id == w.id
+    assert u.baslik == "🧾 Ürün aldıktan sonra ucuzladı"
+    assert "Ödediğin 1.000,00 TL, şimdi 900,00 TL (100,00 TL daha ucuz)" in u.mesaj
+    assert "Alımın üzerinden 3 gün geçti" in u.mesaj
+    assert u.iletim_sonrasi is None                       # gündüz: hemen
+    assert (w.son_bildirim_ts, w.son_bildirim_fiyat) == (eski_ts, 1234.0)
+    assert db.query(Alert).filter(
+        Alert.tur.in_(("HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM"))).count() == 0
+
+
+def test_alim_sonrasi_ikinci_dususte_ikinci_uyari_yok(db_uretim):
+    db = db_uretim
+    p, s, _, t = _alimli_kur(db)
+    t.urun_tara(p)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("850")
+    t.urun_tara(p)
+
+    assert p.guncel_fiyat == 850.0
+    assert len(_alim_sonrasi(db)) == 1
+
+
+@pytest.mark.parametrize("fiyat", ["1000", "1100"])
+def test_alim_sonrasi_odenene_esit_ya_da_ustunde_uyari_yok(db_uretim, fiyat):
+    db = db_uretim
+    p, _, _, t = _alimli_kur(db, fiyat=fiyat)
+    t.urun_tara(p)
+    assert _alim_sonrasi(db) == []
+    assert db.query(Alert).count() == 0
+
+
+@pytest.mark.parametrize(("gun_once", "beklenen"), [(15, 0), (14, 1)])
+def test_alim_sonrasi_on_dort_gun_siniri_dahil(db_uretim, monkeypatch,
+                                               gun_once, beklenen):
+    from keepmoney import worker as wmod
+
+    db = db_uretim
+    an = utc_simdi()
+    monkeypatch.setattr(wmod, "utc_simdi", lambda: an)    # sınır tam otursun
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(days=gun_once)
+    db.commit()
+
+    t.urun_tara(p)
+
+    assert len(_alim_sonrasi(db)) == beklenen
+
+
+def test_alim_sonrasi_kilit_zamani_bilinmeyen_kilitte_uyari_yok(db_uretim):
+    db = db_uretim
+    p, _, _, t = _alimli_kur(db, kilit_ts=False)
+    t.urun_tara(p)
+    assert db.query(Alert).count() == 0
+
+
+def test_alim_sonrasi_fiyat_okunamayan_turda_uyari_yok(db_uretim):
+    db = db_uretim
+    p, _, _, t = _alimli_kur(db)
+    p.guncel_fiyat = 900.0                       # bayat fiyat ödenenin altında
+    db.commit()
+
+    assert t.uyari_uret(p, eski_fiyat=None, fiyat_okundu=False) == 0
+    db.commit()
+    assert _alim_sonrasi(db) == []
+
+
+def test_alim_sonrasi_susturulmus_izlemeye_uyari_yok(db_uretim):
+    db = db_uretim
+    p, _, w, t = _alimli_kur(db)
+    w.sustur_bitis = utc_simdi() + timedelta(days=7)
+    db.commit()
+    t.urun_tara(p)
+    assert db.query(Alert).count() == 0
+
+
+def test_alim_sonrasi_duraklatilmis_izlemeye_uyari_yok(db_uretim):
+    """Kapatma yolu: duraklatılan izleme uyarı almaz (ürün açıkça taransa
+    bile)."""
+    db = db_uretim
+    p, _, w, t = _alimli_kur(db)
+    w.aktif = False
+    db.commit()
+    t.urun_tara(p)
+    assert p.guncel_fiyat == 900.0
+    assert db.query(Alert).count() == 0
+
+
+def test_alim_sonrasi_vazgec_ve_yeniden_aldim_yeni_pencere_acar(db_uretim,
+                                                                monkeypatch):
+    from keepmoney import worker as wmod
+    from keepmoney.servisler import izleme as izleme_svc
+
+    db = db_uretim
+    u, p, _, w, t = kur(db, fiyat="900")
+    izleme_svc.aldim(db, u, w.id, 1000.0)
+    t.urun_tara(p)
+    assert len(_alim_sonrasi(db)) == 1
+
+    # Saat ilerlesin: yeni kilit eski uyarıdan SONRA (Windows saat çözünürlüğü
+    # iki anı eşitleyebilir; pencere sınırı `created_at >= kilit_ts`).
+    ileri = utc_simdi() + timedelta(minutes=1)
+    monkeypatch.setattr(izleme_svc, "utc_simdi", lambda: ileri)
+    monkeypatch.setattr(wmod, "utc_simdi", lambda: ileri)
+    izleme_svc.vazgec(db, u, w.id)
+    izleme_svc.aldim(db, u, w.id, 1000.0)
+    assert w.kilit_ts == ileri
+    t.urun_tara(p)
+
+    assert len(_alim_sonrasi(db)) == 2
+
+
+def test_alim_sonrasi_sessiz_saatte_yazilir_ve_ertelenir(db_uretim, monkeypatch):
+    db = db_uretim
+    an = _tr_saatine_sabitle(monkeypatch, 2)
+    p, _, w, t = _alimli_kur(db)
+    w.kilit_ts = an - timedelta(days=1)
+    db.commit()
+
+    t.urun_tara(p)
+
+    uyari = db.query(Alert).filter(Alert.tur == "ALIM_SONRASI").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)
+    assert "Alımın üzerinden 1 gün geçti" in uyari.mesaj
+
+
+def test_alim_sonrasi_ve_set_uyarisi_ayni_geciste(db_uretim):
+    """CPU 50.000'e alındı, şimdi 45.000: ALIM_SONRASI. Set (bütçe 120.000)
+    toplamı ödenen fiyatla 50.000 + 60.000 = 110.000: SET_HEDEF. Dönüş
+    değeri ikisinin toplamı."""
+    from keepmoney.servisler import izleme as izleme_svc
+
+    db = db_uretim
+    u, pc, wc, t = _aldim_seti_kur(db)
+    wc.setler[0].hedef_butce = 120000
+    db.commit()
+    izleme_svc.aldim(db, u, wc.id, 50000.0)
+    pc.guncel_fiyat, pc.guncel_satici = 45000.0, "Mağaza"
+    db.commit()
+
+    assert t.uyari_uret(pc, eski_fiyat=None) == 2
+    db.commit()
+
+    assert len(_alim_sonrasi(db)) == 1
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert "110.000,00 TL" in uyari.mesaj

@@ -257,12 +257,22 @@ def k_hedef(db: Session, a) -> tuple[object, str]:
 def k_aldim(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     fiyat = _fiyat_coz(a.fiyat) if a.fiyat is not None else None
+    # Alım sonrası uyarı sözü yalnızca kilit BU çağrıda kurulduysa verilir:
+    # zaten kilitli izlemede `aldim` yalnızca ödenen fiyatı düzeltir, alım
+    # tarihi yerinde kalır; pencere dolmuş ya da uyarı gitmiş olabilir.
+    yeni_kilit = not izleme_svc.izleme_getir(db, k, a.izleme_id).kilitli
     w = izleme_svc.aldim(db, k, a.izleme_id, fiyat)
     veri = _izleme_yaniti(w)
-    return veri, "\n".join([
+    from .worker import ALIM_SONRASI_GUN  # gün sayısı tek yerde (worker)
+    satirlar = [
         f"#{veri['id']} {veri['urun']['ad']}: {_alindi_metni(veri)}",
         ("Not: bu izlemeye artık fiyat uyarısı gitmez; set toplamına ödenen "
-         f"fiyatla girer. Geri almak için: vazgec {veri['id']}")])
+         f"fiyatla girer. Geri almak için: vazgec {veri['id']}")]
+    if yeni_kilit:
+        satirlar.append(
+            f"Fiyat {ALIM_SONRASI_GUN} gün içinde ödediğinin altına inerse bir "
+            f"kez haber verilir; istemiyorsan: duraklat {veri['id']}")
+    return veri, "\n".join(satirlar)
 
 
 def k_vazgec(db: Session, a) -> tuple[object, str]:

@@ -28,7 +28,14 @@ from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch, s
 from .robots import RobotsKapisi
 from .servisler import setler as set_svc
 from .throttle import HostThrottle
-from .zaman import TR, sessiz_saat_bitisi, sessiz_saat_mi, tr_bugun, utc_simdi
+from .zaman import (
+    TR,
+    sessiz_saat_bitisi,
+    sessiz_saat_mi,
+    tr_bugun,
+    tr_gun,
+    utc_simdi,
+)
 
 log = logging.getLogger("keepmoney.worker")
 
@@ -55,6 +62,10 @@ EK_DUSUS_YUZDE = 3.0
 # `_yakin_dip_uyarisi_var`). Şemada DIP'e özel bekleme alanı yok; son DIP
 # kaydı `Alert` tablosundan okunur.
 DIP_BEKLEME_SAAT = 24
+
+# "Aldım"dan sonra bu kadar gün (sınır dahil) fiyat ödenenin altına inerse
+# tek ALIM_SONRASI uyarısı (E1; bkz. `_alim_sonrasi_uyarisi`).
+ALIM_SONRASI_GUN = 14
 
 # Sessiz saatler (Türkiye saati): uyarı yazılır, Telegram iletimi bitişe
 # ertelenir. ACİL eşiği bunu deler.
@@ -880,7 +891,13 @@ class Tarayici:
             # beklemiyor. Set uyarısı sürer — üye sete ödenen fiyatla girer
             # (`setler.uye_fiyati`). Acil olamayacağı için sessiz saat
             # kuralı normal: yazılır, iletimi ertelenir.
-            return self._set_uyarisi(w, simdi, self._iletim_ertelemesi(simdi))
+            #
+            # Tek istisna ALIM_SONRASI: alımdan sonraki ilk günlerde fiyat
+            # ödenenin altına inerse BİR kez haber verilir (iade/fiyat farkı
+            # fırsatı). `son_bildirim_*`a dokunulmaz.
+            erteleme = self._iletim_ertelemesi(simdi)
+            uretilen = self._alim_sonrasi_uyarisi(w, urun, fiyat, simdi, erteleme)
+            return uretilen + self._set_uyarisi(w, simdi, erteleme)
 
         acil = bool(w.acil_fiyat and fiyat <= w.acil_fiyat)
         hedefte = bool(w.hedef_fiyat and fiyat <= w.hedef_fiyat)
@@ -1052,6 +1069,46 @@ class Tarayici:
                  Alert.iletim_sonrasi.isnot(None),
                  Alert.iletim_sonrasi > simdi)
          .update({Alert.iletim_sonrasi: None}, synchronize_session="fetch"))
+
+    def _alim_sonrasi_uyarisi(self, w: Watch, urun: Product, fiyat: float,
+                              simdi: datetime,
+                              erteleme: datetime | None) -> int:
+        """"Aldıktan sonra ucuzladı" (E1): kilitli izlemede, alımdan sonraki
+        `ALIM_SONRASI_GUN` gün içinde (sınır dahil) okunan fiyat ödenenin
+        ALTINA inerse tek uyarı.
+
+        Alım zamanı bilinmeyen kilit (`kilit_ts` boş — göçten önce ham API ile
+        kurulmuş) ya da ödenen fiyatı olmayan kilit uyarı almaz. "Tek uyarı"
+        `Alert` tablosundan sorulur: bu kilidin penceresinde (`created_at >=
+        kilit_ts`) ALIM_SONRASI yazıldıysa bir daha yok. `vazgec` + yeniden
+        `aldim` yeni `kilit_ts` ile yeni pencere açar. Kapatmak için izleme
+        duraklatılır (duraklatılmış izleme taranmaz, uyarı almaz)."""
+        if w.kilit_ts is None or w.kilitli_fiyat is None:
+            return 0
+        gecen = simdi - w.kilit_ts
+        if gecen > timedelta(days=ALIM_SONRASI_GUN):
+            return 0
+        if not fiyat < w.kilitli_fiyat:
+            return 0
+        onceki = self.db.query(Alert.id).filter(
+            Alert.watch_id == w.id, Alert.tur == "ALIM_SONRASI",
+            Alert.created_at >= w.kilit_ts,
+        ).first()
+        if onceki is not None:
+            return 0
+        # Gün TAKVİM günüdür (Türkiye): dün 22:00'de alınıp bu sabah okunan
+        # düşüş "bugün" değil "1 gün"dür; aynı gün okunana "0 gün" denmez.
+        gun = (tr_gun(simdi) - tr_gun(w.kilit_ts)).days
+        sure = ("Bugün aldın" if gun <= 0
+                else f"Alımın üzerinden {gun} gün geçti")
+        self._uyari_ekle(
+            w, "ALIM_SONRASI", f"🧾 {urun.ad} aldıktan sonra ucuzladı",
+            f"Ödediğin {tl(w.kilitli_fiyat)}, şimdi {tl(fiyat)} "
+            f"({tl(w.kilitli_fiyat - fiyat)} daha ucuz) · "
+            f"{urun.guncel_satici}\n"
+            f"{sure}; iade ya da fiyat farkı için satıcıya bakabilirsin.",
+            simdi=simdi, iletim_sonrasi=erteleme)
+        return 1
 
     def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
         """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""

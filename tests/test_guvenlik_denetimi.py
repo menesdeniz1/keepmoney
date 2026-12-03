@@ -859,7 +859,8 @@ def test_kapali_kume_yanit_alanlari_semada_enum(istemci):
     """Arayüz bu alanlarla dallanıyor; sözleşmede kapalı küme olmalı."""
     semalar = istemci.get("/openapi.json").json()["components"]["schemas"]
     assert set(semalar["UyariYaniti"]["properties"]["tur"]["enum"]) == {
-        "HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM", "SET_HEDEF", "KAYNAK_BOZUK"}
+        "HEDEF", "YUZDE", "DIP", "SAHTE_INDIRIM", "SET_HEDEF", "KAYNAK_BOZUK",
+        "ALIM_SONRASI"}
     baglam = semalar["BaglamYaniti"]["properties"]
     assert set(baglam["sinyal"]["enum"]) == {"dip", "ucuz", "pahali"}
     assert set(baglam["trend_yonu"]["enum"]) == {"dusuyor", "yukseliyor", "sabit"}

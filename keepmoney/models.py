@@ -436,7 +436,8 @@ class Alert(Base):
     # İndeksli: izleme silinince ON DELETE SET NULL bu sütunu tarıyor.
     watch_id = Column(Integer, ForeignKey("watches.id", ondelete="SET NULL"),
                       nullable=True, index=True)
-    tur = Column(String, nullable=False)   # HEDEF | YUZDE | DIP | SAHTE_INDIRIM | SET_HEDEF | KAYNAK_BOZUK
+    # HEDEF | YUZDE | DIP | SAHTE_INDIRIM | SET_HEDEF | KAYNAK_BOZUK | ALIM_SONRASI
+    tur = Column(String, nullable=False)
     baslik = Column(String, nullable=False)
     mesaj = Column(String, nullable=False)
     okundu = Column(Boolean, default=False)
