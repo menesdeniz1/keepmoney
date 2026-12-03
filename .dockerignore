@@ -5,14 +5,20 @@
 # yere yavaş, ve daha kötüsü, bağlamda bulunan bir `.env` ya da yedek dosyası
 # imaj katmanına sızabilirdi.
 
+# NOT: .dockerignore kalıpları, .gitignore'un aksine, YALNIZCA bağlam kökünde
+# eşleşir (`__pycache__/` => `keepmoney/__pycache__/` girer). Alt dizinleri de
+# kapsaması gereken kalıplar bu yüzden `**/` ile başlar. `docs/` ve `tests/`
+# bilerek kökte bırakıldı: arayuz/ altındaki bir `tests` ya da `docs`
+# dizini derlemede gerekebilir.
+
 # Python
 .venv/
 venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-*.egg-info/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/*.egg-info/
 
 # Node — imajda `npm ci` yeniden çalışıyor, host'unki taşınmamalı
 arayuz/node_modules/
@@ -25,17 +31,17 @@ arayuz/dev-dist/
 .gitignore
 
 # Veri ve sırlar — KESİNLİKLE imaja girmemeli
-.env
-.env.*
-!.env.example
-data/
-yedekler/
-*.sqlite
-*.db
-*.dump
+**/.env
+**/.env.*
+!**/.env.example
+**/data/
+**/yedekler/
+**/*.sqlite
+**/*.db
+**/*.dump
 
 # Geliştirme ürünleri
 docs/
 tests/
-*.md
+**/*.md
 !README.md

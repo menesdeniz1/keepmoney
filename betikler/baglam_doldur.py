@@ -11,8 +11,10 @@ worker'ın yapacağı işin görünür kısmını, taramayı beklemeden önden b
 GÜVENLE TEKRAR ÇALIŞTIRILABİLİR: girdi (fiyat geçmişi) değişmediği sürece
 sinyal/dip90/medyan90/yüzdelik/gecmis_gun için aynı sonucu üretir
 (gecmis_gun = son 90 günün okuma günü; günler geçtikçe pencere kayar). Yalnızca
-`baglam_ts` her çalıştırmada güncellenir — bu satırın "en son ne zaman
-hesaplandığı" anlamına geldiği, `worker.py`deki A2 mantığıyla aynı.
+`baglam_ts` her çalıştırmada güncellenir. DİKKAT: `worker.py`de `baglam_ts`
+"en son TAZE fiyat okunan tur" demektir (okunamayan turda dokunulmaz); bu
+betik ise `guncel_fiyat`i olan her ürüne yazar, fiyatın taze olup olmadığına
+bakmaz. Yani buradaki anlamı "en son ne zaman hesaplandığı"dır.
 
 KULLANIM
     python betikler/baglam_doldur.py
@@ -78,11 +80,21 @@ def main(argv: list[str] | None = None) -> int:
                     biriktiriyor += 1
                 continue
 
-            # Worker'ın fiyat okunan turdaki YAZMA KURALIYLA BİREBİR AYNI:
-            # gecmis_gun/baglam_ts MIN_GUN eşiğinden bağımsız güncellenir
-            # (A7'nin "N/7 gün" göstergesi buna dayanıyor). gecmis_gun, sinyal
-            # kapısının 90 günlük penceresindeki okuma günüdür. Bağlam
-            # hesaplanamazsa dört sinyal sütunu boşaltılır (eski rozet kalmaz).
+            # Sütunların YAZILIŞ BİÇİMİ worker'ın fiyat okunan turuyla aynı
+            # (`worker.py::urun_tara`): gecmis_gun/baglam_ts MIN_GUN eşiğinden
+            # bağımsız güncellenir (A7'nin "N/7 gün" göstergesi buna dayanıyor),
+            # gecmis_gun sinyal kapısının 90 günlük penceresindeki okuma günüdür
+            # ve bağlam hesaplanamazsa dört sinyal sütunu boşaltılır.
+            #
+            # AYNI OLMAYAN İKİ NOKTA:
+            #  • Worker bu sütunlara YALNIZCA o turda taze fiyat okunduysa
+            #    yazar; okunamayan turda bayat `guncel_fiyat` yüzünden "az önce
+            #    doğrulandı" yanılsaması olmasın diye dokunmaz. Bu betik taze
+            #    okuma ayrımı YAPMAZ: `guncel_fiyat`i olan her ürüne yazar, yani
+            #    `baglam_ts` bayat bir fiyat için de "şimdi" olur.
+            #  • Worker geçmişi `_okuma_gecmisi` ile (son pencere ham, öncesi
+            #    günlük minimum) okur; bu betik tüm okumaları çeker. Sonuç aynı
+            #    (eski kısım yalnızca günlük minimumlara bakılıyor) ama yavaş.
             urun.gecmis_gun = gecmis_gun
             urun.baglam_ts = utc_simdi()
             urun.sinyal = baglam.sinyal if baglam else None

@@ -253,6 +253,60 @@ def dinleme_adresi(kok: pathlib.Path = KOK,
     return deger or VARSAYILAN_HOST
 
 
+def _env_ayari(kok: pathlib.Path, ad: str,
+               ortam: dict[str, str] | None = None) -> str:
+    """Bir ayarı okur: önce ortam değişkeni, sonra `.env`. Yoksa ''.
+
+    `dinleme_adresi` ile aynı öncelik (elle verilen değer dosyadakini geçer).
+    `.env` okunamıyorsa boş döner: bu yardımcı yalnızca bilgilendirme
+    uyarılarında kullanılıyor, çökmesi başlatmayı engellememeli.
+    """
+    ortam = os.environ if ortam is None else ortam
+    deger = (ortam.get(ad) or "").strip()
+    if deger:
+        return deger
+    env = kok / ".env"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if env.is_file():
+            return (env_degeri(env.read_text(encoding="utf-8").splitlines(),
+                               ad) or "").strip()
+    return ""
+
+
+# Yalnızca bu bilgisayardan erişilen adresler. Bunun dışındaki her şey
+# (0.0.0.0, bir LAN IP'si, `::`) ağdaki başkalarına da açıktır.
+YEREL_ADRESLER = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def acik_adres_uyarilari(kok: pathlib.Path, host: str,
+                         ortam: dict[str, str] | None = None) -> list[str]:
+    """Yerel olmayan adreste dinlerken kullanıcının bilmesi gerekenler.
+
+    Kayıt ucu HER ZAMAN açıktır (kapatan bir ayar yok; yalnızca IP başına hız
+    sınırı var) ve `/metrics`, token tanımsız + üretim dışı ortamda kimliksiz
+    açıktır (bkz. `api/rotalar/sistem.py`). 127.0.0.1'de bunlar yalnızca bu
+    bilgisayara görünür; 0.0.0.0'da aynı ağdaki herkese görünür. Uyarı
+    yalnızca bilgilendirir, başlatmayı engellemez.
+    """
+    if host.strip().lower() in YEREL_ADRESLER:
+        return []
+    uyarilar = [
+        f"UYARI: API {host} adresini dinliyor — aynı ağdaki HERKES erişebilir.",
+        ("  • Kayıt ucu açık: ağdaki herkes kendine hesap açabilir "
+         "(kapatan bir ayar yok; yalnızca IP başına hız sınırı var)."),
+    ]
+    token = _env_ayari(kok, "KEEPMONEY_METRIK_TOKENI", ortam)
+    ortam_adi = _env_ayari(kok, "KEEPMONEY_ORTAM", ortam)
+    if not token and ortam_adi != "uretim":
+        uyarilar.append(
+            "  • /metrics ucu KİMLİKSİZ AÇIK: istek hacimleri, hata oranları ve "
+            "tarama istatistikleri ağdan okunabilir. KEEPMONEY_METRIK_TOKENI "
+            "tanımla.")
+    uyarilar.append("  Ortak Wi-Fi'da (kafe, otel, yurt) bu kipi KULLANMA; "
+                    "internete doğrudan açma.")
+    return uyarilar
+
+
 def anahtar_satirini_doldur(satirlar: list[str],
                             anahtar: str) -> tuple[list[str], str]:
     """Anahtar satırı boşsa doldurur. Döner: (satırlar, 'yazildi'|'zaten_var'|'eklendi').
@@ -275,6 +329,55 @@ def anahtar_satirini_doldur(satirlar: list[str],
     return [*satirlar, f"{ANAHTAR_ADI}={anahtar}"], "eklendi"
 
 
+def env_izni_kisitla(yol: pathlib.Path, isletim: str | None = None) -> None:
+    """`.env`i yalnızca sahibine açar (0600). Windows'ta atlanır.
+
+    `write_text` umask'a göre 0644 üretir: aynı makinedeki başka kullanıcılar
+    JWT anahtarını ve Telegram token'ını okuyabilirdi. Windows'ta `chmod`
+    yalnızca salt-okunur bayrağını etkiler, yani anlamsızdır.
+    `isletim` testte platformu taklit etmek için (os.name global değiştirilemez).
+    """
+    isletim = os.name if isletim is None else isletim
+    if isletim == "nt":
+        return
+    # Sahibi biz değilsek (nadir) izin değişmez; bu kurulumu durdurmamalı.
+    with contextlib.suppress(OSError):
+        os.chmod(yol, 0o600)
+
+
+def _env_oku(env: pathlib.Path) -> list[str]:
+    """`.env` satırlarını okur; bozuk kodlamada çıplak yığın izi yerine
+    anlaşılır `KurulumHatasi` fırlatır.
+
+    Dosya İÇERİĞİ hataya konmaz (yalnızca `reason`): `.env` sır taşır ve
+    `UnicodeDecodeError`un `object` alanı baytların kendisidir.
+    """
+    try:
+        return env.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError as hata:
+        raise KurulumHatasi(
+            f"{env.name} UTF-8 olarak okunamadı ({hata.reason}).",
+            "Dosyayı UTF-8 kaydet ya da sil; kur.bat yenisini üretir."
+        ) from None
+
+
+# Telegram bot adresi: `.../bot<id>:<gizli>/getMe`. Başında harf/rakam olan
+# "robot" gibi sözcükler eşleşmesin diye `bot`tan önce sözcük sınırı aranır.
+_BOT_URL = re.compile(r"(?<![A-Za-z0-9])bot\d+:[A-Za-z0-9_\-]+")
+
+
+def token_maskele(metin: str, token: str = "") -> str:
+    """Hata metninden Telegram token'ını siler.
+
+    aiogram/urllib hataları isteğin URL'sini taşıyabilir ve URL'de token
+    vardır. Bilinen token düz metin olarak, bilinmeyen `bot<id>:<gizli>`
+    biçimi desenle maskelenir.
+    """
+    if token:
+        metin = metin.replace(token, "***")
+    return _BOT_URL.sub("bot***", metin)
+
+
 def env_hazirla(kok: pathlib.Path = KOK, *, anahtar: str | None = None) -> str:
     """`.env` yoksa `.env.example`tan üretir, JWT anahtarı boşsa doldurur.
 
@@ -290,6 +393,7 @@ def env_hazirla(kok: pathlib.Path = KOK, *, anahtar: str | None = None) -> str:
                 f"Ne {env.name} ne {ornek.name} var — depo eksik indirilmiş.",
                 "git clone https://github.com/menesdeniz1/keepmoney")
         env.write_text(ornek.read_text(encoding="utf-8"), encoding="utf-8")
+        env_izni_kisitla(env)            # anahtar yazılmadan ÖNCE de kısıtlı
         durum.append("olusturuldu")
 
     try:
@@ -305,6 +409,9 @@ def env_hazirla(kok: pathlib.Path = KOK, *, anahtar: str | None = None) -> str:
         metin.splitlines(), anahtar or anahtar_uret())
     if sonuc != "zaten_var":
         env.write_text("\n".join(satirlar) + "\n", encoding="utf-8")
+    # Yeni yazılmış da olsa, daha önce 0644 kalmış bir `.env` de olsa
+    # (kur.bat onarım için tekrar çalıştırılır): her seferinde kısıtla.
+    env_izni_kisitla(env)
     durum.append(sonuc)
     return "+".join(durum)
 
@@ -479,7 +586,11 @@ def _k_env(kok: pathlib.Path) -> Kontrol:
     env = kok / ".env"
     if not env.is_file():
         return Kontrol(".env", False, "dosya yok", "kur.bat")
-    deger = env_degeri(env.read_text(encoding="utf-8").splitlines(), ANAHTAR_ADI)
+    try:
+        satirlar = _env_oku(env)
+    except KurulumHatasi as hata:
+        return Kontrol(".env", False, str(hata), hata.cozum)
+    deger = env_degeri(satirlar, ANAHTAR_ADI)
     if not deger:
         return Kontrol(".env", False, f"{ANAHTAR_ADI} boş",
                        f'"{venv_python()}" betikler\\kurulum.py anahtar')
@@ -691,6 +802,30 @@ def surec_oldur(pid: int) -> bool:
     return sonuc.returncode == 0
 
 
+def kayitli_canli_surecler(kok: pathlib.Path = KOK) -> list[dict]:
+    """Kayıt dosyasındaki, HÂLÂ çalışan süreçler (bu açılış oturumuna ait olanlar).
+
+    İkinci bir `basla`, kayıt dosyasının üzerine yazar: öncekinin PID'leri
+    kaybolur ve `dur` onları bir daha bulamaz — süreçler (özellikle ayrı
+    pencerede koşan tarama worker'ı) öksüz kalır. Bu liste boş değilse yeni
+    süreç açılmamalı.
+    """
+    kayit = kayit_oku(kok)
+    if not kayit:
+        return []
+    if not kayit_gecerli_mi(kayit.get("acilis", 0.0), acilis_ani()):
+        return []
+    canlilar = []
+    for s in kayit.get("surecler", []):
+        try:
+            pid = int(s.get("pid", 0))
+        except (TypeError, ValueError):
+            continue
+        if surec_yasiyor_mu(pid, s.get("imaj", "")):
+            canlilar.append(s)
+    return canlilar
+
+
 # ── Ağ ────────────────────────────────────────────────────────────
 
 
@@ -860,6 +995,17 @@ def komut_basla(kok: pathlib.Path = KOK) -> int:
               "Önce dur.bat çalıştır; sürerse o programı kapat.")
         return 1
 
+    # Port boş ama kayıttaki süreçler yaşıyorsa (API henüz ayağa kalkmamış
+    # ya da çökmüş, worker hâlâ açık): yeni set açmak eskisini öksüz bırakır.
+    canlilar = kayitli_canli_surecler(kok)
+    if canlilar:
+        adlar = ", ".join(f"{s.get('ad', '?')} (pid {s.get('pid')})"
+                          for s in canlilar)
+        print(f"Daha önce başlatılan süreçler hâlâ çalışıyor: {adlar}.\n"
+              "İkinci bir set açmıyorum — eskileri öksüz kalırdı. "
+              "Önce dur.bat çalıştır, sonra tekrar başlat.")
+        return 1
+
     print("Ortam kontrolü\n" + "-" * 62)
     if not raporla(kontrolleri_calistir(kok)):
         print("-" * 62)
@@ -877,9 +1023,15 @@ def komut_basla(kok: pathlib.Path = KOK) -> int:
         _komut([py, "-m", "keepmoney.yedek"], cwd=kok, ad="yedek")
     except (KurulumHatasi, OSError) as e:
         print(f"   UYARI: yedek alınamadı ({e}); başlatmaya devam ediliyor.")
+    host = dinleme_adresi(kok)
+    uyarilar = acik_adres_uyarilari(kok, host)
+    if uyarilar:
+        print()
+        for satir in uyarilar:
+            print(satir)
     surecler = [
         ("api", [str(py), "-m", "uvicorn", "keepmoney.api.app:app",
-                 "--host", dinleme_adresi(kok), "--port", str(API_PORT)]),
+                 "--host", host, "--port", str(API_PORT)]),
         ("tarayici", [str(py), "-m", "keepmoney.zamanlayici"]),
     ]
 
@@ -1021,7 +1173,7 @@ def _tarama_ozeti(SessionLocal, text) -> int:
                 "SELECT host,"
                 " SUM(CASE WHEN son_fiyat IS NOT NULL THEN 1 ELSE 0 END),"
                 " COUNT(*),"
-                " SUM(CASE WHEN durum IN ('ENGELLI','BOT') THEN 1 ELSE 0 END)"
+                " SUM(CASE WHEN durum = 'ENGELLI' THEN 1 ELSE 0 END)"
                 " FROM sources GROUP BY host ORDER BY COUNT(*) DESC")):
             not_ = ""
             if engelli:
@@ -1056,7 +1208,7 @@ def komut_bot_dene(kok: pathlib.Path = KOK) -> int:
     if not env.is_file():
         raise KurulumHatasi(".env yok.", "kur.bat")
 
-    satirlar = env.read_text(encoding="utf-8").splitlines()
+    satirlar = _env_oku(env)
     token = env_degeri(satirlar, "KEEPMONEY_TELEGRAM_BOT_TOKEN")
     ad = env_degeri(satirlar, "KEEPMONEY_TELEGRAM_BOT_ADI") or ""
 
@@ -1077,7 +1229,8 @@ def komut_bot_dene(kok: pathlib.Path = KOK) -> int:
         print(f"Telegram'a sorulamadı: HTTP {hata.code}")
         return 1
     except Exception as hata:                      # ağ yoksa da anlaşılır olsun
-        print(f"Telegram'a ulaşılamadı: {hata}")
+        # Hata metni istek URL'sini taşıyabilir (`/bot<token>/getMe`).
+        print("Telegram'a ulaşılamadı: " + token_maskele(str(hata), token))
         return 1
 
     bot = (veri.get("result") or {}).get("username", "?")

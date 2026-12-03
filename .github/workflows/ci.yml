@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# Aynı dalda eski koşu, yenisi gelince iptal edilir; yalnızca PR'larda.
+# main'e push'lar iptal EDİLMEZ (her birleşmenin sonucu kayda geçsin).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   KEEPMONEY_ORTAM: test
   # Yalnızca CI için üretilmiş CSPRNG çıktısı (>= 256 bit, ayarlar.py doğruluyor).
@@ -27,6 +33,7 @@ env:
 
 jobs:
   test:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,6 +70,7 @@ jobs:
   # açılmıyordu. Ubuntu'da bütün test paketi yeşilken Windows'ta tek bir komut bile
   # çalışmıyordu — bunu ancak Windows'ta koşan bir iş yakalar.
   windows:
+    timeout-minutes: 15
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -86,6 +94,7 @@ jobs:
     # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
     # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
     if: github.event_name != 'pull_request'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     services:
       veritabani:
@@ -134,6 +143,7 @@ jobs:
   # normal test koşusunda atlanıyordu. Gerçek tarayıcıyla, yerelde çalışan
   # gerçek bir HTTP sunucusuna karşı koşuyor. Dış ağa çıkmaz.
   tarayici-motoru:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -143,8 +153,21 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt playwright
       - run: playwright install --with-deps chromium
+      # Testler tarayıcı yoksa MODÜL DÜZEYİNDE ATLANIR (tests/test_playwright.py:
+      # `pytest.skip(..., allow_module_level=True)`) ve iş yeşil görünür. Bu
+      # adım tarayıcının gerçekten açıldığını açıkça doğrular: açılamazsa iş
+      # burada kırmızı olur, sessizce atlanmaz.
+      - name: Chromium açılıyor mu
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              tarayici = p.chromium.launch(headless=True)
+              print("chromium", tarayici.version)
+              tarayici.close()
+          PY
       - name: Playwright entegrasyon testleri
-        run: pytest -q tests/test_playwright.py
+        run: pytest -q -rs tests/test_playwright.py
         env:
           # Boş bırakılınca Playwright kendi indirdiği tarayıcıyı bulur.
           KEEPMONEY_PLAYWRIGHT_CALISTIRILABILIR: ""
@@ -153,6 +176,7 @@ jobs:
   # kaynaktan sunuluyor — üretimdeki biçimin aynısı. "JSX'te düğme var"
   # ile "düğme çalışıyor" arasındaki farkı kapatan tek iş bu.
   uctan-uca:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -170,12 +194,23 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt playwright
       - run: playwright install --with-deps chromium
+      # Tarayıcı açılamazsa testler atlanıp iş yeşil kalabilir; açıkça doğrula.
+      - name: Chromium açılıyor mu
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              tarayici = p.chromium.launch(headless=True)
+              print("chromium", tarayici.version)
+              tarayici.close()
+          PY
       - name: Uçtan uca akışlar
-        run: pytest -q tests/test_e2e_arayuz.py
+        run: pytest -q -rs tests/test_e2e_arayuz.py
         env:
           KEEPMONEY_PLAYWRIGHT_CALISTIRILABILIR: ""
 
   arayuz:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -219,6 +254,7 @@ jobs:
     # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
     # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
     if: github.event_name != 'pull_request'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -274,6 +310,7 @@ jobs:
     # PR'da koşmaz (C2): sahibinin kullanmadığı yığını sınıyor. main'e push'ta
     # ve elle tetiklemede koşar; dal korumasında zorunlu değildir.
     if: github.event_name != 'pull_request'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     env:
       POSTGRES_PAROLA: yalnizca-ci-denemesi
