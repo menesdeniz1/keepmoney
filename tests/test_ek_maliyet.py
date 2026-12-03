@@ -456,6 +456,20 @@ def test_cli_ek_maliyet_yazar_kaldirir(fabrika, db, capsys):
     assert izleme_svc.izleme_getir(db, _kullanici(db), w).ek_maliyet is None
 
 
+def test_cli_ek_maliyet_eksi_tutari_reddeder(fabrika, db, capsys):
+    """parse_tl işareti yutar; "-500" sessizce 500 olarak yazılmamalı."""
+    w = _izleme(db, "Ürün", fiyat=18499.0).id
+    kod, _, _ = _cli(fabrika, capsys, "ek-maliyet", str(w), "300")
+    assert kod == 0
+
+    for eksi in ("-500", " -1.250,50"):
+        kod, out, err = _cli(fabrika, capsys, "ek-maliyet", str(w), eksi)
+        assert kod == 1
+        assert "sıfırdan büyük olmalı" in out + err
+    db.expire_all()
+    assert izleme_svc.izleme_getir(db, _kullanici(db), w).ek_maliyet == 300.0
+
+
 def test_cli_ek_maliyet_kilitli_izlemede_odeneni_hatirlatir(fabrika, db, capsys):
     w = _izleme(db, "Ürün", fiyat=900.0, hedef=None, kilitli=True,
                 kilitli_fiyat=900.0).id

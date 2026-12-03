@@ -307,6 +307,10 @@ def k_ek_maliyet(db: Session, a) -> tuple[object, str]:
     if a.tutar.strip().lower() == "yok":
         ek = None
     else:
+        # parse_tl işareti yutar ("-500" → 500); eksi tutar sessizce artıya
+        # dönmesin.
+        if a.tutar.strip().startswith("-"):
+            raise CliHatasi("Ek maliyet sıfırdan büyük olmalı; kaldırmak için 'yok'")
         ek = parse_tl(a.tutar)          # 0 da burada None'a düşer
         if ek is None:
             raise CliHatasi(f"Tutar anlaşılamadı: {a.tutar!r} "

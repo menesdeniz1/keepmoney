@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { ReceiptText, Undo2 } from 'lucide-react'
 
 import { useAldim, useVazgec } from '../api/kancalar'
-import type { Izleme, IzlemeDetay } from '../api/tipler'
-import { tarih, tl } from '../yardimcilar/bicim'
+import type { IzlemeDetay } from '../api/tipler'
+import { EK_MALIYET_ACIKLAMASI, tarih, tl } from '../yardimcilar/bicim'
 
 /**
  * E1 — "Aldım" / "Vazgeç". Kural sunucuda (`servisler/izleme.py::aldim`):
@@ -14,10 +14,10 @@ import { tarih, tl } from '../yardimcilar/bicim'
  */
 
 type AlimIzlemesi = Pick<
-  IzlemeDetay, 'id' | 'kilitli' | 'kilitli_fiyat' | 'kilit_ts' | 'alim_sonrasi_bitis'
-> & {
-  urun: Pick<Izleme['urun'], 'guncel_fiyat'>
-}
+  IzlemeDetay,
+  'id' | 'kilitli' | 'kilitli_fiyat' | 'kilit_ts' | 'alim_sonrasi_bitis'
+  | 'etkin_fiyat' | 'ek_maliyet'
+>
 
 export default function AlimBolumu({ izleme }: { izleme: AlimIzlemesi }) {
   const aldim = useAldim(izleme.id)
@@ -33,9 +33,10 @@ export default function AlimBolumu({ izleme }: { izleme: AlimIzlemesi }) {
   }
 
   function formuAc() {
-    // Kilitsizken güncel fiyat, kilitliyken ödenen fiyat önerilir; kullanıcı
+    // Kilitsizken etkin fiyat (güncel fiyat + ek maliyet; F5: kilitli_fiyat
+    // ödenen toplamdır), kilitliyken ödenen fiyat önerilir; kullanıcı
     // değiştirebilir.
-    const oneri = izleme.kilitli ? izleme.kilitli_fiyat : izleme.urun.guncel_fiyat
+    const oneri = izleme.kilitli ? izleme.kilitli_fiyat : izleme.etkin_fiyat
     setFiyat(oneri != null ? String(oneri) : '')
     hatalariSifirla()
     setFormAcik(true)
@@ -127,6 +128,14 @@ export default function AlimBolumu({ izleme }: { izleme: AlimIzlemesi }) {
             className="w-36 rounded-md border border-slate-300 px-3 py-1.5 text-sm
                        dark:border-slate-700 dark:bg-slate-950"
           />
+          {!izleme.kilitli && izleme.ek_maliyet != null && (
+            <span
+              className="text-xs text-slate-500 dark:text-slate-400"
+              title={EK_MALIYET_ACIKLAMASI}
+            >
+              ek maliyet dahil
+            </span>
+          )}
           <button
             disabled={aldim.isPending}
             className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white
