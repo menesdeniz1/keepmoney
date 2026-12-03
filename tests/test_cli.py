@@ -171,6 +171,86 @@ def test_detay_json_ve_metin(fabrika, db, capsys):
     assert kod == 0 and "Kaynaklar:" in out and "Hedef: 100,00 TL" in out
 
 
+# ─────────────────── fiyatın yaşı (B1) ───────────────────
+
+def _fiyatli_izleme(db, u, url, fiyat_gun_once, son_kontrol_gun_once=0):
+    """Ürün + kaynak + izleme; `fiyat_gun_once` gün önce fiyatlı okuma,
+    `son_kontrol` ise `son_kontrol_gun_once` gün önce. İzleme id'si döner."""
+    from datetime import timedelta
+
+    from keepmoney.models import PriceReading
+    from keepmoney.zaman import utc_simdi
+
+    simdi = utc_simdi()
+    p = Product(ad=url.rsplit("/", 1)[-1], guncel_fiyat=1500.0, izleyen_sayisi=1,
+                son_kontrol=simdi - timedelta(days=son_kontrol_gun_once))
+    db.add(p)
+    db.commit()
+    k = Source(product_id=p.id, url=url, host="magaza.com", durum="OK",
+               son_fiyat=1500.0)
+    db.add(k)
+    db.commit()
+    db.add(PriceReading(product_id=p.id, source_id=k.id, fiyat=1500.0,
+                        ts=simdi - timedelta(days=fiyat_gun_once)))
+    w = Watch(user_id=u.id, product_id=p.id)
+    db.add(w)
+    db.commit()
+    return w.id
+
+
+def _beklenen_gun(gun_once: int) -> int:
+    from datetime import timedelta
+
+    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
+    return (tr_bugun() - tr_gun(utc_simdi() - timedelta(days=gun_once))).days
+
+
+def test_liste_bayat_fiyatta_yas_metni_ve_json_alanlari(fabrika, db, capsys):
+    u = kullanici(db)
+    bayat = _fiyatli_izleme(db, u, "https://magaza.com/bayat", 10)
+    taze = _fiyatli_izleme(db, u, "https://magaza.com/taze", 0)
+    n = _beklenen_gun(10)
+
+    kod, veri = jcalistir(fabrika, capsys, "liste")
+    assert kod == 0
+    urunler = {d["id"]: d["urun"] for d in veri}
+    assert urunler[bayat]["fiyat_bayat_gun"] == n
+    assert urunler[bayat]["fiyat_ts"]
+    assert urunler[taze]["fiyat_bayat_gun"] is None
+    assert urunler[taze]["fiyat_ts"]
+
+    kod, out, _ = calistir(fabrika, capsys, "liste")
+    assert kod == 0
+    bloklar = out.split("\n#")              # izleme başına iki satırlık blok
+    bayat_blok = next(b for b in bloklar if "bayat" in b)
+    taze_blok = next(b for b in bloklar if "taze" in b)
+    assert f"fiyat 1.500,00 TL ({n} gün önceki fiyat) · hedef" in bayat_blok
+    assert "gün önceki fiyat" not in taze_blok
+
+
+def test_detay_bayat_fiyatta_yas_ve_tarih(fabrika, db, capsys):
+    from datetime import timedelta
+
+    from keepmoney.zaman import tr_saat, utc_simdi
+
+    u = kullanici(db)
+    bayat = _fiyatli_izleme(db, u, "https://magaza.com/bayat", 10)
+    taze = _fiyatli_izleme(db, u, "https://magaza.com/taze", 0)
+    n = _beklenen_gun(10)
+    tarih = tr_saat(utc_simdi() - timedelta(days=10)).strftime("%d.%m.%Y")
+
+    kod, veri = jcalistir(fabrika, capsys, "detay", str(bayat))
+    assert kod == 0
+    assert veri["urun"]["fiyat_bayat_gun"] == n and veri["urun"]["fiyat_ts"]
+    kod, out, _ = calistir(fabrika, capsys, "detay", str(bayat))
+    assert f"({n} gün önceki fiyat, {tarih})" in out
+
+    kod, veri = jcalistir(fabrika, capsys, "detay", str(taze))
+    assert veri["urun"]["fiyat_bayat_gun"] is None
+    kod, out, _ = calistir(fabrika, capsys, "detay", str(taze))
+    assert kod == 0 and "gün önceki fiyat" not in out
+
+
 # ─────────────────────────── kullanıcı seçimi ───────────────────────────
 
 def test_birden_fazla_kullanici_eposta_yok(fabrika, db, capsys, monkeypatch):
@@ -438,6 +518,59 @@ def test_durum_parolayi_maskeler(motor, capsys, monkeypatch):
     veri = json.loads(out)
     assert kod == 0 and "gizli123" not in out
     assert veri["veritabani"] == "postgresql+psycopg://ben:***@db:5432/km"
+
+
+def test_durum_tek_hesapta_fiyati_eski_urun_dolu(fabrika, db, capsys, monkeypatch):
+    """`son_basarili_okuma` servisten gelir ve eski sorguyla AYNI değerdir
+    (fiyatlı en yeni okuma; fiyatsız stokta-yok satırı sayılmaz)."""
+    from datetime import timedelta
+
+    from keepmoney.models import PriceReading
+    from keepmoney.zaman import utc_simdi
+
+    monkeypatch.delenv(cli.EPOSTA_ORTAM, raising=False)
+    u = kullanici(db)
+    _fiyatli_izleme(db, u, "https://magaza.com/eski", 10)
+    taze = _fiyatli_izleme(db, u, "https://magaza.com/taze", 2)
+    w = db.get(Watch, taze)
+    db.add(PriceReading(product_id=w.product_id,
+                        source_id=w.product.sources[0].id, fiyat=None,
+                        stokta_var=False, ts=utc_simdi()))
+    db.commit()
+    beklenen = (db.query(PriceReading.ts).filter(PriceReading.fiyat.isnot(None))
+                .order_by(PriceReading.ts.desc()).first()[0])
+    assert beklenen < utc_simdi() - timedelta(days=1)
+
+    kod, veri = jcalistir(fabrika, capsys, "durum")
+    assert kod == 0
+    assert veri["son_basarili_okuma"] == beklenen.isoformat()
+    assert veri["fiyati_eski_urun"] == 1
+
+    kod, out, _ = calistir(fabrika, capsys, "durum")
+    assert kod == 0 and "Fiyatı 7 günden eski ürün: 1" in out
+
+
+def test_durum_hesap_belirsizken_fiyati_eski_urun_yok_hata_yok(
+        fabrika, db, capsys, monkeypatch):
+    monkeypatch.delenv(cli.EPOSTA_ORTAM, raising=False)
+    a = kullanici(db, "a@x.com")
+    b = kullanici(db, "b@x.com")
+    _fiyatli_izleme(db, a, "https://magaza.com/a-eski", 10)
+    _fiyatli_izleme(db, b, "https://magaza.com/b-eski", 20)
+    _fiyatli_izleme(db, b, "https://magaza.com/b-eski-2", 30)
+
+    kod, veri = jcalistir(fabrika, capsys, "durum")
+    assert kod == 0
+    assert veri["fiyati_eski_urun"] is None
+    assert veri["son_basarili_okuma"]
+    kod, out, _ = calistir(fabrika, capsys, "durum")
+    assert kod == 0 and "günden eski ürün" not in out
+
+    # --eposta ile o hesabın sayısı; bilinmeyen adres de hata değil.
+    assert jcalistir(fabrika, capsys, "durum", "--eposta", "b@x.com")[1][
+        "fiyati_eski_urun"] == 2
+    kod, veri = jcalistir(fabrika, capsys, "durum", "--eposta", "yok@x.com")
+    assert kod == 0 and veri["fiyati_eski_urun"] is None
 
 
 # ─────────────────────────── genel ───────────────────────────

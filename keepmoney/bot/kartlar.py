@@ -176,6 +176,13 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
 
     if u.guncel_satici:                         # kazınmış veri — kaçışlı
         satirlar[-1] += f"  ·  {_govde(u.guncel_satici)}"
+    # B1 — fiyatın gerçek yaşı. Kural serviste (`urun.fiyat_bayat_gun`);
+    # değeri kartı besleyen yol `urun_svc.fiyat_yasini_isle` ile yazar
+    # (`izleme.izlemeler()` bunu yapar). Yazılmamışsa satır yok. Metin
+    # yalnızca sayı + sabit kelime: kaçış gerekmez.
+    bayat_gun = getattr(u, "fiyat_bayat_gun", None)
+    if bayat_gun is not None:
+        satirlar.append(f"🕰 {bayat_gun} gün önceki fiyat")
     if izleme.hedef_fiyat:
         fark = (u.guncel_fiyat or 0) - izleme.hedef_fiyat
         satirlar.append(

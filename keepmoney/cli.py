@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session
 
 from . import semalar
 from .fiyat import parse_tl, tl
-from .models import PriceReading, Product, Source, User, Watch
+from .models import Product, Source, User, Watch
 from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
 from .servisler import setler as set_svc
@@ -95,6 +95,10 @@ def _zaman(dt) -> str:
     return tr_saat(dt).strftime("%d.%m.%Y %H:%M") if dt else "—"
 
 
+def _gun(dt) -> str:
+    return tr_saat(dt).strftime("%d.%m.%Y") if dt else "—"
+
+
 def _hata_metni(e: Exception) -> str:
     if isinstance(e, pydantic.ValidationError):
         return "; ".join(
@@ -103,12 +107,24 @@ def _hata_metni(e: Exception) -> str:
     return str(e)
 
 
+def _fiyat_yasi(u: dict, tarihli: bool = False) -> str:
+    """" (N gün önceki fiyat)" — yalnızca servis `fiyat_bayat_gun`ü
+    doldurduysa (kural `servisler/urun.py::fiyat_bayat_gun`, burada yeniden
+    hesaplanmaz). `tarihli`: fiyatın okunduğu günü de yaz (detay)."""
+    n = u.get("fiyat_bayat_gun")
+    if n is None:
+        return ""
+    tarih = f", {_gun(_dt(u['fiyat_ts']))}" if tarihli and u.get("fiyat_ts") else ""
+    return f" ({n} gün önceki fiyat{tarih})"
+
+
 def _izleme_satiri(d: dict) -> str:
     u = d["urun"]
     ucuz = d.get("en_ucuz_kaynak")
     durum = "" if d.get("aktif", True) else "  (duraklatıldı)"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
-            f"    fiyat {tl(u['guncel_fiyat'])} · hedef {tl(d['hedef_fiyat'])}"
+            f"    fiyat {tl(u['guncel_fiyat'])}{_fiyat_yasi(u)}"
+            f" · hedef {tl(d['hedef_fiyat'])}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
             f" · son kontrol {_zaman(_dt(u['son_kontrol']))}")
@@ -156,7 +172,8 @@ def k_detay(db: Session, a) -> tuple[object, str]:
     u, b = veri["urun"], veri["urun"]["baglam"]
     satirlar = [
         f"#{veri['id']}  {u['ad']}",
-        (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'}) · "
+        (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'})"
+         f"{_fiyat_yasi(u, tarihli=True)} · "
          f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
         (f"Hedef: {tl(veri['hedef_fiyat'])} · acil: {tl(veri['acil_fiyat'])} · "
          f"yüzde düşüş: {veri['dusus_yuzdesi'] or '—'} · yeniden kur: "
@@ -443,8 +460,15 @@ def k_durum(db: Session, a) -> tuple[object, str]:
 
     dagilim = dict(db.query(Source.durum, func.count(Source.id))
                    .group_by(Source.durum).all())
-    son = (db.query(func.max(PriceReading.ts))
-           .filter(PriceReading.fiyat.isnot(None)).scalar())
+    # `durum` hesap İSTEMEZ: hesap belirlenebiliyorsa (--eposta, ortam
+    # değişkeni ya da tek kullanıcı) fiyatı eski ürün sayısı o hesabınki,
+    # belirlenemiyorsa None ve metinde satır yok — komut hata vermez.
+    try:
+        hesap = _kullanici(db, a.eposta)
+    except CliHatasi:
+        hesap = None
+    tazelik = urun_svc.tazelik_ozeti(db, hesap)
+    son = tazelik["son_basarili_okuma"]
     goc = _goc_durumu(db)
     son_yedek = son_yedek_tarihi(db.get_bind().url)
     veri = {
@@ -456,6 +480,8 @@ def k_durum(db: Session, a) -> tuple[object, str]:
                     "izleme": db.query(Watch).count()},
         "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
         "son_basarili_okuma": son.isoformat() if son else None,
+        # B1 — hesabın fiyatı 7 günden eski ürün sayısı; hesap yoksa null.
+        "fiyati_eski_urun": tazelik["fiyati_eski_urun"],
         "playwright": playwright_var_mi(),
         # API'deki `/api/sistem/yapilandirma` ile aynı kaynak: SMTP yoksa
         # sıfırlama/doğrulama bağlantıları e-postayla GİTMEZ.
@@ -474,6 +500,8 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         "Kaynak durumları: " + (", ".join(f"{k}={v}" for k, v in
                                           sorted(veri["kaynak_durumlari"].items())) or "—"),
         f"Son başarılı okuma: {_zaman(son)}",
+        *([f"Fiyatı {urun_svc.FIYAT_ESKI_GUN} günden eski ürün: {veri['fiyati_eski_urun']}"]
+          if veri["fiyati_eski_urun"] is not None else []),
         f"Son yedek: {son_yedek.strftime('%d.%m.%Y') if son_yedek else 'yok'}",
         f"Playwright: {'kurulu' if veri['playwright'] else 'YOK'}",
         ("E-posta gönderimi: " + ("açık (SMTP)" if veri["eposta_gonderimi"] else

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import exists, func
 from sqlalchemy.orm import Session
 
 from .. import affiliate, analiz
@@ -24,6 +24,17 @@ from ..zaman import tr_bugun, tr_gun, utc_simdi
 
 # `/api/sistem/ozet`teki `fiyati_eski_urun` sayımının eşiği.
 FIYAT_ESKI_GUN = 7
+
+# "Bayat ürün": son bu kadar saatte BAŞARILI okuması (PriceReading satırı)
+# olmayan, TARANMASI BEKLENEN ürün (bkz. `bayat_urun_sayisi`).
+BAYATLIK_SAAT = 24
+
+
+def _fiyatli():
+    """"Fiyatlı okuma"nın TEK tanımı — worker'ın kendi süzgeciyle aynı
+    (`PriceReading.fiyat > 0`). NULL (stokta yok) da 0 da fiyat değildir;
+    detay yolundaki `okumalar()` (`if f`) ile de aynı sonucu verir."""
+    return PriceReading.fiyat > 0
 
 
 def fiyat_bayat_gun(fiyat_ts: datetime | None, son_kontrol: datetime | None,
@@ -53,8 +64,7 @@ def fiyat_zamanlari(db: Session, urun_idler: Iterable[int]) -> dict[int, datetim
     if not idler:
         return {}
     satirlar = (db.query(PriceReading.product_id, func.max(PriceReading.ts))
-                .filter(PriceReading.product_id.in_(idler),
-                        PriceReading.fiyat.isnot(None))
+                .filter(PriceReading.product_id.in_(idler), _fiyatli())
                 .group_by(PriceReading.product_id)
                 .all())
     return dict(satirlar)
@@ -80,21 +90,25 @@ def fiyat_yasini_isle(db: Session, urunler: Iterable[Product]) -> None:
         _fiyat_yasini_yaz(u, zamanlar.get(u.id))
 
 
-def tazelik_ozeti(db: Session, kullanici: User) -> dict:
+def tazelik_ozeti(db: Session, kullanici: User | None) -> dict:
     """"Sistem çalışıyor mu, fiyatlar ne kadar taze?" — iki sayı.
 
     • `son_basarili_okuma`: KURULUMDAKİ fiyatlı son okumanın zamanı (yoksa
-      None). CLI `durum`daki aynı adlı alanla aynı anlam: worker günlerdir
-      kapalıysa bu eskir. Kullanıcıya özgü değil — worker herkes için tek.
+      None). Kullanıcıya özgü değil — worker herkes için tek; worker
+      günlerdir kapalıysa bu eskir. API `/api/sistem/ozet` ve CLI `durum`
+      aynı değeri buradan alır.
     • `fiyati_eski_urun`: KULLANICININ izlediği, fiyatı olan
       (`guncel_fiyat` dolu) ürünlerden fiyatlı son okuması
       `FIYAT_ESKI_GUN` günden (saat olarak) eski olanların sayısı.
+      `kullanici` None ise (CLI `durum` hesabı belirleyemediğinde) None —
+      hata değil; kurulum geneli bir sayı uydurulmaz.
     """
-    son = (db.query(func.max(PriceReading.ts))
-           .filter(PriceReading.fiyat.isnot(None)).scalar())
+    son = db.query(func.max(PriceReading.ts)).filter(_fiyatli()).scalar()
+    if kullanici is None:
+        return {"son_basarili_okuma": son, "fiyati_eski_urun": None}
     son_fiyat = (db.query(PriceReading.product_id.label("urun_id"),
                           func.max(PriceReading.ts).label("fiyat_ts"))
-                 .filter(PriceReading.fiyat.isnot(None))
+                 .filter(_fiyatli())
                  .group_by(PriceReading.product_id)
                  .subquery())
     sinir = utc_simdi() - timedelta(days=FIYAT_ESKI_GUN)
@@ -106,6 +120,30 @@ def tazelik_ozeti(db: Session, kullanici: User) -> dict:
                     son_fiyat.c.fiyat_ts < sinir)
             .scalar())
     return {"son_basarili_okuma": son, "fiyati_eski_urun": eski or 0}
+
+
+def bayat_urun_sayisi(db: Session) -> int:
+    """Son `BAYATLIK_SAAT` saatte başarılı okuması olmayan, en az bir AKTİF
+    izlemesi olan ürün sayısı — zamanlayıcının `bayat_urun` ölçümü ve
+    `/api/sistem/ozet` bunu çağırır (tanım tek yerde).
+
+    • "Başarılı okuma" = HERHANGİ bir `PriceReading` satırı (stokta-yok
+      dahil: sayfa sağlam okundu); engel, hata, fiyatsız sayfa satır
+      bırakmaz. `son_kontrol` başarısız okumada da yenilendiği için
+      kullanılmaz; `baglam_ts` de değil: stokta-yok okumasında yazılmıyor,
+      `betikler/baglam_doldur.py` ise okuma yapmadan yazıyor. Sorgu
+      (product_id, ts) indeksini kullanır.
+    • A2'den beri worker yalnızca aktif izlemesi olan ürünü tarar
+      (`worker.taranacak_urunler`'deki aynı EXISTS). Duraklatılmış ya da
+      izleyensiz ürün hiç taranmadığı için "bayat" sayılırsa ölçüm sessiz
+      bozulmayı değil kullanıcının tercihini gösterirdi.
+    """
+    sinir = utc_simdi() - timedelta(hours=BAYATLIK_SAAT)
+    taze_okuma = exists().where(PriceReading.product_id == Product.id,
+                                PriceReading.ts >= sinir)
+    aktif_izleme = exists().where(Watch.product_id == Product.id,
+                                  Watch.aktif.is_(True))
+    return db.query(Product).filter(aktif_izleme, ~taze_okuma).count()
 
 
 def okumalar(db: Session, urun_id: int) -> list[analiz.Okuma]:

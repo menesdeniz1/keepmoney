@@ -28,26 +28,24 @@ import os
 import signal
 import threading
 import time
-from datetime import timedelta
 
 from prometheus_client import start_http_server
-from sqlalchemy import exists
 
 from .ayarlar import ayarlar
 from .cekici import HttpCekici
 from .db import SessionLocal
 from .gunluk import log
-from .models import Alert, PriceReading, Product
+from .models import Alert, Product
 from .olcumler import bayat_urun, bekleyen_uyari, izlenen_urun, tarama_turu_suresi
+from .servisler import urun as urun_svc
 from .throttle import HostThrottle
 from .worker import Tarayici
-from .zaman import utc_simdi
 
 logger = log("keepmoney.zamanlayici")
 
 TUR_ARALIGI_SN = 60          # her dakika "sırası gelen var mı" diye bak
 TUR_BASINA_URUN = 50
-BAYATLIK_SAAT = 24
+BAYATLIK_SAAT = urun_svc.BAYATLIK_SAAT   # tanım servis katmanında
 
 # Ölçüm ucunun bağlanacağı adres. Varsayılan YALNIZCA yerel: kimliksiz uç
 # (tarama ölçümleri, domain adları) 0.0.0.0'da ağa açılıyordu. Konteynerde
@@ -122,18 +120,11 @@ class Zamanlayici:
         bekleyen_uyari.set(
             db.query(Alert).filter(Alert.telegram_gonderildi.is_(False)).count())
 
-        # "24 saattir okunamayan ürün": son BAŞARILI okumaya bakılır.
-        # `Product.son_kontrol` okuma başarısız olsa da yenilendiği için
-        # metrik sessiz bozulmayı hiç göstermiyordu. `PriceReading` satırı
-        # YALNIZCA başarılı okumada yazılır (fiyat kabul edildi ya da stokta
-        # yok); engel, hata, fiyatsız sayfa satır bırakmaz. `baglam_ts`
-        # seçilmedi: stokta-yok okumasında yazılmıyor, `betikler/
-        # baglam_doldur.py` ise okuma yapmadan yazıyor. Sorgu
-        # (product_id, ts) indeksini kullanır.
-        sinir = utc_simdi() - timedelta(hours=BAYATLIK_SAAT)
-        taze_okuma = exists().where(PriceReading.product_id == Product.id,
-                                    PriceReading.ts >= sinir)
-        bayat_urun.set(db.query(Product).filter(~taze_okuma).count())
+        # "24 saattir okunamayan ürün": son BAŞARILI okumaya bakılır ve
+        # yalnızca taranması beklenen (en az bir aktif izlemesi olan) ürün
+        # sayılır. Tanım servis katmanında tek yerde; `/api/sistem/ozet` de
+        # aynı fonksiyonu çağırır (gerekçeler orada).
+        bayat_urun.set(urun_svc.bayat_urun_sayisi(db))
 
     async def calistir(self) -> None:
         logger.info("zamanlayici_basladi", aralik_sn=TUR_ARALIGI_SN)
