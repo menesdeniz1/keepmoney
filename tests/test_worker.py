@@ -2255,6 +2255,9 @@ def test_bayat_urun_metrigi_basarisiz_okumayi_tazelik_saymaz(db):
     hic = Product(ad="Hiç okunmamış")
     db.add_all([sessiz, taze, tukenen, hic])
     db.commit()
+    # Sayaç yalnızca TARANAN (aktif izlemesi olan) ürünü sayar (B1); tanımın
+    # kendisi `test_api.py::test_bayat_urun_yalnizca_aktif_izlemeli_urunu_sayar`.
+    _aktif_izle(db, sessiz, taze, tukenen, hic)
     kaynaklar = {}
     for urun in (sessiz, taze, tukenen):
         k = Source(product_id=urun.id, url=f"https://m.com/{urun.id}", host="m.com")
