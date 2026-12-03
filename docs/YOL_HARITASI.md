@@ -1,12 +1,16 @@
-# Yol Haritası — kişisel kullanım
+# Yol Haritası 2 — sistem ve uygulama
 
-*3 Aralık 2026 · **onaylandı (3 Aralık 2026)** · önceki sürüm:
-`YOL_HARITASI.yedek-2026-12-03.md`*
+*3 Aralık 2026 · **onaylandı (4 Aralık 2026)** · tamamlanan ilk yol haritası:
+`YOL_HARITASI.2026-12-03-tamamlandi.md`*
 
-Rakamlar 3 Aralık 2026'da veritabanından ve koddan ölçüldü. Öneriler üç
-bakışın (karar ve bütçe, veri güveni, sadeleştirme) iki turluk tartışmasından
-çıktı; buradaki her kod iddiası ya lead tarafından ya da en az iki bakış
-tarafından bağımsız doğrulandı.
+Öneriler üç bakıştan çıktı: tarama motoru ve veri, kullanım yüzleri
+(CLI, web, Telegram), mühendislik sağlığı. Her bakış kodu bağımsız okudu.
+Buradaki kod iddialarını lead `dosya:satır` düzeyinde tek tek kontrol etti.
+Kontrol edilemeyenler "doğrulanmadı" diye işaretli. Belge ayrıca bağımsız
+bir eleştirmenden geçti; 12 bulgusu lead tarafından kodda doğrulanıp işlendi.
+
+Bu belgede ürün kararı yok (hangi ürüne hedef konacağı, hangisinin silineceği
+gibi). Sahibinin isteği sistemin ve uygulamanın kendisini geliştirmek.
 
 **İçindekiler:** 1 Amaç · 2 Bugünkü durum · 3 İlkeler · 4 Aşamalar ve görevler ·
 5 Başarı göstergeleri · 6 Kontrol noktaları · 7 Çıkarılanlar · 8 Asla ·
@@ -16,70 +20,89 @@ tarafından bağımsız doğrulandı.
 
 ## 1. Amaç ve ölçüt
 
-KeepMoney kişisel bir araç: tek kullanıcısı sahibi, amacı ona fayda sağlamak.
-Halka açık ürün, çok kullanıcı ve gelir modeli hedef değil. "Sapasağlam"ın
-buradaki anlamı dört soru; her görev bunlardan en az birini iyileştirir.
+İlk yol haritası özellikleri tamamladı (#37–#53). Bu tur o özelliklerin
+üstünde durduğu makineyi sağlamlaştırıyor. Hedefler:
+
+- Tarama motoru dürüst ve verimli olsun.
+- Aynı soruya her yüz aynı cevabı versin.
+- Yüzlerde kaza olmasın.
+- Kod tabanı rahat değişsin.
+
+Her görev şu sorulardan en az birini iyileştirir:
 
 1. **Güven** — gördüğüm fiyata güvenebiliyor muyum?
 2. **Zamanlama** — doğru anda haberim oluyor mu?
-3. **Karar** — hangisini, ne zaman alacağıma karar vermek kolaylaşıyor mu?
+3. **Karar** — almak kolaylaşıyor mu?
 4. **Zahmet** — beni uğraştırıyor mu?
+5. **Sistem sağlığı** — kod, test, bağımlılık ve geliştirme hızı.
 
 ## 2. Bugünkü durum
 
-> Bu bölüm onay anının ölçümüdür ve öyle bırakıldı. Yapılan işler §4'te görev
-> başına işaretli.
+> 3 Aralık 2026'da koddan ölçüldü. Gerçek veritabanına ve mağaza sitelerine
+> dokunulmadı.
+>
+> **Kod analizinden sonra (4 Aralık):** Bu belge yazıldıktan sonra yapılan
+> satır satır kod analizinin (`KOD_ANALIZI_2026-12-03.md`) doğrulanmış hataları
+> H1–H6 olarak düzeltildi (#54–#63). Bu belgedeki `dosya:satır` atıfları ve
+> ölçüler o düzeltmelerden sonraki koda (`fa2f369`) göre yenilendi. M2, M5 ve
+> T3 tarifleri yeni kurallara (MIMARI K75–K78) göre güncellendi. Bilerek
+> atlanan maddeler raporun §9'unda.
 
-### Ana bulgu: eksik olan özellik değil, okuma
+### Ana bulgu: motor sessizce yanlış şeyler yapıyor, yüzler aynı sayıyı söylemiyor
 
-| Ölçüm | Değer |
-|---|---|
-| Fiyat okunan gün sayısı (3,5 ayda) | **5** (20–23 Ağustos, 2 Aralık) |
-| Fiyatlı okuma | 73 |
-| Bugüne kadar üretilen uyarı | **0** |
-| Sinyali olan ürün | 0 / 44 |
-| Hedef fiyatı olmayan izleme | 33 / 40 |
-| "Aldım" (kilitli), acil fiyat, yüzde eşiği kullanan izleme | 0 / 40 |
-| Birden çok mağazadan izlenen ürün | 0 / 44 |
-| Kaynak durumları | 26 OK · 7 engelli · 6 beklemede · 4 stokta yok · 1 hata |
+| Bulgu | Kanıt | Soru |
+|---|---|---|
+| Hiçbir kaynaktan fiyat okunamayan ürün 30 dakika sonra yeniden kuyruğa giriyor. Süreç içi host cezası bunu worker açıkken saatte bire indiriyor, ama ceza bellekte: CLI'daki her `tara` yeni bir `Tarayici` kurduğu için sıfırdan başlıyor | `worker.py:725-726`, `throttle.py:89-90`, `cli.py:713`, `worker.py:137` | 5, ilke |
+| Yalnızca son durum tutuluyor (`Source.durum`, `DomainHealth.son_durum`). Deneme geçmişi ve ayrıntılı sebep yok; tur özeti yalnızca log'a yazılıyor | `zamanlayici.py:91-100`, `worker.py:280-306` | 1, 5 |
+| 5xx dönen ama gövdesi olan sayfa "başarılı çekim" sayılıyor, sonra "fiyat yok" diye sınıflanıyor | `cekici.py:96` (yalnızca 403/429 eleniyor) | 1 |
+| Teyit bekleyen ("beklemede") fiyat normal okuma gibi sayılıyor; teyit bir sonraki olağan aralığı (3 saat, sabit fiyatta 24 saate kadar) bekliyor | `worker.py:594-596` | 2 |
+| Telegram'a iletim turun tamamı bitince yapılıyor | `zamanlayici.py:90, 102` | 2 |
+| CLI `tara` ile üretilen uyarılar Telegram'a hiç gitmiyor; iletimi yalnızca worker yapıyor. Sahibi okumayı çoğunlukla CLI ile yapıyor | `zamanlayici.py:110-119` (tek çağıran) | 2 |
+| Bot `/durum` toplamları kendisi hesaplıyor. Liste toplamına duraklatılan, alınan ve bayat fiyatlı izlemeler de giriyor | `bot/kartlar.py:146-158` | 1 (K13'e aykırı) |
+| Telegram'da "Takipten çıkar" onay sormadan siliyor | `bot/uygulama.py:468-485` | 4 |
+| Fiyatın okunduğu gün son kontrol günüyse servis yaşı boş döndürüyor; web ve bot kartında yaş satırı çıkmıyor, CLI yalnızca son kontrol zamanını yazıyor. Worker kapalıyken fiyat taze görünüyor | `servisler/urun.py:45-59` | 1 |
+| `tara` yalnızca sayı döndürüyor; hangi ürünün neden okunamadığını söylemiyor | `cli.py:740-745` | 4 |
+| SAHTE_INDIRIM'de DIP'teki 24 saatlik fren ve 7 gün şartı yok (5 okuma günü yetiyor) | `worker.py:1048-1055`, `analiz.py:220` | 1 |
+| Engel sayfası, 403 ya da 429 görülünce çekici zinciri requests → cloudscraper → Playwright diye tırmanıyor. Kodun kendi belgesi bu merdivenin "varlık sebebi"nin bot koruma sayfalarını aşmak, cloudscraper'ın da "Cloudflare atlatma denemesi" olduğunu yazıyor. Ağsız benzetimde 403 dönen sayfa için üç katmanın üçü de denendi | `cekici.py:10, 125-135, 448-462` | ilke (bkz. S1) |
 
-- Sinyal (dip / ucuz / pahalı) son 90 günde en az **5 ayrı okuma günü** ister
-  (`keepmoney/analiz.py:32`); dip ve yüzde uyarısı **7**
-  (`keepmoney/worker.py:865, 912`). Sayılan takvim günü değil, okuma yapılan gün.
-- Ağustos okumaları 90 günlük pencereden çıktı. Bugün her ürünün penceresinde
-  en çok bir gün var; ilk sinyal için dört okuma günü daha gerekiyor.
-- Geçmiş istemeyen tek uyarı **hedef fiyat** uyarısı (`worker.py:887-895`); o da
-  33 izlemede kurulu değil.
-- Gece 00:00–08:00 arasında uyarı hiç yazılmıyor (`worker.py:870-873`).
-  Okumaların üçte biri bu saatlerde yapılmış; yani gece yapılan taramada fiyat
-  hedefe inse de haber çıkmıyor.
+### Kod tabanı: sağlıklı ama dört yerde sürtünme var
 
-Sonuç: hangi özellik eklenirse eklensin sistem bu hâliyle susar. İlk iş okuma
-gününü artırmak ve adaylara hedef koymak.
+Katmanlar büyük ölçüde kurala uyuyor:
 
-### Aktif adaylar (2 Aralık okuması)
+- Alan modülleri yalnızca standart kütüphaneyi kullanıyor.
+- Yüzler büyük ölçüde servisi çağırıyor. İstisnalar birkaç sayım ve özet
+  sorgusu: `cli.py:100, 784-803`, `bot/gonderici.py:188, 206`,
+  `api/rotalar/sistem.py:132, 153`.
 
-| # | Ürün | Fiyat | Hedef | Hedefe uzaklık |
-|---|---|---|---|---|
-| 36 | MSI MPG 272URX QD-OLED | 37.999 | 35.500 | 2.499 (%6,6) |
-| 37 | Asus ROG Strix XG27AQDMES | 23.598 | 22.500 | 1.098 (%4,7) |
-| 38 | LG UltraGear 27GX704A | 24.999 | 21.000 | 3.999 (%16,0) |
-| 39 | Asus ROG Strix XG27ACDMS | 29.369,62 | — | hedef yok |
-| 40 | Samsung Odyssey OLED G6 | 20.299 | — | hedef yok; 2. satıcı 23.999 |
-| 41 | Karr O-Flex Çift Motorlu 180×80 | 18.499 | 18.000 | 499 (%2,7) |
-| 42 | IKEA MITTZON 160×80 | 27.499 | 25.000 | 2.499 (%9,1) |
-| 43 | Ofisimi Uprise Comfort | okunamıyor | — | bot duvarı |
-| 44 | IKEA TROTTEN | 15.999 | — | hedef yok |
+Ölçümler:
 
-40 numaranın fiyatı, aynı sınıftaki 37 ve 38 için konan hedeflerin altında;
-hedefi olmadığı için sistem haber vermedi. Fiyat tek satıcıya ait (ikincisi %18
-pahalı) ve dünkü okuma.
+- Hızlı test koşusu ~66 sn sürüyor (2243 test).
+- vitest ~8 sn sürüyor (482 test).
+- `npm audit --omit=dev` sıfır açık veriyor.
+
+Sürtünme şu dört yerde:
+
+| Bulgu | Kanıt | Soru |
+|---|---|---|
+| Açık beş Dependabot PR'ının (#32–#36) beşinde de `arayuz` ve `uctan-uca` kırmızı. Kuyruk limiti 5, yani yeni npm PR'ı açılamıyor. #32 ile #33 birbirini bekliyor. `@vitest/ui` hiç kullanılmıyor | `gh pr checks 32..36`, `.github/dependabot.yml:16, 30`, `arayuz/package.json:26` | 5 |
+| `worker.py` 1436 satır. Uyarı üretimi ~450 satır; kod analizinden önceki son 8 commit'in 7'si oraya dokunmuştu, H2 düzeltmeleri de oraya girdi. Gövde notu birleştirmesi elle tekrarlanıyor | `worker.py:1012, 1024, 1044, 1053` | 5 |
+| Her yeni yanıt alanı 8–10 vitest dosyasında elle fikstür güncellemesi istiyor. Sekiz ayrı test fabrikası var. Tip kayması ise yok (23 arayüz OpenAPI ile karşılaştırıldı) | F5 commit'i `25298af` | 5 |
+| Uçtan uca testlerde 16 anlık `in sayfa.content()` kontrolü ve 19 sabit bekleme var. #52'de dalgalanma bu kalıptan çıktı | `tests/test_e2e_arayuz.py` | 5 |
+
+Ayrıca:
+
+- Her test koşusunda iki kullanımdan kaldırma uyarısı çıkıyor: anyio
+  eklentisinin `CallSpec2`'si (pytest 10'da kalkacak) ve starlette
+  TestClient'ın httpx'i ("`httpx2` kurun").
+- Dal korumasında `strict: false`.
+- `DEVIR.md`'nin son satırları bayat: "18 vitest", "`gh` kurulu değil" ve
+  "depo özel" diyor; depo herkese açık (`gh repo view` ile doğrulandı).
 
 ## 3. İlkeler
 
-**Kısıtlar (değişmez)**
+**Kısıtlar (değişmez, ilk yol haritasından)**
 
-- Worker yalnızca sahibi istediğinde açılır; kalıcı görev, servis, sunucu yok.
+- Worker yalnızca sahibi istediğinde açılır; kalıcı görev, servis ya da sunucu yok.
 - Bot duvarı aşılmaz; engelli mağaza daha sık denenmez.
 - Fiyat okuma ve uyarı kararı kural + istatistik kalır; karar yoluna dil modeli
   girmez.
@@ -87,18 +110,28 @@ pahalı) ve dünkü okuma.
   eklenmez.
 - `.env` sahibinindir; içine o yazar.
 
-**Çalışma düzeni**
+**Bu tura özgü**
+
+- Geliştirme sırasında gerçek mağaza sitelerine istek atılmaz. Motor işleri
+  sahte çekiciyle ve kayıtlı sayfalarla sınanır (M8).
+- Gerçek veritabanı yalnızca göç anında, önce yedeklenerek ve kopyada
+  denenmiş göçle değişir.
+- Ürün verisine dayanan bitti ölçütü sentetik veriyle ya da kopyada sağlanır.
+
+**Çalışma düzeni** (aynı)
 
 - Her görev ayrı dal ve PR; `main`'e CI yeşilken girer.
-- Bir görev, bitti ölçütleri sağlanmadan ve şunlar yeşil olmadan bitmiş sayılmaz:
-  `pytest`, `ruff check`, arayüz değiştiyse `tsc`, `vitest`, `eslint`.
-- İş kuralı servis katmanında yaşar; arayüz, bot ve CLI aynı servis çıktısını
+- Bir görev iki koşul sağlanmadan bitmiş sayılmaz:
+  - Bitti ölçütleri karşılanmış olur.
+  - `pytest` ve `ruff check` yeşil olur; arayüz değiştiyse `tsc`, `vitest` ve
+    `eslint` de yeşil olur.
+- İş kuralı servis katmanında yaşar. Arayüz, bot ve CLI aynı servis çıktısını
   gösterir.
-- Şema değişikliği = yeni Alembic göçü + gerçek veriyle göç testi + önce yedek.
+- Şema değişikliği şu üçünü gerektirir: yeni Alembic göçü, gerçek veriyle göç
+  testi ve önceden alınmış yedek.
 - Görevde yazmayan davranış değişikliği yapılmaz; gerekli görülürse önerilir.
-- Yeni davranışın testi yoksa görev kapanmaz.
 
-**Emek ölçeği:** K = en çok 1 gün · O = 2–4 gün.
+**Emek ölçeği:** K = en çok 1 gün · O = 2–4 gün · B = 5 gün ve üstü.
 
 ---
 
@@ -106,448 +139,568 @@ pahalı) ve dünkü okuma.
 
 | Aşama | Ne | Ne zaman | Emek |
 |---|---|---|---|
-| 0 | Kararlar ve kodsuz hazırlık | Hemen | kod yok |
-| 1 | Veriyi koru, okumayı ucuzlat | Onaydan sonra ilk | ~3 gün |
-| 2 | Gördüğüne güven, adayları kıyasla | Aşama 1'den sonra | ~3 gün |
-| 3 | Sürtünmeyi azalt | Aşama 2'den sonra | ~1,5 gün |
-| 4 | İlk sinyalden önce | Bir ürün 4 okuma gününe ulaşınca | ~2 gün |
-| 5 | Alım haftası | Sahibi "alıyorum" dediğinde | ~1,5 gün |
-| 6 | İhtiyaç doğarsa | Tetikleyicisi gelince | tek tek |
+| 0 | Sahibinin kararları | Hemen | kod yok |
+| 1 | Zemin: geliştirme sağlığı | Onaydan sonra ilk | ~7 gün |
+| 2 | Tarama motoru: dürüst ve verimli | Aşama 1'den sonra | ~8 gün |
+| 3 | Tek gerçek: kurallar servis katmanında | Aşama 2'den sonra | ~8 gün |
+| 4 | Yüzlerde kaza ve boşluk | Aşama 3'ten sonra | ~6 gün |
+| 5 | Tetikleyicili işler | Tetikleyicisi gelince | tek tek |
 
-Aşama 1–3 sırayla yapılır. Aşama 4–6 takvime değil tetikleyiciye bağlıdır.
+Aşama 1–4 sırayla yapılır. Aşama 1 önde, çünkü:
 
-### Aşama 0 — Kararlar ve kodsuz hazırlık
+- G3 `worker.py`'nin uyarı bölümünü ayırıyor. Uyarıya dokunan görevler (M5,
+  Y3, V2) ondan sonra küçülür. Motor görevleri de aynı dosyada olduğu için
+  G3 önce biter.
+- Arayüz görevleri (T1–T4) yeni bağımlılık sürümleriyle yazılır.
 
-Kod gerektirmez; sistemi ilk günden çalışır hâle getiren kısım budur.
+Aşama içinde birbirine dokunmayan görevler paralel yürüyebilir. Her görevin
+"Dosyalar" satırı buna bakmak için.
 
-| # | Karar | Önerim |
+### Aşama 0 — Sahibinin kararları
+
+Yalnızca sistemle ilgili kararlar. **S1–S7 sahibi tarafından tablodaki
+önerilerle onaylandı (4 Aralık 2026).** S3'te (a) seçildi. S6 bir depo
+ayarı; sahibi açar.
+
+| # | Karar | Onaylanan |
 |---|---|---|
-| H1 | Dokuz adayın hedef fiyatları (39, 40, 43, 44 eksik). Kargo hedefe dahil düşünülür | Sahibi belirler; 40 için bugün |
-| H2 | 43 (Ofisimi) hiç okunamıyor | Akakçe karşılığı bir kez aransın; varsa o eklenir ve 43 silinir, yoksa 43 silinir |
-| H3 | Okuma düzeni: her Claude oturumunun başında odak seti bir kez taransın mı? Bugünkü kural "yalnızca istendiğinde" | Evet; `CLAUDE.md`'ye yazılır. Okuma gününü artırmanın en ucuz yolu |
-| H4 | Web oturumu 7 günde düşüyor (`keepmoney/ayarlar.py:39`) | `.env`'e `KEEPMONEY_JWT_OMUR_DK=43200` (30 gün); sahibi yazar |
-| H5 | Aktif bakılmayan 31 izleme | Taranmaya devam etsin. A2'den sonra odak öne geçtiği için yük olmuyor; duraklatmak geçmiş birikimini durdurur |
-| H6 | CI'da zorunlu kontrol listesinin değişmesi (bkz. C2) | Evet — **onaylandı ve uygulandı (3 Aralık 2026)** |
-
-H1 ve H3 onaylanır onaylanmaz uygulanır; her oturumda `tara --izleme 36 … 44`
-(A2'den sonra `tara --set`).
-
-### Aşama 1 — Veriyi koru, okumayı ucuzlat
-
-#### A1 — Otomatik yedek *(K)* · soru 1, 4
-
-**Neden.** Tüm veri tek SQLite dosyasında ve fiyat geçmişi yeniden üretilemez.
-Bugüne kadarki iki yedek elle alındı ve canlı dosyayla aynı klasörde duruyor.
-`betikler/yedekle.sh` bash ve cron varsayıyor; Windows'ta kendiliğinden
-çalışmıyor. Sonraki görevler şema ve veriye dokunduğu için bu görev ilk.
-
-**Yapılacak**
-
-- `keepmoney/yedek.py`: `gunluk_yedek()` — SQLite ise `sqlite3` yedek API'siyle
-  veritabanının yanındaki `yedekler/` klasörüne (kurulumda `data/yedekler/`)
-  `keepmoney-YYYY-AA-GG.sqlite` üretir; o günün yedeği varsa atlar;
-  kopyada `PRAGMA integrity_check` koşar (doğrulanmayan yedek yedek değildir,
-  K39); son 7'yi tutar. PostgreSQL'de hiçbir şey yapmaz.
-- Çağrı noktaları: `betikler/kurulum.py::komut_basla` (süreçler açılmadan önce),
-  `komut_kur`'daki `alembic upgrade` öncesi, CLI'nın veri yazan komutları
-  (`ekle`, `hedef`, `sil`, `set-*`, `tara`, A2'nin `duraklat` / `surdur`'u).
-- İsteğe bağlı ikinci hedef: `KEEPMONEY_YEDEK_EK_DIZINI` verilmişse aynı dosya
-  oraya da kopyalanır (bulut eşitlenen bir klasör gibi).
-- Yedek klasörü zaten `.gitignore`'da (`data/`).
-
-**Dosyalar:** `keepmoney/yedek.py` (yeni) · `keepmoney/cli.py` ·
-`keepmoney/ayarlar.py` · `.env.example` · `betikler/kurulum.py` ·
-`tests/test_yedek.py` (yeni) · `tests/test_cli.py` · `tests/test_kurulum.py` ·
-`docs/CALISTIRMA.md` §6
-
-**Kapsam dışı:** PostgreSQL yedeği (betik zaten var), zamanlanmış yedek.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
-
-- [x] İki ayrı günde çalıştırılınca `yedekler/` altında iki dosya var
-- [x] Aynı gün ikinci çağrı yeni dosya üretmiyor
-- [x] Sekizinci yedek en eskisini siliyor
-- [x] Bozuk kopya (bütünlük denetimi başarısız) silinip hata olarak bildiriliyor,
-      komut yine de çalışıyor
-- [x] `durum --json` çıktısında son yedeğin tarihi var
-
-#### A2 — Odak taraması; duraklatma taramayı da durdursun *(K)* · soru 2, 4
-
-**Neden.** Tarama seçimi izlemeye hiç bakmıyor
-(`worker.py::taranacak_urunler`, `:161-168`): duraklatılan ürün ve izleyeni
-kalmamış 4 ürün taranmaya devam ediyor; sıra odağı bilmiyor. CLI'da yalnızca
-`tara --izleme <id…>` var; duraklatma hiçbir CLI komutunda yok.
-
-**Yapılacak**
-
-- `taranacak_urunler`: yalnızca en az bir **aktif** izlemesi olan ürün seçilir.
-  Süzgeç `EXISTS` ile yazılır; `izleyen_sayisi` sayacı bilerek kullanılmaz
-  (`worker.py:149-152`: sayaç sapmış olabilir, yanlış bir 0 ürünü sessizce
-  taramadan çıkarır).
-- Sıra: hedefi olan ya da bir sete üye izlemelerin ürünleri önce; sonra bugünkü
-  sıra.
-- CLI: `tara --set <set_id>`; `duraklat <id…>`; `surdur <id…>` (servis hazır:
-  `keepmoney/servisler/izleme.py:601-604`).
-- `tara --izleme` ve `tara --set` açık istektir: duraklatılmış izlemeyi de tarar.
-- `CLAUDE.md` komut listesi ve `README.md` güncellenir.
-
-**Dosyalar:** `keepmoney/worker.py` · `keepmoney/cli.py` ·
-`tests/test_worker.py` · `tests/test_cli.py` · `CLAUDE.md` · `README.md`
-
-**Kapsam dışı:** "odak set" diye ayrı bir işaret ya da şema; öncelik kuralı
-mevcut alanlardan türetilir.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
-
-- [x] Tüm izlemeleri duraklatılmış ürün turda seçilmiyor; biri sürdürülünce
-      yeniden seçiliyor
-- [x] İzleyeni olmayan ürün seçilmiyor
-- [x] İki kullanıcılı testte birinin duraklatması diğerinin aktif izlemesini
-      etkilemiyor
-- [x] Hedefli ya da set üyesi ürün, aynı gecikmedeki diğer ürünlerden önce geliyor
-- [x] `tara --set 2` yalnızca set üyelerini okuyor; başkasının seti 404 / hata
-- [x] `duraklat` ve `surdur` çıktısı `--json` ile aynı alanları veriyor
-
-**Bilinen sınır:** `bayat_urun` sayaçları (`zamanlayici.py`, `/api/sistem/ozet`)
-son 24 saatte okunmayan her ürünü sayıyor; artık taranmayan duraklatılmış ve
-izleyensiz ürünler de bu sayıya giriyor. B1 ile birlikte aynı `EXISTS`
-koşuluna bağlanacak.
-
-#### A3 — Sessiz saatte uyarı kaybolmasın *(K–O)* · soru 2
-
-**Neden.** 00:00–08:00 arasında acil olmayan uyarı hiç yazılmıyor; kod "durum
-güncellenmediği için sabah kendiliğinden tetiklenir" diye varsayıyor
-(`worker.py:870-873`). Worker elle açıldığı için sabah taraması çoğu zaman yok:
-dip uyarısı, sahte indirim uyarısı ve sabaha kadar geri yükselen fiyat kayboluyor.
-Okumaların üçte biri bu saatlerde.
-
-**Yapılacak**
-
-- Sessiz saat kuralı uyarının **yazılmasını** değil **Telegram'a iletimini**
-  yönetir: uyarı her saatte yazılır ve web'de, CLI'da hemen görünür.
-- `alerts.iletim_sonrasi` (nullable tarih): sessiz saatte yazılan acil olmayan
-  uyarıda bir sonraki 08:00 olur. `keepmoney/bot/gonderici.py::bekleyenleri_gonder`
-  yalnızca bu alanı boş ya da geçmiş olan uyarıyı seçer. Acil uyarı bugünkü gibi
-  hemen gider.
-- Gecikmiş iletim dürüst olsun: yazıldıktan 12 saatten sonra iletilen uyarının
-  başına yaşı eklenir ("3 gün önce:").
-- Yeni Alembic göçü. `alerts` tablosu bugün boş ve başka tablo ona bağlı değil.
-
-**Dosyalar:** `keepmoney/models.py` · `migrations/versions/…` (yeni) ·
-`keepmoney/worker.py` · `keepmoney/bot/gonderici.py` · `keepmoney/bot/kartlar.py` ·
-`tests/test_worker.py` · `tests/test_bot.py` · `tests/test_gocler.py` ·
-`docs/MIMARI.md` (yeni karar)
-
-**Kapsam dışı:** eski uyarının hiç iletilmemesi (bkz. F3).
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
-
-- [x] Saat 02:00'ye sabitlenen testte hedefe inen fiyat uyarı satırı üretiyor
-- [x] Aynı uyarı 07:59'da iletilmiyor, 08:00'de iletiliyor
-- [x] Acil uyarı 02:00'de hemen iletiliyor
-- [x] Bekleme süresi (4 saat) ve "aynı taramada tek uyarı" kuralı değişmedi
-- [x] 12 saatten eski uyarının Telegram metni yaşını söylüyor
-- [x] Göç gerçek veriyle iki yönde test edildi
-
-### Aşama 2 — Gördüğüne güven, adayları kıyasla
-
-#### B1 — Fiyatın gerçek yaşı *(K–O)* · soru 1
-
-**Neden.** `Product.son_kontrol` yanıt alınan her turda yenileniyor
-(`worker.py:584-585`), fiyat okunmasa da: stokta-yok yanıtı "kontrol edildi"
-sayılıyor. 29 numaralı izleme "2 Aralık'ta kontrol edildi" diyor ama fiyatı
-23 Ağustos'tan. Set 1'in toplamı da Ağustos fiyatına dayanıyor. Fiyatı olan 31
-ürünün 13'ünde fiyat 7 günden eski ve hiçbir yüz bunu fiyatın yaşı olarak
-söylemiyor.
-
-**Yapılacak**
-
-- Şema değişmeden `fiyat_ts`: ürünün fiyatlı son okumasının zamanı. Liste için
-  tek gruplu sorgu (ürün başına sorgu açılmaz).
-- `UrunOzet` ve `UrunDetay`'a `fiyat_ts`; kart, tablo, CLI (`liste`, `detay`) ve
-  bot kartı "N gün önceki fiyat" yazar. `son_kontrol` ile aynı günse ek metin yok.
-- `/api/sistem/ozet` ve CLI `durum`: son başarılı okuma zamanı ve fiyatı 7 günden
-  eski ürün sayısı. Panelin üstünde tek satır (uç bugün hiçbir yüzden
-  çağrılmıyor).
-
-**Dosyalar:** `keepmoney/servisler/urun.py` · `keepmoney/servisler/izleme.py` ·
-`keepmoney/semalar.py` · `keepmoney/api/rotalar/sistem.py` · `keepmoney/cli.py` ·
-`keepmoney/bot/kartlar.py` · `arayuz/src/bilesenler/IzlemeKarti.tsx` ·
-`arayuz/src/bilesenler/IzlemeTablosu.tsx` · `arayuz/src/sayfalar/Panel.tsx` ·
-`arayuz/src/api/*` · testler
-
-**Kapsam dışı:** bayat fiyatın "hedefte / fırsat / set toplamı" iddiasını
-bastırmak (F3).
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026)
-
-- [x] 29 numaralı izleme web'de, CLI'da ve botta fiyatının Ağustos'tan kaldığını
-      söylüyor (gerçek veride CLI: "102 gün önceki fiyat, 23.08.2026"; web ve
-      bot aynı servis alanını okuyor, testlerle doğrulandı)
-- [x] Bugün okunan üründe ek metin yok
-- [x] Liste ucunun sorgu sayısı en çok bir artıyor (sayaçlı test)
-- [x] Panel satırı worker iki gün kapalıyken bunu söylüyor
-
-Ek olarak: bayat ürün sayacı (`zamanlayici`, `/api/sistem/ozet`) artık yalnızca
-aktif izlemesi olan ürünü sayıyor (A2'deki "bilinen sınır" kapandı); tanım
-`servisler/urun.py::bayat_urun_sayisi`.
-
-#### B2 — Karşılaştırma tablosu *(K)* · soru 3 · bağımlılık: B1
-
-**Neden.** Dokuz aday tek sette; alınacak olan 1 + 1. Set toplamı (198.261 TL)
-bir şey söylemiyor. Karar için gereken bilgi (hedefe uzaklık, ikinci satıcı,
-fiyatın yaşı) hiçbir yerde yan yana değil; pazar derinliği yalnızca detay
-sayfasında ve bot kartında.
-
-**Yapılacak**
-
-- `keepmoney/servisler/setler.py::karsilastir(db, set)`: üye başına fiyat,
-  satıcı, satıcı sayısı, 2. fiyat ve farkı (%), hedef ve hedefe uzaklık (TL, %),
-  fiyat yaşı, kaynak durumu, puan ve yorum sayısı; varsa sinyal. Fiyata göre
-  sıralı. Geçmiş istemez.
-- CLI: `karsilastir <set_id>` (ve `--json`).
-- Şema, göç, yuva yok. Adayları ayırmak için iki set yeter ("Monitör adayları",
-  "Masa adayları").
-
-**Dosyalar:** `keepmoney/servisler/setler.py` · `keepmoney/cli.py` ·
-`tests/test_setler.py` (yeni) · `tests/test_cli.py` · `CLAUDE.md`
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026; ilk üçü gerçek veride denendi)
-
-- [x] `karsilastir 2` dokuz adayı tek tabloda gösteriyor
-- [x] 40 numarada "2. satıcı %18 pahalı" görünüyor
-- [x] Fiyatı olmayan üye (43) tabloda sebebiyle duruyor ("bot duvarı"),
-      sıralamayı bozmuyor
-- [x] Başkasının seti dönmüyor
-
-#### B3 — Aynı tablo web'de *(K–O, isteğe bağlı)* · soru 3 · bağımlılık: B2
-
-Setler sayfasında set kartının altında B2'nin çıktısı tablo olarak;
-`GET /api/setler/{id}/karsilastir`. Kararlar çoğunlukla Claude üzerinden
-veriliyorsa atlanabilir.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026, sahibinin "yol haritasını her
-şeyiyle tamamla" isteğiyle): [x] tablo masaüstünde ve 390 px genişlikte
-taşmadan görünüyor (uçtan uca test; dar ekranda tablo kendi kutusunda kayar).
-
-### Aşama 3 — Sürtünmeyi azalt
-
-#### C1 — Çözülemeyen e-posta uyarısı *(K)* · soru 4
-
-**Neden.** Ayarlar sayfasında "E-posta adresin doğrulanmadı" uyarısı kalıcı
-(`arayuz/src/sayfalar/Ayarlar.tsx:94-116`); bu kurulumda e-posta gönderimi kapalı
-olduğu için doğrulamak mümkün değil.
-
-**Yapılacak:** `eposta_gonderimi === false` iken uyarı ve düğme gizlenir
-(yapılandırma zaten çekiliyor). Yeni ayar yok.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] SMTP'siz kurulumda
-uyarı yok · [x] SMTP'li kurulumda bugünkü gibi görünüyor (vitest).
-
-#### C2 — Geliştirme döngüsünü hafiflet *(K)* · soru 4 · karar: H6
-
-**Neden.** Her push ve her PR'da 8 iş koşuyor (`.github/workflows/ci.yml:3`
-`on: [push, pull_request]`, yani PR dalında her iş iki kez). `postgres`, `imaj`
-ve `yigin` sahibinin kullanmadığı yığını sınıyor. Tam yerel koşu ~6 dakika.
-
-**Yapılacak**
-
-- Tetikleyici: `pull_request` + yalnızca `main`'e `push` (çift koşu biter).
-- `postgres`, `imaj`, `yigin`: `main`'e push'ta ve elle tetiklemede koşar; PR'da
-  koşmaz. Dal korumasındaki zorunlu kontrol listesinden çıkarılır (yoksa koşmayan
-  iş PR'ı sonsuza kadar bekletir). Göç değiştiren PR'da elle tetiklenir.
-- SQLite göç testleri (`tests/test_gocler.py`) her PR'da kalır.
-- Dependabot: Docker çıkar; pip ve npm aylık.
-- Yerelde hızlı koşu: gerçek tarayıcı testleri hariç komut `CLAUDE.md`'de;
-  tam paket PR öncesi bir kez.
-
-**Dosyalar:** `.github/workflows/ci.yml` · `.github/dependabot.yml` ·
-`CLAUDE.md` · dal koruma ayarı
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] bir PR'da 5 iş koşuyor ve
-birleşebiliyor · [x] `main`'e push'ta 8 iş koşuyor · [x] hızlı koşu komutu
-2 dakikanın altında: 1461 test 51 sn. Önce 3 dk 07 sn idi; 39 saniyelik tek
-test düzeltilince 2 dk 28 sn, testlerde bcrypt maliyeti 4'e indirilince 51 sn
-(sahibinin onayıyla; üretim maliyeti değişmedi, ayrı testle korunuyor).
-
-#### C3 — Belgeleri gerçeğe çek *(K)* · soru 4
-
-`docs/DEVIR.md` §2 hâlâ "CI 7 iş" ve Ağustos okuma oranını yazıyor; §4
-"sıradaki iş" bu yol haritasını göstermiyor. `CLAUDE.md`'ye yeni komutlar ve
-(H3 onaylanırsa) oturum başı tarama kuralı girer.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] DEVIR §2 ve §4 bu belgeyle
-çelişmiyor · [x] `CLAUDE.md` komut listesi `cli.py` ayrıştırıcısıyla aynı
-(eksik olan `sil` eklendi). H3 onaylanmadığı için oturum başı tarama kuralı
-yazılmadı.
-
-### Aşama 4 — İlk sinyalden önce
-
-**Tetikleyici:** herhangi bir ürün 90 günlük pencerede 4 okuma gününe ulaştığında.
-Bugün cümle ve sinyal üretilemediği için bu işler şimdi yapılmıyor; ilk cümle
-çıkmadan önce yapılmalı.
-
-> Tetikleyici gelmeden yapıldı: sahibi 3 Aralık 2026'da yol haritasının
-> tamamını istedi. D1–D3 aynı gün birleşti.
-
-#### D1 — Boşluklu geçmişte dürüst cümle *(K)* · soru 1, 3
-
-**Neden.** "Kaç gündür en düşük" süresi takvim günüyle sayılıyor
-(`analiz.py:206-217`): 80 güne yayılmış 5 okuma "son 2 ayın en düşüğü, tarihsel
-olarak iyi bir alım noktası" cümlesini üretiyor (sentetik veriyle denendi). Aradaki
-kampanyalar hiç görülmemiş olabilir.
-
-**Yapılacak:** süre zinciri okuma olmayan uzun boşlukta kesilir; cümle "okuma
-yapılan N gün içinde" der. Eşikler değişmez.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] 80 güne yayılı 5 okuma
-"2 ayın en düşüğü" demiyor, "okuma yapılan 5 günün" diyor · [x] kesintisiz 30
-günlük veride cümle bugünküyle harfi harfine aynı. Boşluk sınırı
-`analiz.ZINCIR_BOSLUK_GUN = 14`: 14 gün zinciri kesmez, 15 gün keser.
-
-#### D2 — Gösterge ile kapı aynı sayıyı kullansın *(K)* · soru 1
-
-**Neden.** `gecmis_gun` tüm zamanların okuma günlerini sayıyor
-(`worker.py:629`, `_okuma_gecmisi`), sinyal kapısı ise son 90 günü
-(`analiz.py:289, 328`). Arayüz "7/7 gün" gösterip yüzde uyarısını açabilir, worker
-çalmaz. Ayrıca bağlam hesaplanamadığında eski `sinyal` silinmiyor
-(`worker.py:631`): penceresi boşalan üründe eski rozet kalır.
-
-**Yapılacak:** gösterge 90 günlük penceredeki okuma gününü kullanır; bağlam
-yokken saklanan sinyal sütunları boşaltılır.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] 100 gün önce 6 günlük, son
-90 günde 1 günlük veride gösterge 1 diyor ve rozet yok. Pencere tek sabitte
-(`analiz.PENCERE_GUN`). Göç yok: kurulumdaki ürünlerin göstergesi bir sonraki
-taramada yeni anlamıyla yazılır.
-
-#### D3 — Telegram uyarısına mağaza linki ve düğmeler *(K)* · soru 2, 4
-
-**Neden.** Uyarı düz metin gidiyor (`bot/gonderici.py:155`); en ucuz mağaza
-linki yalnızca web ve CLI yanıtında. Telefonda uyarıdan mağazaya tek dokunuşla
-gidilemiyor.
-
-**Yapılacak:** uyarıya "Mağazaya git" bağlantı düğmesi ve ürün kartındaki
-düğmeler (sustur, hedef). İzlemesi silinmiş uyarıda düğme gösterilmez.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026): [x] üretilen her geri çağrı
-kodunun işleyicisi var (mevcut regresyon testi yeni klavyeyi de kapsıyor) ·
-[x] silinmiş izlemede düğmesiz metin gidiyor. Mağaza adresi web, CLI ve
-Telegram'da tek fonksiyondan gelir (`servisler/uyari.py::magaza_url`).
-Telegram klavyeli mesajı reddederse aynı metin bir kez düğmesiz gönderilir.
-
-### Aşama 5 — Alım haftası
-
-**Tetikleyici:** sahibi adaylardan birini almaya karar verdiğinde.
-
-#### E1 — "Aldım" *(K–O)* · soru 3, 4
-
-**Neden.** `kilitli` / `kilitli_fiyat` serviste ve set toplamında çalışıyor ama
-hiçbir yüzden ayarlanamıyor (yalnızca ham API). Worker kilide bakmıyor: alınan
-ürüne hedef ve dip uyarısı gitmeye devam eder (`worker.py:831-832`). Alım tarihi
-tutulmuyor ve sonradan kurulamaz.
-
-**Yapılacak**
-
-- CLI `aldim <id> [fiyat]` ve `vazgec <id>`; web kartında ve bot klavyesinde düğme.
-- `watches.kilit_ts` (nullable; yeni göç).
-- Worker kilitli izlemeye fiyat uyarısı üretmez.
-- İsteğe bağlı: alımdan sonraki N gün (varsayılan 14) fiyat ödenenin altına
-  inerse tek uyarı, sonra susar. İade edilemeyecek üründe kapatılabilir.
-
-**Bitti ölçütü** — tamamlandı (3 Aralık 2026, tetikleyici gelmeden): [x]
-"aldım" denen ürün set toplamına ödenen fiyatla giriyor · [x] kilitli izlemeye
-hedef uyarısı çıkmıyor · [x] `vazgec` eski duruma döndürüyor.
-
-İsteğe bağlı madde de yapıldı: alımdan sonraki 14 günde (14. gün dahil) fiyat
-ödenenin altına inerse tek `ALIM_SONRASI` uyarısı gider. Kapatmak için izleme
-duraklatılır. Düğmeler web'de ürün sayfasında, botta ürün klavyesinde
-("🧾 Aldım" / "↩️ Vazgeç"). Gerekçe: `MIMARI.md` K72.
-
-### Aşama 6 — İhtiyaç doğarsa
-
-| # | İş | Tetikleyici | Emek | Durum (3 Aralık 2026) |
-|---|---|---|---|---|
-| F1 | Akakçe karşılığı arama ucundaki kilit: adı hiç okunamamış üründe 409 dönüyor (`api/rotalar/izlemeler.py:135-139`); link adından ya da elle girilen sorguyla arama. Eşleşme her zaman onayla eklenir | İkinci engelli aday | K | ✔ yapıldı. Linkten türetme kuralı gerçek Akakçe'ye karşı sınanmadı; sonuç zayıfsa elle sorgu |
-| F2 | Akakçe fiyat geçmişi: yarım günlük **yazılı** araştırma (gerçek sayfaya istek gerekir; sahibinin onayıyla). İçe aktarma kodu ancak D1 bittikten ve sonuç olumluysa, ayrı işaretli seri olarak | Okuma günü birikmeye başladıktan sonra | K | ⏸ sahibinin onayını bekliyor (gerçek siteye istek) |
-| F3 | Bayat fiyat iddia üretmesin: fiyatı 7 günden eski ürün "hedefte", fırsat ve set toplamına girmesin; çok eski uyarı Telegram'a iletilmesin | B1 yerleştikten sonra | O | ✔ yapıldı (K71) |
-| F4 | Analize kapsama bilgisi (okuma günü / takvim günü); düşük kapsamada cümle çekinceli | Sinyaller görünmeye başlayınca | O | ✔ yapıldı (K70). Düşük kapsamada DIP uyarısını bastırmak ayrı karar, yapılmadı |
-| F5 | Kargo / ek maliyet alanı | Hedefe katmak yetmediğinde | K | ✔ yapıldı (K74). CLI `ek-maliyet`, API ve web formu; hedef, set bütçesi ve alım sonrası uyarısı ek dahil, sinyaller ham |
-| F6 | Tek satıcı uyarısı: en ucuz ile 2. fiyat farkı %10'u aşınca kartta ve uyarıda not; seçici kırılınca eski pazar bilgisi boşaltılsın (`worker.py:404-407`) | B2 kullanılmaya başlayınca | K–O | ✔ yapıldı |
-| F7 | Kural sağlığı: `son_guven` üç yüzde görünsün, düşüşü işaretlensin; ürün başlığı belirgin değişirse "ürün değişmiş olabilir" | İlk yanlış fiyat şüphesinde | O | ✔ yapıldı (K73). Yeni uyarı yolu yok, yalnızca işaret ve mevcut uyarıda not satırı; eşikler ölçülmemiş |
-| F8 | Hiç sınanmamış site kuralları (incehesap, itopya, mediamarkt, cimri, tebilon) | O siteden ilk gerçek link eklendiğinde | K | ⏸ gerçek link bekliyor; link uydurulmaz |
-
-F1 ve F3–F7 tetikleyicileri gelmeden, sahibinin "yol haritasını her
-şeyiyle tamamla" isteğiyle yapıldı.
+| S1 | **Engelde zincir dursun mu?** Bugün engel sayfası ya da 403/429 görülünce zincir cloudscraper'a, sonra gerçek tarayıcıya tırmanıyor; kodun belgesi bunun amacını bot koruma sayfalarını aşmak diye yazıyor. "Bot duvarı aşılmaz" ilkesiyle çelişiyor | Evet. Engel görülünce zincir durur, kaynak engelli sayılır. Üst katmana yalnızca "sayfa geldi ama fiyat yok, JS gerekebilir" durumunda geçilir. cloudscraper zincirden çıkar. Bazı kaynaklar okunmaz hâle gelebilir; etkisi M1 kaydıyla ölçülür |
+| S2 | **Okuma alışkanlığı** (eski H3). M7'deki `tara --gunluk` geniş kapsamlı; `CLAUDE.md` bugün yalnızca istenince ve dar kapsamla (`--izleme`, `--set`) taramaya izin veriyor | Oturum başında Claude `durum --json` ile bayat fiyat sayısını söyler ve taramayı önerir; `tara --gunluk` yalnızca sahibi "evet" derse koşar. `CLAUDE.md`'ye "`--gunluk` istenince çalışabilir" diye eklenir. Kendiliğinden tarama yok |
+| S3 | **Seyrek veride uyarı politikası** (F4'ten kalan) | (a) Kapsama düşükken DIP ve SAHTE_INDIRIM yazılmasın. Alternatif (b): hedefsiz izlemelerde "son doğrulanmış okumadan beri en az %X düşüş" varsayılan kuralı. Önerim (a): (b) yeni gürültü kaynağı olur |
+| S4 | **Kayıtlı sayfa örnekleri nerede dursun?** (M8) | Ham sayfalar bugünkü gibi `hata_html/` altında kalır (`.gitignore:20`; bugün 70 sayfa var). Depo herkese açık (doğrulandı); oraya yalnızca küçültülmüş ve kişisel veriden arındırılmış parçalar girer |
+| S5 | **Açık istekte geri çekilme.** `tara --izleme <id>` engelli kaynaktaki beklemeyi aşsın mı? | Yalnızca tek `--izleme <id>` isteğinde; `--set`, çok id, tur ve `--gunluk` aşmaz. Aşınca da tek istek atılır, engelde tırmanma olmaz (S1). Host başına en az 1 saat ara kalır |
+| S6 | **Dal korumasında `strict: true`.** PR'ın CI'ı en güncel `main`'e göre koşsun mu? Bugün iki paralel PR ayrı ayrı yeşilken birlikte `main`'i kırabilir; örneğin aynı `down_revision`'a bağlı iki göç. Bu henüz yaşanmadı | Evet. Bedeli: `main` ilerlediyse PR yeniden koşar (~5 dk). Depo ayarı olduğu için sahibi açar |
+| S7 | **CLI taraması uyarıyı iletsin mi?** Bugün `tara`nın ürettiği uyarılar worker açılana kadar bekliyor; `CLAUDE.md` "Telegram'a göndermez" diyor | Evet: `tara` sonunda bekleyen uyarılar sessiz saat kuralına uyarak iletilir; `CLAUDE.md` güncellenir (M5) |
+| S8 | Önceki listeden devam edenler: H4 (web oturum süresi `.env`'de) ve F2 (Akakçe geçmiş araştırması; gerçek siteye istek gerektirir) | Değişiklik yok, sahibinde |
+
+### Aşama 1 — Zemin: geliştirme sağlığı
+
+#### G1 — Dependabot kuyruğunu boşalt *(K–O)* · soru 5
+
+- **Sorun:** Beş büyük sürüm PR'ı kırmızı ve kuyruğu tıkıyor (bkz. §2).
+  Sebepler:
+  - #32 (plugin-react 6) vite 8 istiyor, #33 (vite 8) ise plugin-react 6
+    istiyor; `npm ci` ERESOLVE ile düşüyor.
+  - #36 (@vitest/ui 5) vitest 5 istiyor; paket zaten kullanılmıyor.
+  - #34 (recharts 3) `FiyatGrafigi.tsx` 324 ve 326. satırlarda iki tip hatası
+    veriyor.
+- **Yapılacak:**
+  - `@vitest/ui` kaldırılır, #36 kapanır.
+  - vite 8 ile @vitejs/plugin-react 6 tek PR'da alınır.
+    `dependabot.yml`'e `vite` ve `@vitejs/*` için büyük sürümleri de kapsayan
+    bir grup eklenir.
+  - recharts 3: `FiyatGrafigi.tsx` ve `SetGecmisGrafigi.tsx` düzeltilir.
+    Davranışı uçtan uca grafik testleri doğrular; testler `.recharts-*` sınıf
+    adlarına bağlı.
+- **Bitti:**
+  - Üç güncelleme `main`'de, CI yeşil.
+  - #32, #33, #34 ve #36 birleşmiş ya da yerine geçen PR'la kapanmış.
+  - `npm audit --omit=dev` sıfır açık.
+- **Dosyalar:** `arayuz/package.json`, lock, `vite.config.ts`, iki grafik
+  bileşeni, `.github/dependabot.yml`.
+
+#### G2 — Tailwind 4 *(O)* · soru 5 · bağımlılık: G1
+
+- **Sorun:** #35'te derleme `src/index.css`'te düşüyor (v4'te PostCSS
+  eklentisi ayrı paket). Tailwind 4'te varsayılanı değişen sınıflar var:
+  `shadow-sm` 3, yalın `rounded` 20, yalın `border` 78 kez geçiyor.
+- **Yapılacak:**
+  - `npx @tailwindcss/upgrade` ile başlanır.
+  - `tailwind.config.js` içindeki dip, ucuz ve pahalı renkleri taşınır.
+  - autoprefixer çıkar.
+  - Görsel regresyon testi yok, ekranlar elle karşılaştırılır. Panel, detay,
+    setler ve fırsatlar ekranlarının açık ve koyu temada önce/sonra ekran
+    görüntüleri PR'a eklenir.
+- **Bitti:** #35 kapanmış, CI yeşil, ekran görüntüleri PR'da.
+- **Dosyalar:** `arayuz/` yapılandırma dosyaları, `src/index.css`, sınıf
+  adı değişen bileşenler.
+
+#### G3 — Uyarı üretimini `worker.py`'den ayır *(O)* · soru 5
+
+- **Sorun:** `worker.py`'deki `Tarayici` sınıfı beş iş yapıyor:
+  - kira ve kuyruk
+  - kaynak okuma
+  - ürün tarama
+  - uyarı üretimi (~450 satır)
+  - geçmiş ve aralık
+
+  Her yeni "not satırı" özelliği aynı satırları düzenliyor (`{saglik}{tek_satici}`,
+  `worker.py:1012, 1024, 1044, 1053`). Paralel çalışmada çakışma buradan çıkıyor.
+- **Yapılacak:**
+  - Uyarı üretimi yeni bir modüle taşınır, `keepmoney/uyari_uretimi.py`.
+    Gidecekler:
+    - `uyari_uret`'ten `_uyari_ekle`'ye kadarki metotlar
+    - iletim erteleme yardımcıları
+    - set ve alım sonrası yardımcıları
+    - `_bozuk_kaynak_uyar` (`worker.py:733-766`)
+
+    Davranış değişmez. `_baslik_isle` okuma yoluna ait, `worker.py`'de kalır.
+  - Gövde notları tek fonksiyondan gelir: `govde_notlari(urun) -> list[str]`.
+  - Testlerdeki `worker.utc_simdi` ve `worker.sessiz_saat_mi` yamaları yeni
+    hedefe taşınır. Taşınmazsa yama sessizce boşa düşer.
+- **Bitti:**
+  - Hızlı koşu aynı test sayısıyla yeşil.
+  - `worker.py`'de uyarı metni kurulmuyor.
+  - `grep -nE 'setattr\(\w+, "(utc_simdi|sessiz_saat_mi)"' tests/`
+    taramasındaki her isabet elle kontrol edilmiş. Testler modülü takma adla
+    yamaladığı için (`w`, `wmod`, `worker_modulu`) düz grep yetmez.
+- **Dosyalar:** `worker.py`, yeni `uyari_uretimi.py`, `tests/test_worker.py`,
+  `tests/test_bot.py`, `tests/test_cli.py`.
+- **Not:** Bu iş sürerken başka bir görev `worker.py`'ye dokunmaz.
+
+#### G4 — Test uyarılarını sıfırla *(K)* · soru 5
+
+- **Yapılacak:**
+  - `pyproject.toml`'a `addopts = "-p no:anyio"` eklenir. Testler anyio'yu
+    kullanmıyor.
+  - httpx2 yerelde denenir. Uyarı kalkar ve tüm testler geçerse
+    `requirements.txt`'te `httpx` yerine yazılır; geçmezse rapor edilir.
+- **Bitti:** Hızlı koşu sıfır uyarıyla yeşil.
+- **Dosyalar:** `pyproject.toml`, `requirements.txt`.
+
+#### G5 — Uçtan uca testlerde bekleyen kontroller *(K)* · soru 5
+
+- **Yapılacak:**
+  - 16 adet `in sayfa.content()` kontrolü `expect(...).to_be_visible()`
+    biçimine çevrilir.
+  - 19 sabit bekleme, beklenen durumun `expect`'iyle değiştirilir.
+  - Olumsuz kontrollerden önce olumlu bir sinyal beklenir.
+- **Bitti:**
+  - `grep -c "in sayfa.content()"` ve `grep -c wait_for_timeout` sıfır döner;
+    gerekçeli istisnalar yorumla işaretli.
+  - Tam paket yerelde arka arkaya üç kez yeşil.
+- **Dosyalar:** `tests/test_e2e_arayuz.py`.
+
+#### G6 — Vitest fikstür fabrikası ve sözleşme bekçisi *(K)* · soru 5
+
+- **Yapılacak:**
+  - Yeni `arayuz/src/__tests__/fabrika.ts`: tüm alanları varsayılanla dolu,
+    `Partial` ile ezilebilen fabrikalar. Sekiz ayrı fabrika buna geçer.
+  - Yeni `tests/test_arayuz_sozlesmesi.py`: `tipler.ts` arayüzlerini açık bir
+    eşleme tablosuyla OpenAPI yanıt modelleriyle karşılaştırır. Fark varsa
+    alanı söyleyerek düşer.
+  - `/api/sistem/ozet`'e `response_model` eklenir.
+  - Tip üretimine (openapi-typescript) geçilmez; ölçülen kayma sıfır.
+- **Bitti:**
+  - Yeni bir yanıt alanı tek fabrika dosyasına eklenerek bütün vitest
+    paketinde geçer.
+  - Sözleşme testi yeşil.
+- **Dosyalar:** `arayuz/src/__tests__/`, `tests/`, `semalar.py`,
+  `api/rotalar/sistem.py`.
+
+#### G7 — Kuralları teste bağla *(K)* · soru 5
+
+- **Yapılacak:**
+  - AST testi, iki kural:
+    - Alan modülleri (`analiz`, `karar`, `fiyat`, `zaman`) sqlalchemy,
+      requests, fastapi, aiogram ve `.models` içe aktaramaz.
+    - Yüzler (`cli`, `bot/`, `api/rotalar/`) sorgu kuramaz. Bugünkü
+      istisnalar (§2) gerekçeli bir izin listesiyle başlar; T1 sayım
+      sorgularını servise taşıdıkça liste küçülür.
+  - Göç bekçisi: Alembic tek head'e sahip olmalı.
+  - Yeni göç testleri `tests/gocler/test_<rev>.py` olarak ayrı dosyaya
+    yazılır. Ortak yardımcılar o dizinin `conftest.py`'sine taşınır.
+- **Bitti:** Kuralı bozan sahte bir içe aktarma testte düşüyor (testin
+  testi). Bekçi testleri yeşil.
+- **Dosyalar:** yeni `tests/test_katmanlar.py`, `tests/test_gocler.py`,
+  yeni `tests/gocler/`.
+
+#### G8 — Bayat belgeler *(K)* · soru 5
+
+- **Yapılacak:**
+  - `DEVIR.md`'nin son satırları ve "Her değişiklikten sonra" bölümü
+    `CLAUDE.md` ile eşitlenir: hızlı koşu ile tam paket ayrımı.
+  - `BACKLOG.md`'nin başına "arşiv, tamamlandı" notu konur.
+  - `DEVIR.md`'deki "depo özel" ifadesi düzeltilir; depo herkese açık.
+- **Bitti:** `DEVIR.md`'de "18 vitest", "`gh` kurulu değil" ve "depo özel"
+  geçmez.
+- **Dosyalar:** `docs/DEVIR.md`, `docs/BACKLOG.md`.
+
+### Aşama 2 — Tarama motoru: dürüst ve verimli
+
+#### M1 — Okuma denemeleri kalıcı kaydedilsin *(O)* · soru 1, 5
+
+- **Sorun:** Bir kaynağın neden okunamadığı yalnızca o anki log'da kalıyor
+  (`zamanlayici.py:91-100`). Kaynak tablosunda yalnızca son durum ve hata serisi
+  tutuluyor. "Hangi mağaza ne zamandır, neden okunmuyor?" sorusunun cevabı yok.
+- **Yapılacak:**
+  - Her denemeye bir satır: `okuma_denemeleri` (kaynak, zaman, yöntem, HTTP
+    kodu, sebep, süre, tur). Ürün tarayan her tura bir satır (boş turlar yazılmaz): `tarama_turlari` (başlangıç,
+    bitiş, sayılar, tetik: tur / izleme / set / günlük).
+  - 90 günden eski denemeler budanır.
+  - `durum --json`'a `saglik_ozeti` eklenir: son 7 günde kaynak başına başarı
+    oranı, son başarılı okuma ve en sık hata sebebi.
+  - Yeni Alembic göçü; kopyada ileri/geri denenir, önce yedek alınır.
+- **Bitti:**
+  - Sahte çekiciyle koşan turdan sonra iki tabloda beklenen satırlar oluşur.
+  - `durum --json` alanı testli.
+  - Göç gerçek verinin kopyasında ileri ve geri çalışır.
+- **Dosyalar:** `models.py`, `worker.py`, `zamanlayici.py`, `servisler/`
+  (sağlık özeti), `cli.py`, yeni göç.
+
+#### M2 — Engelde dur, kalıcı geri çekil *(O)* · soru 1, 5 · karar: S1, S5
+
+- **Sorun:**
+  - Engel görülünce zincir üç katman tırmanıyor (§2, `cekici.py:448-462`);
+    her deneme üç istek.
+  - `worker.py:725-726` hiçbir kaynaktan cevap gelmezse ürünü 30 dakika sonra
+    yeniden kuyruğa alıyor. Süreç içi host cezası (5 → 60 dk,
+    `throttle.py:89-90`) bunu worker açıkken saatte bire indiriyor. Yine de
+    engelli mağaza günde ~24 deneme, ~72 istek alıyor. Bu "engelli mağaza
+    daha sık denenmez" ilkesine aykırı.
+  - Ceza bellekte. CLI'daki her `tara` yeni bir `Tarayici` ve yeni bir
+    `HostThrottle` kuruyor (`cli.py:713`, `worker.py:137`); engelli host her
+    çağrıda yeniden deneniyor.
+- **Önkoşul karşılandı:** Cloudflare'in JS-algılama betiği eskiden normal
+  sayfayı "engelli" yapıyordu (kod analizi §4 #1). Bu kuralla birleşseydi
+  çalışan bir mağaza haftalarca beklemeye düşerdi. #62'de giderildi; M2'nin
+  testleri bu betiği içeren bir sayfanın engel SAYILMADIĞINI da sınar.
+- **Yapılacak:**
+  - S1'e göre: engel (403/429/`engel_mi`) görülünce zincir durur.
+  - Kaynak bazında kalıcı bekleme: `son_kontrol + min(2^(hata_serisi−3) gün,
+    7 gün)`. Mevcut `hata_serisi` alanı kullanılır, yeni sütun gerekmez.
+    Bekleme veritabanında olduğu için CLI ve worker aynı kurala uyar.
+  - Ürünün tüm kaynakları beklemedeyse ürün aralığı en erken kaynağa göre
+    kurulur.
+  - Açık istekte (S5): bekleme yalnızca tek `tara --izleme <id>` isteğinde
+    aşılır. `--set`, çok id, tur ve `--gunluk` aşmaz. Aşınca da tek istek
+    atılır, engelde tırmanma olmaz; host başına en az 1 saat ara kalır.
+- **Bitti:**
+  - Test: 403 dönen kaynakta tek katman çağrılır (S1).
+  - Test: S5'in tek `--izleme` istisnası ve 1 saatlik host arası.
+  - Test: engelli kaynak üç başarısızlıktan sonra gün ölçeğinde ertelenir ve
+    yedi günü aşmaz; başarılı okuma seriyi sıfırlar.
+  - Test: yeni bir `Tarayici` örneğiyle de beklemedeki engelli kaynak
+    çağrılmaz.
+- **Dosyalar:** `cekici.py`, `worker.py`, `karar.py` (saf aralık hesabı).
+
+#### M3 — Sayfa sınıflandırması dürüst olsun *(K)* · soru 1
+
+- **Sorun:**
+  - `cekici.py:96` yalnızca 403 ve 429'u eliyor. 500, 502 ve 503 gövdeleri
+    ayıklayıcıya gidiyor, sonuç "fiyat yok" olarak kaydediliyor.
+  - F7'nin başlık takibi bu sayfalarda da çalışıyor, bu yüzden geçici bir hata
+    sayfası "ürün değişmiş olabilir" serisini besleyebilir.
+- **Yapılacak:**
+  - 5xx ayrı bir sebep olur ("sunucu-hatasi") ve okuma sayılmaz.
+  - Başlık takibi yalnızca fiyat ya da stok sinyali olan sayfada çalışır.
+- **Bitti:** Testlerde 503 gövdesi fiyat-yok sayılmaz ve `baslik_farkli_seri`
+  artmaz.
+- **Dosyalar:** `cekici.py`, `worker.py`.
+
+#### M4 — Teyit okuması daha erken, ama aynı turda değil *(K)* · soru 1, 2
+
+- **Sorun:** Koruma katmanının "beklemede" dediği fiyat sıçraması cevap
+  alınmış sayılıyor (`worker.py:594-596`). Teyit bir sonraki olağan aralığa
+  (3 saat, sabit fiyatta 24 saat) kalıyor. Worker elle açılıp kısa süre
+  çalıştığı için teyit çoğu zaman hiç gelmiyor.
+- **Yapılacak:**
+  - Kaynaklardan biri beklemedeyse ürün aralığı `ARALIK_MIN_DK` (30 dk) olur.
+  - Teyit zamanla ayrışır; aynı turda yeniden okuma yapılmaz. Aynı sayfa
+    saniyeler sonra aynı ayıklayıcıdan geçerse yanlış okuma kendini teyit
+    eder. `karar.py:161-163` bunu açıkça yasaklıyor.
+  - `tara --gunluk` (M7) beklemedeki kaynağı en az 30 dk ara şartıyla
+    yeniden okur.
+- **Bitti:** Test: beklemede kalan kaynağın ürünü 30 dk sonraya kurulur;
+  aynı tur içinde ikinci çağrı yapılmaz.
+- **Dosyalar:** `worker.py`, `cli.py`.
+
+#### M5 — Uyarılar beklemesin *(K–O)* · soru 2 · karar: S7
+
+- **Sorun:**
+  - `_uyarilari_ilet` yalnızca `tur_calistir` bittikten sonra çağrılıyor
+    (`zamanlayici.py:90, 102`). Uzun bir turda ilk ürünün hedef uyarısı turun
+    sonunu bekliyor.
+  - `bekleyen_uyari` ölçümü artık hiç gitmeyecek eski uyarıları da sayıyor
+    (F3'ten kalan).
+  - CLI `tara` ile üretilen uyarıları hiçbir şey iletmiyor; iletimi yalnızca
+    worker yapıyor (`zamanlayici.py:110-119`).
+- **Yapılacak:**
+  - İletim, tur sürerken belirli aralıkla ya da ürün başına tetiklenir.
+  - Ölçüm yalnızca gidecek uyarıları sayar.
+  - S7'ye göre `tara` sonunda bekleyen uyarılar iletilir (sessiz saat
+    kuralı aynen); `CLAUDE.md`'deki "Telegram'a göndermez" cümlesi
+    güncellenir.
+  - Gönderimin bugünkü kuralları korunur (MIMARI K77):
+    - Ağ hatası, zaman aşımı ve Telegram 5xx `GeciciHata`'dır. Ara iletimde
+      de deneme sayacını yakmaz. İletim döngüsünü durdurur ama taramayı
+      durdurmaz; bekleyenler bir sonraki tetikte yeniden denenir.
+    - Gece ertelemesi (`iletim_sonrasi`) olan uyarı ara iletimde de bekler.
+      Erteleme yalnızca ACİL uyarısı gerçekten yazılınca kalkar.
+- **Bitti:**
+  - Testte ilk ürünün uyarısı ikinci ürün taranmadan iletim kuyruğundan
+    çıkar.
+  - Ölçüm testli.
+  - CLI taramasından sonra uyarı sahte postacıya gider (S7).
+  - Ara iletimde `GeciciHata` gelince tarama sürer, sayaç artmaz.
+- **Dosyalar:** `zamanlayici.py`, `worker.py`, `cli.py`, `bot/gonderici.py`,
+  `CLAUDE.md`.
+
+#### M7 — `tara --gunluk` *(K)* · soru 2, 4 · karar: S2
+
+- **Sorun:** Okuma günü sistemin tek darboğazı. Bugün okunmamış ürünleri tek
+  komutla taratmanın yolu yok. `tara` ya tam tur yapıyor ya da tek tek id
+  istiyor.
+- **Yapılacak:**
+  - `tara --gunluk [--sure DK]`: bugün (Türkiye günü) hiç okunmamış aktif
+    ürünler önce gelir, süre dolunca durur.
+  - Seçim servis katmanında yapılır: `bugun_okunmamis_urunler`.
+  - Engelli kaynaklar M2'ye uyar.
+- **Bitti:** Test: bugün okunmuş ürün seçilmez, süre sınırı turu keser, JSON
+  çıktısı ürün listesi verir.
+- **Dosyalar:** `cli.py`, `servisler/` (seçim), `CLAUDE.md` (komut listesi).
+
+#### M8 — Kayıtlı sayfa korpusunu worker'a bağla *(K)* · soru 1, 5 · karar: S4
+
+- **Sorun:** Şu işler gerçek sayfa örneği olmadan ölçülemiyor ve sınanamıyor:
+  - ayıklayıcı ve site kuralları
+  - F7 eşikleri
+  - Amazon ve Trendyol/HB sorunları (DEVIR §4.3–4.4)
+
+  Geliştirmede gerçek siteye istek atılmıyor. Elde `hata_html/` altında 70
+  gerçek sayfa var (`.gitignore`'da). `betikler/kaynak_dene.py` `--html-kaydet`
+  ve ağsız `--incele` seçeneklerini zaten sunuyor; worker bu yolu kullanmıyor.
+- **Yapılacak:**
+  - Sahibinin başlattığı taramada başarısız ya da işaretli okumanın sayfası
+    `hata_html/<host>/<sha1>.html` altına yazılır. Üst sınır ve
+    budama vardır.
+  - `kaynak_dene --incele` bir klasördeki bütün sayfaları ağsız koşar.
+  - Depoya girecek küçültülmüş örnekler S4'e göre `tests/sayfalar/` altına
+    konur.
+- **Bitti:**
+  - Sahte çekiciyle başarısız okuma bir dosya bırakır ve sınırı aşmaz.
+  - Klasörlü `--incele` testli ve ağ çağırmıyor.
+- **Dosyalar:** `worker.py`, `betikler/kaynak_dene.py`, `.gitignore` (gerekirse).
+
+### Aşama 3 — Tek gerçek: kurallar servis katmanında
+
+#### T1 — Tek hesap özeti *(O)* · soru 1, 4
+
+- **Sorun:** "Kaç izleme, kaçı hedefte, toplam ne?" sorusunu üç yüz ayrı
+  hesaplıyor. Bot `/durum` toplamı kendisi topluyor ve duraklatılan, alınan,
+  bayat fiyatları da katıyor (`bot/kartlar.py:146-158`).
+- **Yapılacak:**
+  - `servisler/ozet.py::hesap_ozeti` eklenir. CLI `durum`, bot `/durum` ve web
+    panel kutuları bunu gösterir.
+  - Bayat ve duraklatılmış izlemeler toplamın dışında kalır, dışarıda kalan
+    sayısı ayrıca verilir.
+- **Bitti:** Üç yüzün aynı veriyle aynı sayıyı verdiğini gösteren test.
+  Botta yerel toplam kalmaz.
+- **Dosyalar:** `servisler/ozet.py` (yeni), `bot/kartlar.py`, `cli.py`, ilgili
+  API rotası, `arayuz/` panel.
+
+#### T2 — Fiyat durumu ve gerçek yaş her yüzde *(K–O)* · soru 1
+
+- **Sorun:**
+  - "Fiyat neden yok?" (engelli / stokta yok / bekliyor / bayat) yalnızca set
+    karşılaştırmasında söyleniyor.
+  - Fiyatın okunduğu gün son kontrol günüyse `fiyat_bayat_gun` boş dönüyor
+    (`servisler/urun.py:45-59`). Worker kapalıyken bugün okunmuş fiyatla dün
+    okunmuş fiyat ayırt edilmiyor.
+  - Şemada `fiyat_eski` yok.
+- **Yapılacak:**
+  - `UrunOzet`'e `fiyat_durumu` (tek kaynaklı neden metni) ve `fiyat_eski`
+    eklenir.
+  - Yaş, son kontrol gününe göre değil, fiyatın okunduğu ana göre söylenir.
+    Bu, B1'in metnini değiştirir; onay bu belgeyle verilir.
+- **Bitti:** Servis testleri; CLI, web ve bot aynı metni gösterir.
+- **Dosyalar:** `servisler/urun.py`, `semalar.py`, yüzler.
+
+#### T3 — Set üyesi toplama giriyor mu? *(K)* · soru 3
+
+- **Sorun:**
+  - Set özeti üye fiyatını gösteriyor (`servisler/setler.py:266-283`). Ama
+    bayat fiyatlı, fiyatsız ya da şu an satın alınamayan üye toplama
+    girmiyor ve satırda bu söylenmiyor. `toplama_girer` yalnızca
+    karşılaştırma tablosunda var (`servisler/setler.py:345`).
+  - Karşılaştırma satırında çelişki var: STOKTA_YOK üyede `hedefte` True
+    iken `toplama_girer` False olabiliyor. `izleme.hedefte_mi` satın
+    alınabilirliğe bakmıyor, `setler.uye_fiyati` bakıyor (kod analizi §4,
+    "Servis").
+- **Yapılacak:**
+  - Set özetinin üye satırına `toplama_girer` ve `disarida_sebebi` eklenir
+    (`eski_fiyat`, `fiyat_yok`, `satin_alinamaz`). İkisi de `uye_fiyati`
+    kuralından türetilir; ayrı bir kural yazılmaz. CLI, web ve bot bunu
+    gösterir.
+  - Satırdaki çelişki kalkar: toplama girmeyen üyede ya `hedefte` False
+    olur ya da `disarida_sebebi` yanında gösterilir. Hangisi seçilirse
+    MIMARI'ye karar olarak yazılır.
+- **Bitti:**
+  - Bayat, fiyatsız ve STOKTA_YOK üyeyle servis testi.
+  - Değişmez kural testi: `toplama_girer` olan üyelerin etkin fiyatlarının
+    kuruş toplamı (`kurusla_topla`, K78) özet toplamına eşittir.
+- **Dosyalar:** `servisler/setler.py`, `semalar.py`, `cli.py`, `arayuz/`.
+
+#### T4 — Arayüzün kendi hesapladığı kurallar servise *(O)* · soru 1
+
+- **Sorun:** Bazı kuralları arayüz kendisi hesaplıyor:
+  - F6'daki güçlü tek satıcı koşulu (`sayfalar/IzlemeDetay.tsx:320`,
+    `ikinci_fiyat > son_fiyat * 1.5`)
+  - medyan farkı, beş yerde ayrı ayrı (`IzlemeKarti.tsx:42`,
+    `IzlemeTablosu.tsx:103`, `Firsatlar.tsx:99`, `siralama.ts:139`,
+    `tooltipVerisi.ts:37`)
+  - sabit "7 gün" ve dip süzgeci (yüzler bakışının bulgusu; lead satırını
+    görmedi)
+
+  Bot ve CLI aynı cevabı veremiyor.
+- **Yapılacak:** Her kural servis çıktısında alan olur, arayüz yalnızca
+  gösterir.
+- **Bitti:** `arayuz/src` içinde bu eşiklerin sabiti kalmaz; servis testleri
+  ve vitest güncel.
+- **Dosyalar:** `servisler/`, `semalar.py`, `arayuz/src`.
+- **Sıra:** G1–G2 bağımlılık güncellemelerinden sonra (Aşama 1'de).
+
+#### T5 — `tara` ürün başına sonuç versin *(K)* · soru 4 · bağımlılık: M1
+
+- **Sorun:** `cli.py:740-745` yalnızca sayı döndürüyor.
+- **Yapılacak:** JSON ve metin çıktısında ürün başına satır: yeni fiyat ya da
+  sebep, yöntem, sonraki deneme zamanı.
+- **Bitti:** CLI testi; `CLAUDE.md` özet akışı bu çıktıyı kullanır.
+- **Dosyalar:** `cli.py`, `worker.py` (`TaramaSonucu`).
+
+### Aşama 4 — Yüzlerde kaza ve boşluk
+
+#### Y1 — Telegram'da tek elle güvenlik *(K–O)* · soru 4
+
+- **Sorun:**
+  - "Takipten çıkar" onaysız siliyor (`bot/uygulama.py:468-485`).
+  - "Hedefi değiştir"den sonra "Mağazaya git" düğmesi geri gelmiyor (D3'ten
+    kalan).
+  - "Hedef güncellendi" bildirimi tutarı "45,000 ₺" biçiminde yazıyor
+    (`bot/uygulama.py:251`).
+  - `/liste` id göstermiyor.
+- **Yapılacak:**
+  - Silme iki adımlı olur: onay düğmesi ve vazgeç.
+  - Klavye geri yüklenir.
+  - Tutarlar tek `tl()` biçimine geçer.
+  - `/liste` id gösterir.
+- **Bitti:** Bot testleri: onaysız silme yok; hedef sonrası klavye ilk hâliyle
+  aynı.
+- **Dosyalar:** `bot/uygulama.py`, `bot/kartlar.py`.
+
+#### Y2 — Söz verilen süreler gerçeği söylesin *(K)* · soru 4 · bağımlılık: M1
+
+- **Sorun:** Bazı metinler "birkaç dakika içinde" diye söz veriyor
+  (örnek `bot/kartlar.py:473`). Worker elle açıldığı için bu sözler çoğu zaman
+  tutmuyor.
+- **Yapılacak:** Metinler, worker'ın son tur zamanına (M1'in
+  `tarama_turlari` tablosu) göre koşullu olur. Bugün kodda "worker açık mı"
+  bilgisi yok.
+- **Bitti:** Worker kapalı ve açık iki durum için metin testi.
+- **Dosyalar:** ilgili servis, bot ve arayüz metinleri.
+
+#### Y3 — Küçük hatalar *(K)* · soru 1, 4
+
+- **Yapılacak:**
+  - `hedef` ve `aldim` eksi tutarı işaretsiz okuyor (`parse_tl("-500")` 500
+    dönüyor). Eksi tutar reddedilir.
+  - Kişisel veri dökümüne `kilitli_fiyat`, `kilit_ts` ve `ek_maliyet`
+    eklenir.
+  - Fiyatı okunamayan kilitli izlemeye "kaynak bozuk" uyarısı gitmez (E1'den
+    kalan).
+- **Bitti:** Her biri için test.
+- **Dosyalar:** `cli.py`, `fiyat.py`, `servisler/`, `worker.py`.
+
+#### Y4 — CLI ve API boşlukları *(O)* · soru 4
+
+- **Sorun:** Web ve botta olup CLI'da olmayan işler var:
+  - uyarıyı okundu işaretlemek
+  - uyarıları izlemeye ya da türe göre süzmek
+  - set adı ve bütçesini güncellemek
+  - susturmak
+  - Akakçe karşılığı arayıp eklemek
+
+  Sahibi uygulamayı çoğunlukla Claude üzerinden CLI ile kullanıyor.
+- **Yapılacak:**
+  - Yeni komutlar: `uyari-okundu`, `uyarilar --izleme/--tur`, `set-guncelle`,
+    `sustur`, `kaynak-ara` / `kaynak-ekle`.
+  - Hepsi mevcut servisi çağırır.
+  - Veri değiştirenler `CLAUDE.md`'deki "veriyi değiştirir" listesine girer.
+- **Bitti:** Komut başına CLI testi; `CLAUDE.md` güncel.
+- **Dosyalar:** `cli.py`, `CLAUDE.md`.
+
+### Aşama 5 — Tetikleyicili işler
+
+| # | İş | Tetikleyici | Emek |
+|---|---|---|---|
+| V1 | Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
+| V2 | S3 kararına göre seyrek veri uyarı politikası. SAHTE_INDIRIM'e DIP'teki fren ve gün şartı da eklenir | S3 cevaplanınca | K |
+| V3 | F7 eşiklerini ölçmek (2 okuma, %50 ortak belirteç) | M8'den sonra; bugün 70 sayfa var | K |
+| V4 | Hiç sınanmamış site kuralları (eski F8) | O siteden ilk gerçek link eklendiğinde | K |
+| V5 | Amazon'da fiyatın HTML'de olmadığı sayfalar; Trendyol/HB kanonik URL kuralı (DEVIR §4.3–4.4) | M8'den sonra; `hata_html/`'de 31 Amazon sayfası hazır | K–O |
+| V6 | Tur içinde mağazaları serpiştirmek (eski M6). Kazanç yalnızca simülasyonla tahmin edildi (~12 → ~7 dk, varsayılan host dağılımı). Tarama ürün başına kira, okuma ve commit birimi olduğu için yeniden yapılanma ister | M1 verisi tur süresinin darboğaz olduğunu gösterirse | O |
 
 ---
 
 ## 5. Başarı göstergeleri
 
-`durum --json` ve veritabanından ölçülür.
-
 | Gösterge | Bugün | Hedef |
 |---|---|---|
-| Hedefi olan aktif aday | 5 / 9 | 9 / 9 (Aşama 0) |
-| Odak setin son 14 gündeki okuma günü | 1 | en az 5 |
-| Sinyali olan ürün | 0 | en az 1 (5. okuma gününde) |
-| Üretilen uyarı | 0 | ilk gerçek hedef uyarısı |
-| Otomatik yedek | 0 | son 7 gün |
-| Fiyatı 7 günden eski olup yaşını söylemeyen ürün | 13 / 31 | 0 (B1) |
+| Engelli kaynağa günlük HTTP isteği (worker açıkken) | ~72 (24 deneme × 3 katman) | en çok 1 (M2) |
+| CLI taramasından Telegram'a giden uyarı | 0 | hepsi (S7, M5) |
+| Geçmişi ve sebebi saklanan başarısız deneme | yok (yalnızca son durum) | hepsi, 90 gün (M1) |
+| Bot, CLI ve web "liste toplamı" farkı | var | yok (T1) |
+| Onaysız silme yolu | 1 | 0 (Y1) |
+| Arayüzde kural sabiti (1,5 kat, 7 gün…) | 4+ | 0 (T4) |
+| Kırmızı Dependabot PR'ı | 5 | 0 (G1–G2) |
+| Test koşusundaki kullanımdan kaldırma uyarısı | 2 | 0 (G4) |
+| Uçtan uca testte anlık kontrol + sabit bekleme | 16 + 19 | 0 (G5) |
+| Yeni yanıt alanı için dokunulan vitest dosyası | 8–10 | 1 (G6) |
+| `worker.py` satırı | 1436 | ~1000 (G3) |
 
 ## 6. Kontrol noktaları
 
-Her birinde bu belge gözden geçirilir; gerekirse sıra değişir.
-
-1. **Aşama 1–2 bittiğinde:** okuma günü artıyor mu? Artmıyorsa sorun kod değil
-   alışkanlık; H3 yeniden konuşulur.
-2. **Beşinci okuma gününde:** ilk sinyaller mantıklı mı? Aşama 4 bitmiş olmalı.
-3. **İlk alımdan sonra:** karar gerçekten araçla mı verildi, hangi bilgi
-   eksikti? Aşama 6'nın sırası buna göre belirlenir.
+1. **Aşama 2 bittiğinde:** M1 kaydıyla bir haftalık gerçek tur verisi
+   okunur. S1 (engelde durma) etkisi ve tur süresi ölçülür; V6 ve Aşama 5'in
+   sırası buna göre değişebilir.
+2. **Aşama 3 bittiğinde:** Bir yüzde görünen her sayının servis kaynağı
+   tek mi? `arayuz/src` ve `bot/` taranır.
+3. **İlk gerçek uyarıda:** M5'in gecikmesi ve S3 politikası gerçek veriyle
+   gözden geçirilir.
 
 ## 7. Çıkarılanlar
 
 | Fikir | Neden çıktı |
 |---|---|
-| Set içinde yuva şeması | İki setin de bütçesi yok; düzelteceği toplam hiçbir uyarıyı beslemiyor. Adaylar eşdeğer değil. Tek seferlik alım için kalıcı model ve gerçek veriye dokunan göç |
-| Geçmişsiz "al / bekle" cümlesi | Bir günlük veriyle yargı gürültü; değerli iki bilgi B2'de sütun oldu |
-| Tek kullanıcı ayarı | Yerelde kimliksiz yol açar; gerçek sürtünme var olan ayarla çözülüyor |
-| Elle fiyat girişi, yer imi | Elle giriş sürdürülmez; yer imi doğrulanmamış bir yol |
-| Tasarruf defteri | Karşılaştırılacak referans (ilk fiyat, medyan) keyfî |
-| Kampanya takvimi, günlük özet | Worker elle açılıyor; sabit takvim bayatlar |
-| Kargoyu otomatik okumak | Satıcıya ve adrese göre değişir; doğrulanmadı |
-| Set şablonu ve `kategori` üstüne iş | `kategori` hiç yazılmıyor; yarım özellik |
+| Uyarı kararına dil modeli | İlke: karar yolu kural + istatistik |
+| Worker'ı kalıcı yapmak, zamanlanmış görev | Sahibinin kısıtı; okuma günü S2 + M7 ile artıyor |
+| Engelli mağaza için daha güçlü çekici ya da proxy | İlke: bot duvarı aşılmaz |
+| Çok kullanıcı, PostgreSQL ve Docker yönünde iş | İlke |
+| Teyidi aynı turda yeniden okumak (ilk M4 önerisi) | Aynı sayfa aynı ayıklayıcıdan geçince yanlış okuma kendini teyit eder (`karar.py:161-163`) |
+| Her Claude oturumunda kendiliğinden tarama | "Yalnızca istendiğinde" kuralı; S2 bunun yerine öneri getiriyor |
+| Yeni ürün özelliği (kategori, şablon, tasarruf defteri) | Bu tur sistem turu; ilk yol haritasında gerekçeyle çıkarıldı |
+| TS tiplerini OpenAPI'den üretmek | Ölçülen kayma sıfır; asıl dert fikstür tekrarı (G6) |
+| `cli.py`, `servisler/izleme.py`, `semalar.py`'yi bölmek | Çakışma oralarda değil; sıcak nokta `worker.py` (G3) |
+| pytest-xdist, uçtan uca testlerde API ile giriş | Hızlı koşu ~66 sn, tek sıcak nokta yok; kazanç ölçülmedi |
+| Python kilit dosyası | CI'ın en yeni sürümü kurması bilinçli politika; G4 bilinen iki riski kapatıyor |
+| mypy/pyright, kapsam ölçümü | Kurulu değil, ilk gürültü ölçülemedi; ihtiyaç doğarsa ayrı karar |
+| Yeni güvenlik işi | Tehlikeli çağrı yok, iki audit CI'da sıfır, yalnızca 127.0.0.1'e bağlanıyor |
 
 ## 8. Asla
 
-- Sinyal eşiklerini düşürmek ya da boş günleri tahminle doldurmak.
-- Otomatik eşleşen, içe aktarılan ya da elle girilen fiyatı işaretsiz kendi
-  serimize yazmak.
-- Bayat ya da eksik fiyatla "hedefte / bütçeye girdi" demek.
-- Yerelde girişi kapatmak.
-- Bot duvarı aşmak; engelli mağazayı daha sık denemek.
-- Çok kullanıcılı, PostgreSQL ya da Docker kodunu sökmek.
-- Worker için kalıcı görev.
+İlk yol haritasının listesi aynen geçerli. Ek olarak:
+
+- Geliştirme ya da test sırasında gerçek mağaza sitelerine istek atmak.
+- Kayıtlı ham sayfaları herkese açık depoya koymak.
+- Başarısız okumayı "fiyat yok" gibi bir okuma sonucu saymak.
 
 ## 9. Riskler
 
 | Risk | Sonucu | Karşılığı |
 |---|---|---|
-| Okuma günü artmaz | Sinyal hiç gelmez; yapılan her şey görünmez kalır | H3; kontrol noktası 1 |
-| Göç gerçek veriyi bozar (SQLite tabloyu yeniden kurar) | Geçmiş kaybı | A1 önce; her göçe gerçek veriyle test |
-| Akakçe sayfası değişir | Beş monitör adayının fiyatı okunmaz | Bozuk kaynak uyarısı var; F7 |
-| Tek satıcının aykırı fiyatı hedef uyarısı tetikler | Yanlış "hedefte" | Koruma katmanı var; B2 ve F6 farkı gösterir |
-| PostgreSQL yolu PR'da sınanmadığı için sessizce bozulur | Kullanılmayan yol kırılır | `main`'de koşmaya devam eder; göç PR'ında elle tetiklenir |
+| M1 tabloları büyür | SQLite dosyası şişer | 90 günlük budama; tur başına tek satır |
+| M2 gerçekten açılmış bir mağazayı geç fark eder | Fiyat birkaç gün gecikir | Bekleme en çok 7 gün; S5 açık istekle aşılır |
+| S1'de zincir engelde durunca bazı kaynaklar okunmaz | Okunan kaynak azalır | M1 kaydıyla ölçülür; okunmayan kaynak dürüstçe "engelli" görünür |
+| T1/T4 sırasında yüzlerin metni değişir | Alışılmış ekran değişir | Değişen metinler PR'da listelenir |
+| G3 taşımasında test yamaları eski hedefte kalır | Testler geçer ama saat sabitlenmez | Bitti ölçütündeki grep; taşıma sırasında başka iş `worker.py`'ye dokunmaz |
+| Tailwind 4 sessiz görsel kayma yapar | Ekranlar bozulur, test yakalamaz | Önce/sonra ekran görüntüleri (G2) |
+| Emek tahminleri iyimser (toplam ~29 gün) | Tur uzar | Aşama sonlarındaki kontrol noktaları; Aşama 4 kısaltılabilir |
 
 ## 10. Onay
 
-Onaylanan şey: Aşama 1–3'ün bu sırayla yapılması, Aşama 4–6'nın
-tetikleyicileriyle beklemesi, §7 ve §8'deki listeler.
+Sahibi 4 Aralık 2026'da onayladı:
 
-**Sahibi 3 Aralık 2026'da onayladı.** H6 da aynı gün onaylandı (zorunlu
-kontrol listesi beş işe indi, bkz. C2).
-
-Hâlâ cevap bekleyenler: **H1–H5** (Aşama 0), **F2** (gerçek siteye istek
-gerektirir) ve **F8** (gerçek link gerektirir). B3 ve Aşama 4–6'nın geri
-kalanı, sahibi 3 Aralık 2026'da yol haritasının tamamını istediği için
-tetikleyicileri beklenmeden yapıldı.
+- Aşama 1–4'ün bu sırayla yapılması.
+- Aşama 5'in tetikleyicileriyle beklemesi.
+- §7 ve §8'deki listeler.
+- S1–S7 kararları, tablodaki önerilerle.

@@ -217,7 +217,8 @@ Acil açık yok. Öncelik sırasıyla:
 
 ## 8. Yeni yol haritası taslağına etkisi
 
-`docs/YOL_HARITASI_TASLAK.md` bu hataların çoğunu içermiyor. Öneri: Aşama 1'e
+`docs/YOL_HARITASI_TASLAK.md` (4 Aralık'ta onaylanıp `YOL_HARITASI.md` oldu)
+bu hataların çoğunu içermiyor. Öneri: Aşama 1'e
 (Zemin) bir **"H — doğrulanmış hatalar"** görev grubu eklemek, Aşama 2'deki
 motor işinden önce.
 

@@ -149,11 +149,17 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 
 ## 4. Sıradaki iş — öncelik sırasıyla
 
-> **Güncel plan [`YOL_HARITASI.md`](YOL_HARITASI.md)'dedir** (sahibi 3 Aralık
-> 2026'da onayladı). Bu bölümün geri kalanı o belgeden önce yazıldı; çeliştiği
-> yerde yol haritası geçerlidir.
+> **Güncel plan [`YOL_HARITASI.md`](YOL_HARITASI.md)'dedir: Yol Haritası 2
+> (sistem ve uygulama), sahibi 4 Aralık 2026'da S1–S7 kararlarıyla birlikte
+> onayladı.** Sıradaki iş Aşama 1 (G1–G8). Bu bölümün geri kalanı o belgeden
+> önce yazıldı; çeliştiği yerde yol haritası geçerlidir.
 >
-> **Yol haritasından tamamlananlar (3 Aralık 2026):** A1 günlük otomatik
+> **İlk yol haritası tamamlandı ve arşivlendi**
+> ([`YOL_HARITASI.2026-12-03-tamamlandi.md`](YOL_HARITASI.2026-12-03-tamamlandi.md)).
+> Ardından gelen kod analizinin düzeltmeleri #54–#63'te
+> (`KOD_ANALIZI_2026-12-03.md` §9).
+>
+> **İlk yol haritasından tamamlananlar (3 Aralık 2026):** A1 günlük otomatik
 > yedek · A2 tarama yalnızca aktif izlemeli ürünü seçer, odak ürünler önce;
 > `duraklat` / `surdur` / `tara --set` · A3 sessiz saatte uyarı yazılır,
 > iletimi sabaha ertelenir (K69) · B1 fiyatın gerçek yaşı web, CLI ve botta ·
@@ -175,9 +181,8 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > sayfadaki ad belirgin değişirse kaynak işaretlenir, `kaynak-onayla` ile
 > kalkar; yeni uyarı yok (K73).
 >
-> **Sırada:** sahibinin kararları (yol haritası H1–H5), F2 (gerçek Akakçe
-> sayfasına istek gerektirir, sahibinin onayıyla) ve F8 (o sitelerden gerçek
-> link gelince). Asıl eksik hâlâ okuma günü: sinyal için bir ürünün 90 günlük
+> **İlk yol haritasından kalanlar** Yol Haritası 2'ye taşındı: H4 ve F2
+> S8'de, F8 V4'te. Asıl eksik hâlâ okuma günü: sinyal için bir ürünün 90 günlük
 > pencerede 5 okuma günü olmalı.
 
 > **Eski 4.1 (tek tık kurulum) YAPILDI:** `kur.bat` / `basla.bat` / `dur.bat`
