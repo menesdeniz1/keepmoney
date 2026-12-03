@@ -61,11 +61,11 @@ OGLE_UTC = datetime(2026, 8, 15, 11, 0)      # naive UTC → 14:00 Türkiye
 
 
 def _saati_sabitle(monkeypatch, an):
-    from keepmoney import worker as w
+    from keepmoney import uyari_uretimi
     from keepmoney.zaman import sessiz_saat_mi as gercek
 
     monkeypatch.setattr(
-        w, "sessiz_saat_mi",
+        uyari_uretimi, "sessiz_saat_mi",
         lambda baslangic, bitis, dt=None: gercek(baslangic, bitis, dt or an))
 
 
@@ -90,10 +90,12 @@ def _tr_saatine_sabitle(monkeypatch, saat: int, dakika: int = 0) -> datetime:
     bilerek BUGÜN: geçmiş yardımcıları (`_sabit_medyan_gecmisi` vb.) okumaları
     gerçek "şimdi"ye göre yazıyor, analiz de gerçek `tr_bugun()`'e bakıyor —
     sabit bir eski tarih o hesapları kaydırırdı. Türkiye sabit UTC+3."""
+    from keepmoney import uyari_uretimi
     from keepmoney import worker as w
 
     an = _bugun_tr(saat, dakika)
     monkeypatch.setattr(w, "utc_simdi", lambda: an)
+    monkeypatch.setattr(uyari_uretimi, "utc_simdi", lambda: an)
     _saati_sabitle(monkeypatch, an)
     return an
 
@@ -825,7 +827,7 @@ def test_ust_uste_hata_kullaniciya_bildirilir(db):
     _, p, _s, _, t = kur(db)
     t.cekici.sayfalar.clear()            # her tur "sayfa yok" → hata
 
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     for _ in range(BOZUK_HATA_ESIGI):
         t.urun_tara(p)
 
@@ -847,7 +849,7 @@ def test_ayni_ariza_icin_tek_bildirim(db):
     """Kaynak günlerce bozuk kalabilir; her turda bildirim spam olur."""
     _, p, _s, _, t = kur(db)
     t.cekici.sayfalar.clear()
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     for _ in range(BOZUK_HATA_ESIGI + 4):
         t.urun_tara(p)
     assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
@@ -858,7 +860,7 @@ def test_kaynak_duzelince_bayrak_dusr(db):
     url = "https://magaza.com/urun"
     _, p, _s, _, t = kur(db, url=url)
     t.cekici.sayfalar.clear()
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     for _ in range(BOZUK_HATA_ESIGI):
         t.urun_tara(p)
     assert db.query(Source).one().bozuk_uyarildi is True
@@ -880,7 +882,7 @@ def test_calisan_kaynak_varsa_bildirim_gitmez(db):
     db.commit()
     t.cekici.sayfalar = {iyi: urun_sayfasi("50000")}   # kotu.com hep hata
 
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     for _ in range(BOZUK_HATA_ESIGI + 2):
         t.urun_tara(p)
 
@@ -908,7 +910,7 @@ def test_bozuk_bildirimi_tum_izleyenlere_gider(db):
     db.commit()
 
     t.cekici.sayfalar.clear()
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     for _ in range(BOZUK_HATA_ESIGI):
         t.urun_tara(p)
 
@@ -1871,7 +1873,7 @@ class _YasakKapi:
 def test_robots_reddi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
     """robots reddi `hata_serisi`'ni artırmıyordu: tek kaynağı yasaklı
     üründe KAYNAK_BOZUK hiç gitmiyor, bayat fiyat sonsuza kadar duruyordu."""
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     _, p, s, _, t = kur(db)
     t.robots = _YasakKapi()
     for _ in range(BOZUK_HATA_ESIGI):
@@ -1882,7 +1884,7 @@ def test_robots_reddi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
 
 
 def test_bot_korumasi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     _, p, s, _, t = kur(db)
     t.cekici.sayfalar[s.url] = "__403__"
     for _ in range(BOZUK_HATA_ESIGI):
@@ -1898,7 +1900,7 @@ def test_bot_korumasi_ust_uste_kaynak_bozuk_uyarisi_uretir(db):
 def test_kaynak_okurken_istisna_hata_serisini_artirir(db):
     """`kaynak_oku` içinde patlayan kaynak (çekici/ayrıştırıcı hatası) sayaca
     hiç girmiyordu — her tur çöken kaynak hiç "bozuk" sayılmıyordu."""
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     _, p, s, _, t = kur(db)
 
     def patlayan(url, kural=None):
@@ -1914,7 +1916,7 @@ def test_kaynak_okurken_istisna_hata_serisini_artirir(db):
 
 def test_ertelenen_kaynak_basarisizlik_sayilmaz(db):
     """Throttle yüzünden HİÇ DENENMEYEN kaynak arızalı değildir."""
-    from keepmoney.worker import BOZUK_HATA_ESIGI
+    from keepmoney.uyari_uretimi import BOZUK_HATA_ESIGI
     _, p, s, _, t = kur(db)
     t.throttle.cezalandir("magaza.com")
     for _ in range(BOZUK_HATA_ESIGI + 1):
@@ -2947,11 +2949,11 @@ def test_alim_sonrasi_odenene_esit_ya_da_ustunde_uyari_yok(db_uretim, fiyat):
 @pytest.mark.parametrize(("gun_once", "beklenen"), [(15, 0), (14, 1)])
 def test_alim_sonrasi_on_dort_gun_siniri_dahil(db_uretim, monkeypatch,
                                                gun_once, beklenen):
-    from keepmoney import worker as wmod
+    from keepmoney import uyari_uretimi
 
     db = db_uretim
     an = utc_simdi()
-    monkeypatch.setattr(wmod, "utc_simdi", lambda: an)    # sınır tam otursun
+    monkeypatch.setattr(uyari_uretimi, "utc_simdi", lambda: an)    # sınır tam otursun
     p, _, w, t = _alimli_kur(db)
     w.kilit_ts = an - timedelta(days=gun_once)
     db.commit()
@@ -3002,7 +3004,7 @@ def test_alim_sonrasi_duraklatilmis_izlemeye_uyari_yok(db_uretim):
 
 def test_alim_sonrasi_vazgec_ve_yeniden_aldim_yeni_pencere_acar(db_uretim,
                                                                 monkeypatch):
-    from keepmoney import worker as wmod
+    from keepmoney import uyari_uretimi
     from keepmoney.servisler import izleme as izleme_svc
 
     db = db_uretim
@@ -3015,7 +3017,7 @@ def test_alim_sonrasi_vazgec_ve_yeniden_aldim_yeni_pencere_acar(db_uretim,
     # iki anı eşitleyebilir; pencere sınırı `created_at >= kilit_ts`).
     ileri = utc_simdi() + timedelta(minutes=1)
     monkeypatch.setattr(izleme_svc, "utc_simdi", lambda: ileri)
-    monkeypatch.setattr(wmod, "utc_simdi", lambda: ileri)
+    monkeypatch.setattr(uyari_uretimi, "utc_simdi", lambda: ileri)
     izleme_svc.vazgec(db, u, w.id)
     izleme_svc.aldim(db, u, w.id, 1000.0)
     assert w.kilit_ts == ileri

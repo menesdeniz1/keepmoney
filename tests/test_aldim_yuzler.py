@@ -218,9 +218,9 @@ def test_alim_sonrasi_bitisi_susturma_gecmisse_dolu():
 
 
 def test_worker_adi_servisteki_gun_sayisi():
-    from keepmoney import worker
+    from keepmoney import uyari_uretimi
     from keepmoney.servisler import izleme
-    assert worker.ALIM_SONRASI_GUN == izleme.ALIM_SONRASI_GUN == 14
+    assert uyari_uretimi.ALIM_SONRASI_GUN == izleme.ALIM_SONRASI_GUN == 14
 
 
 # ─────────────────────────── Bot ───────────────────────────
