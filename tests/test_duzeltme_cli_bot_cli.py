@@ -211,10 +211,10 @@ def test_tara_set_silinen_urunu_atlar_kalanlari_tarar(fabrika, db, hesap, capsys
                                                       monkeypatch, json_mi):
     """`tara --set` ürünleri seçtikten sonra başka bir süreç birini silerse
     `urun.id` okuması `ObjectDeletedError` fırlatırdı (komut çöküyordu)."""
-    from sqlalchemy import delete, text
+    from sqlalchemy import delete
 
     from keepmoney import worker
-    from keepmoney.models import Product, Source
+    from keepmoney.models import PriceReading, Product, Source, Watch
     from tests.test_cli import KapanirSahteCekici, _set_kur, _taranabilir
     from tests.test_worker import urun_sayfasi
 
@@ -231,8 +231,14 @@ def test_tara_set_silinen_urunu_atlar_kalanlari_tarar(fabrika, db, hesap, capsys
 
         def __init__(self, oturum, *a, **kw):
             super().__init__(oturum, *a, **kw)
+            # Yabancı anahtarlar AÇIK, gerçek silme sırası (izleme → okuma →
+            # kaynak → ürün). `PRAGMA foreign_keys=OFF` SQLite'a özgüydü;
+            # PostgreSQL işinde sözdizimi hatası veriyordu.
             baska = fabrika()
-            baska.execute(text("PRAGMA foreign_keys=OFF"))
+            baska.execute(delete(Watch).where(
+                Watch.product_id == silinecek_urun_id))
+            baska.execute(delete(PriceReading).where(
+                PriceReading.product_id == silinecek_urun_id))
             baska.execute(delete(Source).where(
                 Source.product_id == silinecek_urun_id))
             baska.execute(delete(Product).where(Product.id == silinecek_urun_id))

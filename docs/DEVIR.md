@@ -46,7 +46,10 @@ tek tek geri getirildi (bkz. §5).
   ve `yigin` yalnızca `main`'e push'ta ve elle tetiklemede. Göç ya da Docker
   dosyası değiştiren PR'da birleştirmeden önce elle tetikle:
   `gh workflow run CI --ref <dal>`
-- **74 mimari karar** belgeli (`MIMARI.md`)
+- **78 mimari karar** belgeli (`MIMARI.md`)
+- 3 Aralık 2026'da satır satır kod analizi yapıldı
+  (`KOD_ANALIZI_2026-12-03.md`). Doğrulanmış bulgular H1–H6 PR'larıyla
+  (#54–#63) düzeltildi; atlananlar raporun §9'unda gerekçesiyle duruyor.
 - Göçler artık GERÇEK VERİYLE test ediliyor (`tests/test_gocler.py`) —
   `alembic check` şemayı doğrular, veriyi değil (§5.19)
 
@@ -444,6 +447,17 @@ denenmedi.
 `NUMERIC(12,2)`, SQLite'ta `FLOAT` (`models.Para`). Yeni bir TL sütunu
 eklerken `Float` değil `Para` kullan; `8f3a6c2d1e95` göçünün listesi geçmiştir,
 yeni sütunun göçü kendi tipini yazar.
+
+**5.24 — "N gün önce" anından kesilen sorgu ilk günü yarım bırakır.** Gün gün
+gruplanacak okumaları `utc_simdi() - timedelta(days=N)` ile kesmek, ilk
+Türkiye gününün sabah okumalarını dışarıda bırakır. O günün minimumu yanlış
+çıkar ya da üye "eksik" görünür. Sınırı `zaman.tr_gun_baslangici` ile gün
+başına yuvarla (set geçmişi böyle).
+
+**5.25 — Servis istisnasının sınıfı HTTP kodunu belirler (K78).** Rotalar
+`except XHatasi → 404` yazıyor. Servise yeni bir değer doğrulaması
+eklerken `XHatasi` değil `GecersizDeger` yükselt; yoksa "değer geçersiz"
+"bulunamadı" (404) olarak döner.
 ---
 
 ## 6. Çalışma ritmi ve kurallar
