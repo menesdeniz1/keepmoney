@@ -16,7 +16,7 @@ kullan. (Linter DTZ kuralları bunu zorlar.)
 """
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 TR = ZoneInfo("Europe/Istanbul")
@@ -54,6 +54,14 @@ def tr_gun(dt: datetime) -> date:
     """Bir zaman damgasının Türkiye takvimindeki günü.
     Günlük minimum gruplaması bunu kullanır."""
     return tr_saat(dt).date()
+
+
+def tr_gun_baslangici(gun: date) -> datetime:
+    """Türkiye takvimindeki `gun`ün başladığı an, naive UTC (DB sorgusu
+    sınırı). Gün gün gruplanacak okumaları "N gün önce" anından kesmek ilk
+    günü yarım bırakır; sınır bu fonksiyonla gün başına yuvarlanır."""
+    return (datetime.combine(gun, time.min, tzinfo=TR)
+            .astimezone(UTC).replace(tzinfo=None))
 
 
 def sessiz_saat_mi(baslangic: int, bitis: int, dt: datetime | None = None) -> bool:

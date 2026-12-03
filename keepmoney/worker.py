@@ -1416,7 +1416,8 @@ class Tarayici:
         # F5 — hedefe yakınlık etkin fiyatla (izleyenin ek maliyeti dahil):
         # "hedefle her kıyas etkin" kuralı. Duraklatılmış ve kilitli ("aldım")
         # izlemenin hedefi sayılmaz: kimse o eşikten alarm beklemiyor
-        # (`_en_dusuk_hedef` ve odak sıralamasıyla aynı kural).
+        # (odak sıralamasıyla aynı kural). DİKKAT: koruma eşiğini veren
+        # `_en_dusuk_hedef` yalnızca duraklatılmışı dışlar, kilitliyi dışlamaz.
         mesafeler = [abs(ek_maliyetle(fiyat, w.ek_maliyet) - w.hedef_fiyat) / fiyat * 100
                      for w in urun.watches
                      if w.hedef_fiyat and w.aktif is True and not w.kilitli]

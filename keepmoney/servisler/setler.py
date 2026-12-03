@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import analiz
 from ..fiyat import ek_maliyetle
 from ..models import PriceReading, Product, User, Watch, WatchSet
-from ..zaman import utc_simdi
+from ..zaman import tr_gun, tr_gun_baslangici, utc_simdi
 from . import izleme as izleme_svc
 from . import urun as urun_svc
 from .ortak import alanlari_uygula, bilinmeyen_alanlari_denetle, para_sorunu
@@ -27,6 +27,13 @@ TEMIZLENEBILIR = frozenset({"hedef_butce", "sablon"})
 
 class SetHatasi(Exception):
     pass
+
+
+class GecersizDeger(SetHatasi):
+    """Set VAR ama verilen değer kurala uymuyor (boş/uzun ad, geçersiz
+    bütçe, güncellenemeyen alan). `SetHatasi`nın alt sınıfı: bot ve CLI'nin
+    `except SetHatasi` blokları çalışmaya devam eder; API ise bunu
+    "bulunamadı"dan (404) ayırıp 400 döner (bkz. `izleme.GecersizDeger`)."""
 
 
 # Set adı üst sınırı: `semalar.SetIstegi.ad` (`max_length=60`) ile AYNI —
@@ -62,14 +69,14 @@ def butce_icinde_mi(toplam: float, butce: float) -> bool:
 
 
 def _ad_dogrula(ad: str) -> str:
-    """Kırpılmış ad; boşsa ya da çok uzunsa `SetHatasi`."""
+    """Kırpılmış ad; boşsa ya da çok uzunsa `GecersizDeger`."""
     if not isinstance(ad, str):
-        raise SetHatasi("Set adı metin olmalı")
+        raise GecersizDeger("Set adı metin olmalı")
     ad = ad.strip()
     if not ad:
-        raise SetHatasi("Set adı boş olamaz")
+        raise GecersizDeger("Set adı boş olamaz")
     if len(ad) > AD_EN_COK:
-        raise SetHatasi(f"Set adı en fazla {AD_EN_COK} karakter olabilir")
+        raise GecersizDeger(f"Set adı en fazla {AD_EN_COK} karakter olabilir")
     return ad
 
 
@@ -80,7 +87,7 @@ def _butce_dogrula(butce: float | None) -> None:
         return
     sorun = para_sorunu(butce)
     if sorun is not None:
-        raise SetHatasi(f"Geçersiz hedef_butce: {sorun}")
+        raise GecersizDeger(f"Geçersiz hedef_butce: {sorun}")
 
 
 # Üyeler, ürünleri ve ürünlerin kaynakları birlikte yüklenir: `ozet()` her
@@ -130,11 +137,11 @@ def guncelle(db: Session, kullanici: User, set_id: int, **alanlar) -> WatchSet:
     s = getir(db, kullanici, set_id)
     # Doğrulama YAZMADAN önce: reddedilen istek oturumda yarım değişiklik
     # bırakmasın (bkz. `izleme.guncelle`).
-    bilinmeyen_alanlari_denetle(alanlar, GUNCELLENEBILIR, SetHatasi)
+    bilinmeyen_alanlari_denetle(alanlar, GUNCELLENEBILIR, GecersizDeger)
     if alanlar.get("ad") is not None:
         alanlar["ad"] = _ad_dogrula(alanlar["ad"])
     _butce_dogrula(alanlar.get("hedef_butce"))
-    alanlari_uygula(s, alanlar, GUNCELLENEBILIR, TEMIZLENEBILIR, SetHatasi)
+    alanlari_uygula(s, alanlar, GUNCELLENEBILIR, TEMIZLENEBILIR, GecersizDeger)
     db.commit()
     db.refresh(s)
     return s
@@ -428,7 +435,10 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
     yalnızca bugünün en düşük okuması güncel fiyatsa ve üyelerin hepsi
     satın alınabilir/taze ise geçerlidir.
 
-    PENCERE: son `GECMIS_GUN` gün; daha eski okumalar sorguya girmez.
+    PENCERE: son `GECMIS_GUN` gün; daha eski okumalar sorguya girmez. Sınır
+    Türkiye gününün BAŞINA yuvarlanır: "şu andan 365 gün önce" anından
+    kesmek ilk günün sabah okumalarını dışarıda bırakıyor ve o günün
+    minimumunu (ya da üyenin "eksik" sayılmasını) yanlış üretiyordu.
 
     CANLI HESAPLANIR, hiçbir yerde saklanmaz: üye eklenip çıkarılınca
     (`s.watches` değişince) bir sonraki çağrıda otomatik yeniden hesaplanır
@@ -443,7 +453,7 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
 
     # `izleme.py::kivilcimlar` ile AYNI desen: N üye için N ayrı sorgu
     # açmak yerine TEK JOIN'li sorgu, sonra bellekte gün gün ayrıştırma.
-    sinir = utc_simdi() - timedelta(days=GECMIS_GUN)
+    sinir = tr_gun_baslangici(tr_gun(utc_simdi() - timedelta(days=GECMIS_GUN)))
     satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat)
                 .join(PriceReading, PriceReading.product_id == Watch.product_id)
                 .filter(Watch.id.in_([w.id for w in uyeler]),

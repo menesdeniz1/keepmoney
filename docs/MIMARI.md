@@ -1337,3 +1337,104 @@ deniyordu. Set bütçesi bu tutarları hiç saymıyordu.
 - **Kargoyu otomatik okumak:** yol haritası §7. Satıcıya ve adrese göre
   değişiyor, doğrulanmadı.
 - **Ek maliyet tarihçesi:** set geçmişine bugünkü ek sabit uygulanır.
+
+---
+
+## K75 — Nokta, ancak geçerli binlik gruplamasıysa binliktir
+
+**Sorun (kod analizi, 3 Aralık 2026):** `parse_tl` "tek nokta + sonrasında
+3 hane" kuralını gruplamaya bakmadan uyguluyordu. '1299.990' 1.299.990,
+'0,500' 500, '1.2.3' 123 okunuyordu: koruma katmanı yakalamazsa yanlış
+fiyat geçmişe yazılır.
+
+**Karar:**
+
+- Nokta yalnızca GEÇERLİ binlik gruplamasıysa binliktir: ilk grup 1–3 hane
+  (sıfırla başlamaz), sonrakiler tam 3 hane. Aksi hâlde ondalıktır.
+  Virgüle aynı kural simetrik uygulanır.
+- Bozuk gruplama ('1.2.3', '1.299 .90') sayı üretmez, `None` döner.
+  Yanlış fiyattansa "fiyat yok" doğrudur.
+- Sonuç kuruşa yuvarlanır; '0.001' gibi kuruş altı tutar `None`.
+
+**Bilinen sınır:** JSON-LD'de dize olarak gelen "149.985" hâlâ binlik
+okunur. schema.org noktayı her zaman ondalık sayar. Ama JSON-LD'ye "1.299"
+yazan Türk siteleri var; kuralı değiştirmek onları bozardı.
+
+---
+
+## K76 — robots.txt kendi RFC 9309 eşleştiricimizle okunur
+
+**Sorun:** `urllib.robotparser` `*` jokerini ve sondaki `$`'ı tanımıyor ve
+"ilk eşleşen kural" uyguluyor; RFC 9309 ise "en uzun eşleşen" der. Sonuçta
+jokerli yasaklar hiç uygulanmıyordu (izinli sanılıyordu) ve Disallow ile
+Allow çakışınca sıraya göre yanlış karar veriliyordu.
+
+**Karar:** `robots.RobotsKurallari`:
+
+- `*` joker, sondaki `$` çapa.
+- En uzun eşleşen kural kazanır; eşitlikte Allow.
+- Adımızın grubu varsa `*` grubunun yerine o kullanılır; aynı ajanın
+  grupları birleştirilir.
+- Kuralda kodlu `%2A` ve `%24`, URL'deki harfi harfine `*` ve `$` ile
+  eşleşir (§2.2.3).
+- 429 yanıtı 24 saat değil 1 saat önbelleğe alınır (geçici bir durumdur).
+
+**Bilinen sınırlar:**
+
+- `Crawl-delay` yok sayılır (RFC'de de yok).
+- Ajan eşleşmesi öneklidir.
+- `/a/b` kuralı `/a%2Fb`'yi de engeller. Bu yalnızca fazla kısıtlama
+  yönünde bir fark.
+
+---
+
+## K77 — Bildirim frenleri: aynı düşüş bir kez, "hiç" diyene ACİL bir kez
+
+**Sorun:** Üç bildirim kuralı açık kalıyordu:
+
+- HEDEF bildiriminden sonraki taramada HEDEF freni tutuyor, ama zincirin
+  sonraki halkası DIP aynı düşüşü ikinci kez yazıyordu.
+- ACİL, `yeniden_kur_gun = 0` ("bir daha hatırlatma") ayarını deliyordu:
+  ACİL koşulu sürdükçe bildirim yeniden gidebiliyordu.
+- ACİL koşulu, ACİL uyarısı yazılmasa bile gece ertelemesini kapatıyordu.
+- Telegram'a ulaşılamayan bir kesinti (~5 dk) deneme sayacını yakıp
+  uyarıları kalıcı olarak düşürüyordu.
+
+**Karar:**
+
+- Son 24 saatte (`DIP_BEKLEME_SAAT`) HEDEF ya da YUZDE gittiyse ve fiyat
+  bildirilenin altına inmediyse DIP yazılmaz. Bildirilenin altına inen fiyat
+  yeni bir olaydır; DIP'in kendi frenleri işler.
+- "Hiç" seçiminde ACİL bir kez gider: son bildirim zaten ACİL düzeyindeyse
+  (etkin fiyatla kıyas) bir daha gitmez. Ek düşüş istisnası (%3) "hiç"te de
+  kapalıdır.
+- Gece ertelemesi yalnızca ACİL uyarısı gerçekten yazıldığında kalkar.
+- Gönderimde ağ hatası, zaman aşımı ve Telegram 5xx `GeciciHata` sayılır:
+  sayaç artmaz, tur durur, bir sonraki turda yeniden denenir. Kalıcı
+  hatalar (403, geçersiz sohbet) eskisi gibi sayılır.
+
+---
+
+## K78 — Değer hatası 400, yokluk 404; para girdisi en az bir kuruş
+
+**Sorun:**
+
+- Set servisi "kayıt yok" ile "değer geçersiz"i aynı istisnayla
+  (`SetHatasi`) bildiriyordu. Güncelleme rotası ikisini de 404 yapıyordu;
+  oluşturma rotası ise istisnayı hiç yakalamıyordu (500).
+- Para alanları `gt=0` ile 0.001'i kabul ediyor, sütun bunu 0.0'a
+  yuvarlıyordu: hedef "0" olarak saklanıyordu.
+
+**Karar:**
+
+- Servisin değer hatası `GecersizDeger`'dir. `izleme`'de zaten böyleydi,
+  `setler`'e de eklendi. Servisin ana hata sınıfından türer: bot ve CLI'nin
+  `except` blokları değişmez, API ise bunu 400'e eşler.
+- Para girdisinin tek kuralı `servisler/ortak.para_sorunu`'dur: sonlu, ≥ 0,01,
+  ≤ `PARA_UST_SINIR`. Şema aynı sınırları uygular (`semalar.PARA_ALT_SINIR`).
+  Şema ve servis ayrışırsa servisin reddi 400 olur, 500 değil.
+- Kimlikler int4 aralığındadır (`semalar.Kimlik`). Aralık dışı kimlik 422
+  döner; eskiden sürücüde taşma olup 500 dönüyordu.
+- Set toplamı ve bütçe karşılaştırması kuruş tamsayısıyla yapılır
+  (`setler.kurusla_topla`, `butce_icinde_mi`). Float artığı bütçeye tam eşit
+  seti "aştı" saydırıyordu.

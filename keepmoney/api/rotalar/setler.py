@@ -18,7 +18,12 @@ def listele(k: Kullanici, db: DB):
 @router.post("", response_model=semalar.SetYaniti,
              status_code=status.HTTP_201_CREATED)
 def olustur(istek: semalar.SetIstegi, k: Kullanici, db: DB):
-    s = svc.olustur(db, k, istek.ad, istek.hedef_butce, istek.sablon)
+    # Şema bugün servisle aynı sınırları uyguluyor; ikisi ayrışırsa servisin
+    # reddi yakalanmamış istisna (500) değil, 400 olmalı.
+    try:
+        s = svc.olustur(db, k, istek.ad, istek.hedef_butce, istek.sablon)
+    except svc.GecersizDeger as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     return svc.ozet(db, s)
 
 
@@ -34,6 +39,9 @@ def getir(set_id: semalar.Kimlik, k: Kullanici, db: DB):
 def guncelle(set_id: semalar.Kimlik, istek: semalar.SetGuncelleIstegi, k: Kullanici, db: DB):
     try:
         s = svc.guncelle(db, k, set_id, **istek.model_dump(exclude_unset=True))
+    except svc.GecersizDeger as e:
+        # Set VAR, değer geçersiz (ör. `"ad": null`): "bulunamadı" demek yanıltıcı.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except svc.SetHatasi as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
     return svc.ozet(db, s)
