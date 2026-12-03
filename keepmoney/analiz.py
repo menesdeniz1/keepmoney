@@ -64,6 +64,11 @@ TREND_UZUN_GUN = 7
 # (haftada bir taranan ürünün iki haftalık aksaması) boşluk SAYILMAZ.
 ZINCIR_BOSLUK_GUN = 14
 
+# Düşük kapsama: sinyal penceresinde okunan gün, ilk okumadan bugüne geçen
+# takvim gününün üçte birinden AZSA (üç günde birden seyrek) yorum cümlesi
+# "tarihsel olarak iyi" demez, çekince ekler. Tam 1/3 düşük sayılmaz.
+DUSUK_KAPSAMA_ESIGI = 1 / 3
+
 
 @dataclass(frozen=True)
 class Okuma:
@@ -96,6 +101,19 @@ class Baglam:
     # 90 günlük pencerede ZINCIR_BOSLUK_GUN'den uzun okumasız aralık var mı?
     # Varsa gun_sayisi takvim günü değil yalnızca okuma yapılan gündür.
     seyrek: bool = False
+    # Sinyal penceresindeki İLK okuma gününden bugüne takvim günü (bugün
+    # dahil; ilk okuma bugünse 1). gun_sayisi / kapsam_gun = kapsama.
+    # 0 = doldurulmamış (kapsama bilinmiyor).
+    kapsam_gun: int = 0
+
+    @property
+    def dusuk_kapsama(self) -> bool:
+        """Okunan gün, kapsadığı takvim gününün DUSUK_KAPSAMA_ESIGI'nden az
+        mı? Öyleyse aradaki günlerin fiyatı görülmemiştir; "tarihsel olarak
+        iyi" iddiası kurulamaz. Kapsama bilinmiyorsa yanlış."""
+        if self.kapsam_gun <= 0:
+            return False
+        return self.gun_sayisi / self.kapsam_gun < DUSUK_KAPSAMA_ESIGI
 
     @property
     def emoji(self) -> str:
@@ -308,10 +326,44 @@ def yorum(baglam: Baglam | None, guncel: float | None = None) -> str:
                   "görünüyor.")
     elif baglam.sinyal == "pahali" and baglam.trend_yonu == "dusuyor":
         cumle += " Fiyat düşüş eğiliminde, beklemek mantıklı olabilir."
-    elif baglam.iyi_firsat:
+    elif baglam.iyi_firsat and not baglam.dusuk_kapsama:
         cumle += " Tarihsel olarak iyi bir alım noktası."
 
+    # Seyrek okunan geçmişte görülmeyen günlerde daha ucuz fiyat olmuş
+    # olabilir: güçlü iddia yerine dürüst çekince (sinyal ne olursa olsun).
+    if baglam.dusuk_kapsama:
+        cumle += (f" Geçmiş seyrek okundu ({baglam.kapsam_gun} günün "
+                  f"{_iyelik_bulunma(baglam.gun_sayisi)}); arada kaçan fiyat "
+                  "olabilir.")
+
     return cumle
+
+
+# Sayının okunuşunun son sözcüğüne göre 3. tekil iyelik + bulunma eki
+# ("5'inde", "6'sında"). Birler basamağı sıfır değilse o belirler; değilse
+# onlar, sonra yüz/bin/milyon.
+_BIRLER_EKI = {1: "inde", 2: "sinde", 3: "ünde", 4: "ünde", 5: "inde",
+               6: "sında", 7: "sinde", 8: "inde", 9: "unda"}
+_ONLAR_EKI = {1: "unda", 2: "sinde", 3: "unda", 4: "ında", 5: "sinde",
+              6: "ında", 7: "inde", 8: "inde", 9: "ında"}
+
+
+def _iyelik_bulunma(n: int) -> str:
+    """Sayıya Türkçe ek uyumuyla "-(s)I-ndA" ekler: 5 → "5'inde",
+    10 → "10'unda", 3 → "3'ünde", 40 → "40'ında"."""
+    if n == 0:
+        ek = "ında"                                 # sıfır
+    elif n % 10:
+        ek = _BIRLER_EKI[n % 10]
+    elif n % 100:
+        ek = _ONLAR_EKI[n % 100 // 10]
+    elif n % 1000:
+        ek = "ünde"                                 # yüz
+    elif n % 1_000_000:
+        ek = "inde"                                 # bin
+    else:
+        ek = "unda"                                 # milyon
+    return f"{n}'{ek}"
 
 
 def _tl(v: float) -> str:
@@ -332,6 +384,9 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
     doksan = _pencere(gunluk, PENCERE_GUN, bugun)
     if len(doksan) < MIN_GUN:
         return None
+    pencere_gunleri = [g for g in gunluk
+                       if bugun - timedelta(days=PENCERE_GUN) < g <= bugun]
+    kapsam_gun = (bugun - min(pencere_gunleri)).days + 1
 
     dip90 = min(doksan)
     medyan90 = statistics.median(doksan)
@@ -374,9 +429,8 @@ def fiyat_baglami(okumalar: list[Okuma], guncel: float,
         trend_yonu=yon,
         trend_gucu=guc,
         en_dusuk_gun=en_dusuk_sure(okumalar, guncel, bugun),
-        seyrek=_uzun_bosluk_var_mi(
-            [g for g in gunluk if bugun - timedelta(days=PENCERE_GUN) < g],
-            bugun),
+        seyrek=_uzun_bosluk_var_mi(pencere_gunleri, bugun),
+        kapsam_gun=kapsam_gun,
     )
 
 

@@ -2,10 +2,12 @@
 from datetime import date, datetime, timedelta
 
 from keepmoney.analiz import (
+    DUSUK_KAPSAMA_ESIGI,
     MIN_GUN,
     PENCERE_GUN,
     ZINCIR_BOSLUK_GUN,
     Okuma,
+    _iyelik_bulunma,
     dip_kirildi_mi,
     en_dusuk_sure,
     fiyat_baglami,
@@ -463,3 +465,121 @@ def test_pencere_gun_sayisi_eski_veriyi_saymaz():
     assert pencere_gun_sayisi(o, BUGUN) == 1
     assert fiyat_baglami(o, 900, BUGUN) is None
     assert pencere_gun_sayisi([], BUGUN) == 0
+
+
+# ---------- kapsama (F4) ----------
+
+def test_dusuk_kapsamada_80_gunluk_5_okuma_firsat_demez():
+    """80 güne yayılı 5 okuma günü, sinyal dip: "tarihsel olarak iyi"
+    iddiası yerine okunan/kapsanan gün çekincesi."""
+    o = okumalar_gunlerde({80: 1000, 60: 1050, 40: 1100, 20: 1000, 0: 900})
+    b = fiyat_baglami(o, 900, BUGUN)
+    assert b.sinyal == "dip"
+    assert b.kapsam_gun == 81
+    assert b.dusuk_kapsama is True
+    metin = yorum(b, 900)
+    assert "iyi bir alım noktası" not in metin
+    assert "Geçmiş seyrek okundu (81 günün 5'inde)" in metin
+    assert metin == ("🟢 Dip bölgesinde · okuma yapılan 5 günün %100'inden ucuz. "
+                     "Geçmiş seyrek okundu (81 günün 5'inde); arada kaçan "
+                     "fiyat olabilir.")
+
+
+def test_kesintisiz_ve_yari_kapsamada_yorum_degismez():
+    """Kesintisiz 30 gün (kapsama 1) ve iki günde bir okunan 90 gün
+    (kapsama 1/2): cümle F4 öncesiyle harfi harfine aynı (beklenen metinler
+    değişiklikten önceki koddan üretildi)."""
+    fs = [1000 + (i % 5) * 20 for i in range(29)] + [900]
+    b = fiyat_baglami(seri(fs), 900, BUGUN)
+    assert (b.kapsam_gun, b.dusuk_kapsama) == (30, False)
+    assert yorum(b, 900) == ("🟢 Son 29 günün en düşüğü · son 30 günün "
+                             "%100'inden ucuz. Tarihsel olarak iyi bir alım noktası.")
+
+    yari = {d: 1000 + (d % 7) * 10 for d in range(88, 0, -2)}
+    yari[0] = 900
+    b = fiyat_baglami(okumalar_gunlerde(yari), 900, BUGUN)
+    assert (b.gun_sayisi, b.kapsam_gun, b.dusuk_kapsama) == (45, 89, False)
+    assert yorum(b, 900) == ("🟢 Son 2 ayın en düşüğü · son 45 günün "
+                             "%100'inden ucuz. Tarihsel olarak iyi bir alım noktası.")
+
+    yari2 = {d: 1000 + (d % 7) * 30 for d in range(88, 0, -2)}
+    yari2[0] = 1100
+    b = fiyat_baglami(okumalar_gunlerde(yari2), 1100, BUGUN)
+    assert yorum(b, 1100) == ("🔴 Pahalı dönem · son 45 günün %44'inden ucuz · "
+                              "medyan 1.090 TL. Fiyat düşüş eğiliminde, beklemek "
+                              "mantıklı olabilir.")
+
+
+def test_kapsama_tam_ucte_birde_cekince_yok_altinda_var():
+    assert DUSUK_KAPSAMA_ESIGI == 1 / 3
+    tam = okumalar_gunlerde({14: 1000, 11: 1000, 8: 1000, 4: 1000, 0: 900})
+    b = fiyat_baglami(tam, 900, BUGUN)
+    assert (b.gun_sayisi, b.kapsam_gun) == (5, 15)
+    assert b.dusuk_kapsama is False
+    assert "seyrek okundu" not in yorum(b, 900)
+    assert "iyi bir alım noktası" in yorum(b, 900)
+
+    alt = okumalar_gunlerde({15: 1000, 11: 1000, 8: 1000, 4: 1000, 0: 900})
+    b = fiyat_baglami(alt, 900, BUGUN)
+    assert (b.gun_sayisi, b.kapsam_gun) == (5, 16)
+    assert b.dusuk_kapsama is True
+    assert "Geçmiş seyrek okundu (16 günün 5'inde)" in yorum(b, 900)
+    assert "iyi bir alım noktası" not in yorum(b, 900)
+
+
+def test_kapsam_gun_ilk_okuma_bugunse_bir_ve_eski_okumalari_saymaz():
+    """Bugün dahil sayılır: ilk okuma bugünse 1, 4 gün önceyse 5. Pencere
+    dışındaki eski okumalar kapsama girmez.
+
+    Yalnızca bugünkü okumayla fiyat_baglami MIN_GUN yüzünden None döner;
+    "ilk okuma bugün" durumu bu yüzden alanın kendisiyle denenir."""
+    b = fiyat_baglami(seri([1000, 1100, 1050, 1000, 900]), 900, BUGUN)
+    assert b.kapsam_gun == 5
+    bugunluk = [Okuma(datetime(2026, 8, 15, s), 1000 - s) for s in range(5)]
+    assert fiyat_baglami(bugunluk, 996, BUGUN) is None
+    from keepmoney.analiz import Baglam
+    tek = Baglam(sinyal="dip", etiket="", dip90=1, medyan90=1, yuzdelik=100,
+                 tum_zamanlar_dibi=1, tum_zamanlar_dibi_tarih=BUGUN,
+                 gun_sayisi=1, sahte_indirim=False, trend_yonu="sabit",
+                 trend_gucu=0.0, kapsam_gun=1)
+    assert tek.dusuk_kapsama is False
+    eski = okumalar_gunlerde({200: 500, 150: 500, 120: 500})
+    b = fiyat_baglami(eski + seri([1000, 1100, 1050, 1000, 900]), 900, BUGUN)
+    assert b.kapsam_gun == 5
+    assert b.dusuk_kapsama is False
+
+
+def test_kapsam_gun_doldurulmamissa_dusuk_kapsama_yanlis():
+    b = fiyat_baglami(seri([1000, 1100, 1050, 1000, 900]), 900, BUGUN)
+    from dataclasses import replace
+    assert replace(b, kapsam_gun=0).dusuk_kapsama is False
+
+
+def test_dusuk_kapsama_cekincesi_sahte_indirimden_sonra_gelir():
+    o = okumalar_gunlerde({40: 1000, 30: 1000, 20: 1000, 10: 1500, 0: 1200})
+    b = fiyat_baglami(o, 1200, BUGUN)
+    assert b.sahte_indirim is True
+    assert b.dusuk_kapsama is True
+    assert yorum(b, 1200).endswith(
+        " ⚠️ Dikkat: bu indirim şişirilmiş bir fiyattan yapılmış görünüyor."
+        " Geçmiş seyrek okundu (41 günün 5'inde); arada kaçan fiyat olabilir.")
+
+
+def test_dusuk_kapsama_cekincesi_ucuz_sinyalde_de_var():
+    o = okumalar_gunlerde({60: 1200, 45: 900, 30: 1100, 15: 1000, 0: 950})
+    b = fiyat_baglami(o, 950, BUGUN)
+    assert b.sinyal == "ucuz"
+    assert yorum(b, 950).endswith(
+        "Geçmiş seyrek okundu (61 günün 5'inde); arada kaçan fiyat olabilir.")
+
+
+def test_iyelik_bulunma_eki_sayiya_uyar():
+    beklenen = {
+        1: "1'inde", 2: "2'sinde", 3: "3'ünde", 4: "4'ünde", 5: "5'inde",
+        6: "6'sında", 7: "7'sinde", 8: "8'inde", 9: "9'unda", 10: "10'unda",
+        20: "20'sinde", 30: "30'unda", 40: "40'ında", 50: "50'sinde",
+        60: "60'ında", 70: "70'inde", 80: "80'inde", 90: "90'ında",
+        11: "11'inde", 26: "26'sında", 100: "100'ünde", 1000: "1000'inde",
+    }
+    for n, metin in beklenen.items():
+        assert _iyelik_bulunma(n) == metin, n
