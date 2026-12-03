@@ -5,7 +5,6 @@ import { Download } from 'lucide-react'
 
 import { ApiHatasi, api, verilerimAdresi } from '../api/istemci'
 import { anahtar, useBen, useYapilandirma } from '../api/kancalar'
-import EpostaKapaliNotu from '../bilesenler/EpostaKapaliNotu'
 import Onay from '../bilesenler/Onay'
 
 export default function Ayarlar() {
@@ -14,10 +13,14 @@ export default function Ayarlar() {
   const [baglanti, setBaglanti] = useState<string | null>(null)
   const [hata, setHata] = useState<string | null>(null)
   const [dogrulamaBilgi, setDogrulamaBilgi] = useState<string | null>(null)
-  const [dogrulamaIstendi, setDogrulamaIstendi] = useState(false)
-  const { data: yapilandirma } = useYapilandirma()
-  // Giris.tsx ile aynı kural: not yalnızca sunucu açıkça "kapalı" derse.
-  const dogrulamaNotu = dogrulamaIstendi && yapilandirma?.eposta_gonderimi === false
+  const yapilandirma = useYapilandirma()
+  // Doğrulanmamış e-posta uyarısı: e-posta gönderimi kapalı kurulumda
+  // doğrulama imkânsız, uyarı çözülemez — o yüzden hiç gösterilmez.
+  // Yanıt gelene kadar da gösterilmez (yanıt "kapalı" çıkarsa belirip
+  // kaybolmasın). Yapılandırma okunamazsa bugünkü görünüm kalır.
+  const dogrulamaUyarisiGoster = yapilandirma.data
+    ? yapilandirma.data.eposta_gonderimi !== false
+    : yapilandirma.isError
   const [silParola, setSilParola] = useState('')
   const [silOnay, setSilOnay] = useState(false)
   const [silHata, setSilHata] = useState<string | null>(null)
@@ -27,11 +30,9 @@ export default function Ayarlar() {
 
   async function dogrulamaGonder() {
     setDogrulamaBilgi(null)
-    setDogrulamaIstendi(false)
     try {
       const y = await api.dogrulamaYenidenGonder()
       setDogrulamaBilgi(y.durum)
-      setDogrulamaIstendi(true)
     } catch (e) {
       setDogrulamaBilgi(
         e instanceof ApiHatasi ? e.message : 'Bağlantı gönderilemedi',
@@ -95,7 +96,7 @@ export default function Ayarlar() {
           <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
             ✓ E-posta adresin doğrulandı
           </p>
-        ) : (
+        ) : dogrulamaUyarisiGoster && (
           <div className="mt-2 space-y-2">
             <p className="text-sm text-amber-700 dark:text-amber-400">
               ⚠️ E-posta adresin doğrulanmadı. Doğrulanmamış adrese parola
@@ -108,8 +109,7 @@ export default function Ayarlar() {
             >
               Doğrulama bağlantısını yeniden gönder
             </button>
-            {dogrulamaNotu && <EpostaKapaliNotu tur="dogrulama" />}
-            {dogrulamaBilgi && !dogrulamaNotu && (
+            {dogrulamaBilgi && (
               <p className="text-sm text-slate-500">{dogrulamaBilgi}</p>
             )}
           </div>
