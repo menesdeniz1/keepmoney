@@ -597,6 +597,64 @@ def test_eksik_uyeli_set_uyari_uretmez(db):
     assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
 
 
+def _masa_seti_duraklatilmis_uyeyle(db, kilitli=False):
+    """"Masa" seti (bütçe 60.000): A aktif; B duraklatılmış, ürünü 20.000'de
+    DONMUŞ (artık taranmıyor — mağazada 30.000 olsa da bilmiyoruz)."""
+    u = User(email="a@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    s = WatchSet(user_id=u.id, ad="Masa", hedef_butce=60000)
+    pa = Product(ad="Masa A", izleyen_sayisi=1)
+    pb = Product(ad="Masa B", izleyen_sayisi=1, guncel_fiyat=20000.0)
+    db.add_all([s, pa, pb])
+    db.commit()
+    db.add_all([
+        Source(product_id=pa.id, url="https://m.com/a", host="m.com"),
+        Source(product_id=pb.id, url="https://m.com/b", host="m.com",
+               durum="OK", son_fiyat=20000.0),
+    ])
+    wa = Watch(user_id=u.id, product_id=pa.id)
+    wb = Watch(user_id=u.id, product_id=pb.id, aktif=False, kilitli=kilitli,
+               kilitli_fiyat=20000.0 if kilitli else None)
+    db.add_all([wa, wb])
+    db.commit()
+    s.watches.extend([wa, wb])
+    db.commit()
+    assert len(s.watches) == 2                  # önkoşul: set boş değil
+    t = Tarayici(db, SahteCekici({"https://m.com/a": urun_sayfasi("39000")}),
+                 HostThrottle(min_gap=0))
+    return pa, wb, t
+
+
+def test_duraklatilmis_kilitsiz_uyeli_set_uyari_uretmez(db):
+    """Hesaplanan toplam 59.000 < 60.000 ama B'nin fiyatı donmuş: gerçek
+    toplam bilinmiyor — yanlış "Set hedefte" yerine sessizlik."""
+    pa, _, t = _masa_seti_duraklatilmis_uyeyle(db)
+    t.urun_tara(pa)
+    assert pa.guncel_fiyat == 39000.0           # A gerçekten okundu
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+
+def test_duraklatilmis_uye_kilitliyse_set_uyarisi_gider(db):
+    """Kilitli üye sabit fiyatla girer, taramaya bağlı değil."""
+    pa, _, t = _masa_seti_duraklatilmis_uyeyle(db, kilitli=True)
+    t.urun_tara(pa)
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert "59.000,00 TL" in uyari.mesaj
+
+
+def test_duraklatilmis_uye_surdurulunce_set_uyarisi_yeniden_uretilir(db):
+    pa, wb, t = _masa_seti_duraklatilmis_uyeyle(db)
+    t.urun_tara(pa)
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+    wb.aktif = True                             # fiyatı biliniyor (20.000)
+    db.commit()
+    t.urun_tara(pa)
+    uyari = db.query(Alert).filter(Alert.tur == "SET_HEDEF").one()
+    assert "59.000,00 TL" in uyari.mesaj
+
+
 # ---------- sıra seçimi ve uyarlanabilir aralık ----------
 
 def test_hic_taranmamis_urun_siraya_girer(db):

@@ -1001,8 +1001,9 @@ class Tarayici:
     def _tek_set_uyarisi(self, w: Watch, s, simdi: datetime) -> int:
         """Tek bir set için: toplam bütçenin altında mı, uyarı gitmeli mi?
 
-        Tüm üyelerin fiyatı bilinmiyorsa toplam eksik olacağı için sessiz
-        kalınır — yanlış "hedefte!" demektense.
+        Tüm üyelerin fiyatı bilinmiyorsa ya da sette duraklatılmış KİLİTSİZ
+        bir üye varsa toplam eksik/güvenilmez olacağı için sessiz kalınır —
+        yanlış "hedefte!" demektense.
         """
         if not s.hedef_butce:
             return 0
@@ -1012,6 +1013,12 @@ class Tarayici:
 
         toplam = 0.0
         for uye in s.watches:
+            # Duraklatılmış, kilitsiz üye = eksik üye: başka aktif izlemesi
+            # yoksa ürünü artık taranmıyor (bkz. `taranacak_urunler`), fiyatı
+            # ve kaynak durumu donmuş olabilir. Kilitli üye sabit
+            # `kilitli_fiyat` ile girer, taramaya bağlı değil — engellemez.
+            if uye.aktif is not True and not uye.kilitli:
+                return 0
             # Üye fiyatı kuralı `setler.ozet` ile ORTAK (tek yerde): şu an
             # satın alınamayan üye de "eksik" sayılır.
             f = set_svc.uye_fiyati(uye)
