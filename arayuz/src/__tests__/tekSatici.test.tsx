@@ -10,6 +10,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { IzlemeDetay as IzlemeDetayTipi, Kaynak, KarsilastirmaSatiri } from '../api/tipler'
 import KarsilastirmaTablosu from '../bilesenler/KarsilastirmaTablosu'
 import IzlemeDetay from '../sayfalar/IzlemeDetay'
+import {
+  izlemeDetay, kaynak as kaynakFabrika, karsilastirmaSatiri, urunDetay,
+} from './fabrika'
 
 // ── İzleme detayı: veri kancası ve sayfanın ağır alt bileşenleri sahte ──
 const izlemeVerisi: { deger: IzlemeDetayTipi | null } = { deger: null }
@@ -31,30 +34,24 @@ vi.mock('../bilesenler/YorumKarti', () => ({ default: () => null }))
 vi.mock('../bilesenler/CsvIndir', () => ({ default: () => null }))
 vi.mock('../bilesenler/AlimBolumu', () => ({ default: () => null }))
 
+// Bu dosyanın kaynağı: tek satıcı notu geçerli bir toplayıcı (akakce) kaynağı.
 function kaynak(ek: Partial<Kaynak>): Kaynak {
-  return {
+  return kaynakFabrika({
     id: 7, url: 'https://akakce.com/u', host: 'akakce.com', satici: 'Mağaza',
-    son_fiyat: 10000, durum: 'OK', son_kontrol: null, cikis_url: 'https://akakce.com/u',
-    ortaklik: false, satici_sayisi: 5, ikinci_fiyat: 11200, ikinci_fark_yuzde: 12,
-    tek_satici_notu: true,
-    guven: null, guven_metni: null, guven_zayif: false, guven_dustu: false,
-    guven_referans: null, urun_degismis_olabilir: false, baslik_referans: null,
-    son_baslik: null, onaylanabilir: false, saglik_notu: null,
+    son_fiyat: 10000, cikis_url: 'https://akakce.com/u',
+    satici_sayisi: 5, ikinci_fiyat: 11200, ikinci_fark_yuzde: 12, tek_satici_notu: true,
     ...ek,
-  }
+  })
 }
 
 function detayCiz(k: Kaynak) {
-  izlemeVerisi.deger = {
-    id: 3, hedef_fiyat: null, acil_fiyat: null, aktif: true, kilitli: false,
-    kilitli_fiyat: null, sustur_bitis: null, set_idler: [], dusus_yuzdesi: null,
-    yeniden_kur_gun: null, son_bildirim_ts: null,
-    urun: {
-      ad: 'Monitör', guncel_fiyat: 10000, guncel_satici: 'Mağaza', son_kontrol: null,
-      puan: null, yorum_sayisi: null, kaynaklar: [k], gecmis: [], seriler: [],
-      baglam: null, gecmis_gun: 0,
-    },
-  } as unknown as IzlemeDetayTipi
+  izlemeVerisi.deger = izlemeDetay({
+    id: 3,
+    urun: urunDetay({
+      ad: 'Monitör', guncel_fiyat: 10000, guncel_satici: 'Mağaza', kaynaklar: [k],
+      gecmis_gun: 0,
+    }),
+  })
   return render(
     <MemoryRouter initialEntries={['/izleme/3']}>
       <Routes>
@@ -86,18 +83,14 @@ describe('İzleme detayı — tek satıcı notu', () => {
 
 // ── Karşılaştırma tablosu ──
 
+// Bu dosyanın satırı: fiyatlı, tek satıcı notu geçerli bir aday.
 function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
-  return {
-    izleme_id: 1, urun_id: 1, ad: 'Monitör A', kategori: null, kilitli: false,
-    aktif: true, fiyat: 10000, toplama_girer: true, satici: 'magaza.com',
-    kaynak_durumu: 'OK', fiyat_yok_sebebi: null, satici_sayisi: 4,
+  return karsilastirmaSatiri({
+    izleme_id: 1, ad: 'Monitör A', fiyat: 10000, toplama_girer: true, satici: 'magaza.com',
+    kaynak_durumu: 'OK', satici_sayisi: 4,
     ikinci_fiyat: 11200, ikinci_fark_yuzde: 12, tek_satici_notu: true,
-    hedef_fiyat: null, hedefe_uzaklik_tl: null, hedefe_uzaklik_yuzde: null,
-    hedefte: false, eski_fiyatla_hedef_alti: false, etkin_fiyat: null, ek_maliyet: null,
-    fiyat_ts: null, fiyat_bayat_gun: null, son_kontrol: null, puan: null,
-    yorum_sayisi: null, sinyal: null, yuzdelik: null, gecmis_gun: null,
     ...ek,
-  }
+  })
 }
 
 function tabloCiz(satirlar: KarsilastirmaSatiri[]) {

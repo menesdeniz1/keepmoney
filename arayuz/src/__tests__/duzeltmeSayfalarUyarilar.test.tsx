@@ -9,12 +9,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import Uyarilar from '../sayfalar/Uyarilar'
+import { uyari as uyariFabrika } from './fabrika'
 
 function uyari(id: number) {
-  return {
+  return uyariFabrika({
     id, tur: 'HEDEF', baslik: `Uyarı ${id}`, mesaj: 'm', okundu: true,
-    created_at: '2026-01-01T00:00:00', watch_id: null, magaza_url: null,
-  }
+    created_at: '2026-01-01T00:00:00',
+  })
 }
 
 function json(govde: unknown) {

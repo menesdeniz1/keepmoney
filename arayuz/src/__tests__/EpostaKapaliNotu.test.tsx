@@ -7,6 +7,7 @@ import { api } from '../api/istemci'
 import { anahtar } from '../api/kancalar'
 import Ayarlar from '../sayfalar/Ayarlar'
 import Giris from '../sayfalar/Giris'
+import { kullanici } from './fabrika'
 
 const SIFIRLAMA_YANITI = 'Bu adres kayıtlıysa sıfırlama bağlantısı gönderildi'
 const KAPALI = 'Bu kurulumda e-posta gönderimi kapalı.'
@@ -80,13 +81,11 @@ describe('Doğrulanmamış e-posta uyarısı — e-posta gönderimi durumu', () 
     yapilandirma: () => Promise<{ eposta_gonderimi: boolean }>,
     epostaDogrulandi = false,
   ) {
-    vi.spyOn(api, 'ben').mockResolvedValue({
-      id: 1,
+    vi.spyOn(api, 'ben').mockResolvedValue(kullanici({
       eposta: 'a@ornek.com',
-      telegram_bagli: false,
       eposta_dogrulandi: epostaDogrulandi,
       created_at: '2026-01-01T00:00:00Z',
-    })
+    }))
     vi.spyOn(api, 'yapilandirma').mockImplementation(yapilandirma)
     vi.spyOn(api, 'dogrulamaYenidenGonder').mockResolvedValue({
       durum: 'Doğrulama bağlantısı gönderildi',

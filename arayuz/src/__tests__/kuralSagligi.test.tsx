@@ -11,6 +11,7 @@ import { ApiHatasi, api } from '../api/istemci'
 import type { IzlemeDetay as IzlemeDetayTipi, Kaynak } from '../api/tipler'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
 import IzlemeDetay from '../sayfalar/IzlemeDetay'
+import { izlemeDetay, kaynak as kaynakFabrika, urunDetay } from './fabrika'
 
 // Yalnızca sayfanın veri kancaları sahte; KaynakTablosu'nun kancaları
 // (öneri araması, sağlık onayı) gerçek.
@@ -42,17 +43,15 @@ const DEGISTI_NOTU =
 const REGEX_NOTU =
   'Fiyat magaza.com sayfasının metninden okunuyor (düşük güven); fiyatı mağazada teyit et.'
 
+// Bu dosyanın kaynağı: yapısal veriden (json-ld) okunan, adı değişmemiş kaynak.
 function kaynak(ek: Partial<Kaynak>): Kaynak {
-  return {
-    id: 7, url: 'https://magaza.com/u', host: 'magaza.com', satici: 'Mağaza',
-    son_fiyat: 10000, durum: 'OK', son_kontrol: null, cikis_url: 'https://magaza.com/u',
-    ortaklik: false, satici_sayisi: null, ikinci_fiyat: null, ikinci_fark_yuzde: null,
-    tek_satici_notu: false,
-    guven: 'json-ld', guven_metni: 'yapısal veri', guven_zayif: false, guven_dustu: false,
-    guven_referans: null, urun_degismis_olabilir: false, baslik_referans: 'Monitör A',
-    son_baslik: 'Monitör A', onaylanabilir: false, saglik_notu: null,
+  return kaynakFabrika({
+    id: 7, url: 'https://magaza.com/u', host: 'magaza.com', cikis_url: 'https://magaza.com/u',
+    satici: 'Mağaza', son_fiyat: 10000,
+    guven: 'json-ld', guven_metni: 'yapısal veri',
+    baslik_referans: 'Monitör A', son_baslik: 'Monitör A',
     ...ek,
-  }
+  })
 }
 
 function tabloCiz(kaynaklar: Kaynak[]) {
@@ -133,16 +132,13 @@ describe('KaynakTablosu — işaret ve onay', () => {
 
 describe('İzleme detayı — başlık altındaki sağlık notu', () => {
   function detayCiz(saglikNotu: string | null) {
-    izlemeVerisi.deger = {
-      id: 3, hedef_fiyat: null, acil_fiyat: null, aktif: true, kilitli: false,
-      kilitli_fiyat: null, sustur_bitis: null, set_idler: [], dusus_yuzdesi: null,
-      yeniden_kur_gun: null, son_bildirim_ts: null,
-      urun: {
-        ad: 'Monitör A', guncel_fiyat: 10000, guncel_satici: 'Mağaza', son_kontrol: null,
-        puan: null, yorum_sayisi: null, kaynaklar: [kaynak({})], gecmis: [], seriler: [],
-        baglam: null, gecmis_gun: 0, saglik_notu: saglikNotu,
-      },
-    } as unknown as IzlemeDetayTipi
+    izlemeVerisi.deger = izlemeDetay({
+      id: 3,
+      urun: urunDetay({
+        ad: 'Monitör A', guncel_fiyat: 10000, guncel_satici: 'Mağaza',
+        kaynaklar: [kaynak({})], gecmis_gun: 0, saglik_notu: saglikNotu,
+      }),
+    })
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
       <QueryClientProvider client={qc}>

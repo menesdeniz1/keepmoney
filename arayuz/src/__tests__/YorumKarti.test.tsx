@@ -6,21 +6,23 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import type { Baglam } from '../api/tipler'
+import type { Baglam, TrendYonu } from '../api/tipler'
 import YorumKarti from '../bilesenler/YorumKarti'
+import { baglam as baglamFabrika } from './fabrika'
 
 function baglam(trend: string): Baglam {
-  return {
+  return baglamFabrika({
     sinyal: 'ucuz',
     yorum: 'Fiyat medyanın altında.',
     dip90: 900,
     medyan90: 1000,
     tum_zamanlar_dibi: 850,
     yuzdelik: 60,
-    trend_yonu: trend,
+    // Bilerek tipte olmayan değer de verilebilir (bilinmeyen sunucu değeri).
+    trend_yonu: trend as TrendYonu,
     gun_sayisi: 30,
     sahte_indirim: false,
-  } as unknown as Baglam
+  })
 }
 
 describe('YorumKarti', () => {

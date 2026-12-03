@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { IzlemeDetay as IzlemeDetayTipi } from '../api/tipler'
 import IzlemeDetay from '../sayfalar/IzlemeDetay'
+import { izlemeDetay, urunDetay } from './fabrika'
 
 const izlemeVerisi: { deger: IzlemeDetayTipi | null } = { deger: null }
 
@@ -35,18 +36,13 @@ function detayCiz(
   hedef: number | null,
   durum: { hedefte?: boolean; eski_fiyatla_hedef_alti?: boolean } = {},
 ) {
-  izlemeVerisi.deger = {
-    id: 3, hedef_fiyat: hedef, acil_fiyat: null, aktif: true, kilitli: false,
-    kilitli_fiyat: null, sustur_bitis: null, set_idler: [], dusus_yuzdesi: null,
-    yeniden_kur_gun: null, son_bildirim_ts: null,
-    hedefte: false, eski_fiyatla_hedef_alti: false, ek_maliyet: null, etkin_fiyat: guncel,
+  izlemeVerisi.deger = izlemeDetay({
+    id: 3, hedef_fiyat: hedef, etkin_fiyat: guncel,
     ...durum,
-    urun: {
-      ad: 'Monitör', guncel_fiyat: guncel, guncel_satici: 'Mağaza', son_kontrol: null,
-      puan: null, yorum_sayisi: null, kaynaklar: [], gecmis: [], seriler: [],
-      baglam: null, gecmis_gun: 0, fiyat_ts: null, fiyat_bayat_gun: null,
-    },
-  } as unknown as IzlemeDetayTipi
+    urun: urunDetay({
+      ad: 'Monitör', guncel_fiyat: guncel, guncel_satici: 'Mağaza', gecmis_gun: 0,
+    }),
+  })
   return render(
     <MemoryRouter initialEntries={['/izleme/3']}>
       <Routes>

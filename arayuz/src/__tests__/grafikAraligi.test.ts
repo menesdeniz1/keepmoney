@@ -18,6 +18,7 @@ import {
   grafikAraligiYetersiz as araligiYetersiz,
   grafikSinirTarihi as sinirTarihi,
 } from '../yardimcilar/grafikAraligi'
+import { fiyatNoktasi } from './fabrika'
 
 // `FiyatNoktasi.gun` TÜRKİYE takvim günüdür — test verisi de öyle üretilir
 // (eskiden UTC günüydü; TR 00:00–03:00 arasında test ile kod aynı hatayı
@@ -25,7 +26,7 @@ import {
 // çıkarma takvim gününü doğru kaydırır.
 function nokta(gunOnce: number, fiyat: number): FiyatNoktasi {
   const d = new Date(Date.now() - gunOnce * 86_400_000)
-  return { gun: turkiyeGunAnahtari(d), fiyat, stokta: true }
+  return fiyatNoktasi({ gun: turkiyeGunAnahtari(d), fiyat, stokta: true })
 }
 
 describe('sinirTarihi', () => {

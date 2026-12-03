@@ -12,6 +12,7 @@ import { SUZGEC_BOS, izlemeleriSuz } from '../yardimcilar/suzme'
 import { tazelikSatiri } from '../yardimcilar/tazelik'
 import { uyariGrubu } from '../yardimcilar/uyariGruplama'
 import { yenidenKurmaDurumu } from '../yardimcilar/yenidenKurma'
+import { izleme as izlemeFabrika, sistemOzeti, urunOzet } from './fabrika'
 
 /** Aynı anın üç gösterimi (UTC). `an`: "YYYY-MM-DDTHH:MM:SS". */
 function uceBicim(an: string): [string, string][] {
@@ -34,11 +35,9 @@ describe('isoZamani — üç biçim aynı anı verir', () => {
 
 describe('suzme — susturulmuş süzgeci', () => {
   function izleme(sustur_bitis: string): Izleme {
-    return {
-      id: 1, sustur_bitis, hedef_fiyat: null, aktif: true,
-      urun: { ad: 'a', sinyal: null, guncel_fiyat: 1, guncel_satici: null },
-      set_idler: [],
-    } as unknown as Izleme
+    return izlemeFabrika({
+      id: 1, sustur_bitis, urun: urunOzet({ ad: 'a', guncel_fiyat: 1 }),
+    })
   }
   const suz = (i: Izleme) =>
     izlemeleriSuz([i], { ...SUZGEC_BOS, durumlar: ['susturulmus'] }).length
@@ -57,7 +56,7 @@ describe('suzme — susturulmuş süzgeci', () => {
 
 describe('siralama — son_kontrol', () => {
   function izleme(id: number, son_kontrol: string): Izleme {
-    return { id, urun: { son_kontrol, guncel_fiyat: null } } as unknown as Izleme
+    return izlemeFabrika({ id, urun: urunOzet({ son_kontrol }) })
   }
   const idler = (a: Izleme[]) => izlemeleriSirala(a, 'son_kontrol', undefined).map((i) => i.id)
 
@@ -73,9 +72,8 @@ describe('siralama — son_kontrol', () => {
 
 describe('tazelik — son başarılı okuma', () => {
   const simdi = Date.UTC(2026, 11, 3, 12, 0, 0)
-  const ozet = (son: string): SistemOzeti => ({
-    toplam_urun: 1, bayat_urun: 0, son_basarili_okuma: son, fiyati_eski_urun: 0,
-  })
+  const ozet = (son: string): SistemOzeti =>
+    sistemOzeti({ toplam_urun: 1, son_basarili_okuma: son })
 
   it.each(uceBicim('2026-12-02T10:00:00'))('26 saat önce (%s) uyarı', (_ad, iso) => {
     expect(tazelikSatiri(ozet(iso), simdi).uyari).toBe(true)
@@ -104,8 +102,7 @@ describe('uyariGruplama — uyariGrubu', () => {
 
 describe('yenidenKurma — durum', () => {
   const simdi = new Date('2026-12-03T12:00:00Z')
-  const izleme = (ek: Partial<Izleme>) =>
-    ({ sustur_bitis: null, son_bildirim_ts: null, yeniden_kur_gun: 7, ...ek }) as Izleme
+  const izleme = (ek: Partial<Izleme>) => izlemeFabrika({ yeniden_kur_gun: 7, ...ek })
 
   it.each(uceBicim('2026-12-10T12:00:00'))('susturma bitişi (%s)', (_ad, iso) => {
     expect(yenidenKurmaDurumu(izleme({ sustur_bitis: iso }), simdi))

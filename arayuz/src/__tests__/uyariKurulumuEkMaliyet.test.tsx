@@ -6,9 +6,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Izleme, UrunOzet } from '../api/tipler'
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import { EK_MALIYET_GECERSIZ_MESAJI } from '../yardimcilar/uyariKurulumu'
+import { izleme as izlemeFabrika, urunOzet } from './fabrika'
 
 const mutate = vi.fn()
 
@@ -18,13 +18,10 @@ vi.mock('../api/kancalar', () => ({
   }),
 }))
 
-const URUN = { gecmis_gun: 3, medyan90: null } as unknown as UrunOzet
+const URUN = urunOzet({ gecmis_gun: 3 })
 
 function ciz(ekMaliyet: number | null) {
-  const izleme = {
-    id: 5, hedef_fiyat: 18000, dusus_yuzdesi: null, yeniden_kur_gun: null,
-    ek_maliyet: ekMaliyet,
-  } as unknown as Izleme
+  const izleme = izlemeFabrika({ id: 5, hedef_fiyat: 18000, ek_maliyet: ekMaliyet, urun: URUN })
   return render(<UyariKurulumu izleme={izleme} urun={URUN} />)
 }
 

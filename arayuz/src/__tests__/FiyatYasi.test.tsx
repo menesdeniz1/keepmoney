@@ -12,44 +12,20 @@ import { api } from '../api/istemci'
 import type { Izleme, UrunOzet } from '../api/tipler'
 import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
+import { izleme as izlemeFabrika, urunOzet } from './fabrika'
 
+// Bu dosyanın ürünü: fiyatlı, bugün kontrol edilmiş bir kulaklık.
 function izleme(urun: Partial<UrunOzet>): Izleme {
-  return {
+  return izlemeFabrika({
     id: 1,
-    hedef_fiyat: null,
-    acil_fiyat: null,
-    aktif: true,
-    kilitli: false,
-    kilitli_fiyat: null,
-    sustur_bitis: null,
-    set_idler: [],
-    dusus_yuzdesi: null,
-    yeniden_kur_gun: null,
-    son_bildirim_ts: null,
-    hedefte: false,
-    eski_fiyatla_hedef_alti: false,
-    kilit_ts: null,
-    ek_maliyet: null,
-    etkin_fiyat: urun.guncel_fiyat === undefined ? 1000 : urun.guncel_fiyat,
-    urun: {
-      id: 1,
+    urun: urunOzet({
       ad: 'Kulaklık',
-      kategori: null,
       guncel_fiyat: 1000,
       guncel_satici: 'magaza.com',
-      puan: null,
-      yorum_sayisi: null,
       son_kontrol: '2026-12-02T10:00:00',
-      sinyal: null,
-      dip90: null,
-      medyan90: null,
-      yuzdelik: null,
-      gecmis_gun: null,
-      fiyat_ts: null,
-      fiyat_bayat_gun: null,
       ...urun,
-    },
-  }
+    }),
+  })
 }
 
 function sar(ogeler: React.ReactNode) {

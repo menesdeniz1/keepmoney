@@ -550,3 +550,26 @@ class UyariYaniti(BaseModel):
     # hiçbir kaynak şu an okunabilir durumda değilse `None` — düğme o zaman
     # gösterilmez.
     magaza_url: str | None = None
+
+
+# ─────────────────────────── Sistem ───────────────────────────
+
+
+class SistemOzeti(BaseModel):
+    """`GET /api/sistem/ozet` — tarama kapsamı ve fiyat tazeliği (B1).
+
+    Alan SIRASI rotanın bugüne kadar döndüğü sözlükle aynı (önce
+    `tazelik_ozeti`, sonra sayımlar): model eklenince JSON gövdesi bayt
+    bayt değişmesin. Arayüz karşılığı `arayuz/src/api/tipler.ts::SistemOzeti`.
+    """
+
+    # Kurulumdaki fiyatlı son okumanın zamanı (naive UTC); hiç yoksa None.
+    son_basarili_okuma: datetime | None
+    # İstekte bulunanın izlediği, fiyatı olan ürünlerden fiyatı
+    # `FIYAT_ESKI_GUN` günden eski olanlar. Rota her zaman bir kullanıcıyla
+    # çağırır; `tazelik_ozeti`nin None dalı (CLI, hesap yok) buraya gelmez.
+    fiyati_eski_urun: int
+    toplam_urun: int
+    # Son 24 saatte başarılı okuması olmayan, aktif izlemesi olan ürün
+    # (kurulum geneli; zamanlayıcının `bayat_urun` ölçümüyle aynı fonksiyon).
+    bayat_urun: int

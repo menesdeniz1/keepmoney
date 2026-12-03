@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict
 
+from ... import semalar
 from ...ayarlar import ayarlar
 from ...eposta import gonderim_yapilandirildi
 from ...models import DomainHealth, Product
@@ -144,7 +145,7 @@ def domain_sagligi(k: Kullanici, db: DB):
     return out
 
 
-@router.get("/api/sistem/ozet")
+@router.get("/api/sistem/ozet", response_model=semalar.SistemOzeti)
 def ozet(k: Kullanici, db: DB):
     """Tarama kapsamı — kullanıcının "sistem çalışıyor mu" sorusuna cevap."""
     return {

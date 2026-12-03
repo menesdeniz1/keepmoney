@@ -12,41 +12,19 @@ import KarsilastirmaTablosu from '../bilesenler/KarsilastirmaTablosu'
 import { tl } from '../yardimcilar/bicim'
 import { hedefeUzaklikMetni, ikinciSaticiNotu } from '../yardimcilar/karsilastirma'
 import { fiyatYokMetni } from '../yardimcilar/kaynakDurumu'
+import { karsilastirmaSatiri } from './fabrika'
 
+// Bu dosyanın satırı: OK durumlu kaynaktan fiyatlı, toplama giren bir aday.
 function satir(ek: Partial<KarsilastirmaSatiri>): KarsilastirmaSatiri {
-  return {
+  return karsilastirmaSatiri({
     izleme_id: 1,
-    urun_id: 1,
     ad: 'Monitör A',
-    kategori: null,
-    kilitli: false,
-    aktif: true,
     fiyat: 10000,
     toplama_girer: true,
     satici: 'magaza.com',
     kaynak_durumu: 'OK',
-    fiyat_yok_sebebi: null,
-    satici_sayisi: null,
-    ikinci_fiyat: null,
-    ikinci_fark_yuzde: null,
-    tek_satici_notu: false,
-    hedef_fiyat: null,
-    hedefe_uzaklik_tl: null,
-    hedefe_uzaklik_yuzde: null,
-    hedefte: false,
-    eski_fiyatla_hedef_alti: false,
-    etkin_fiyat: null,
-    ek_maliyet: null,
-    fiyat_ts: null,
-    fiyat_bayat_gun: null,
-    son_kontrol: null,
-    puan: null,
-    yorum_sayisi: null,
-    sinyal: null,
-    yuzdelik: null,
-    gecmis_gun: null,
     ...ek,
-  }
+  })
 }
 
 function ciz(satirlar: KarsilastirmaSatiri[]) {

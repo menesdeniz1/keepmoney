@@ -11,6 +11,7 @@ import { ApiHatasi, api } from '../api/istemci'
 import type { Uyari } from '../api/tipler'
 import Duzen from '../bilesenler/Duzen'
 import UyariKarti from '../bilesenler/UyariKarti'
+import { uyari } from './fabrika'
 
 function sarmala(ic: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -21,10 +22,10 @@ function sarmala(ic: React.ReactNode) {
   )
 }
 
-const UYARI: Uyari = {
+const UYARI: Uyari = uyari({
   id: 9, tur: 'HEDEF', baslik: 'Hedefe ulaştı', mesaj: 'm', okundu: false,
-  created_at: '2026-12-03T10:00:00', watch_id: 5, magaza_url: null,
-}
+  created_at: '2026-12-03T10:00:00', watch_id: 5,
+})
 
 beforeEach(() => {
   // jsdom'da <dialog> showModal/close yoksa Onay'ın efekti patlar.
