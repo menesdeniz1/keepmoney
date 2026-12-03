@@ -88,12 +88,24 @@ class SonraDene(Exception):
         self.bekle_sn = bekle_sn
 
 
+class GeciciHata(Exception):
+    """Postacının "Telegram'a şu an ulaşılamıyor" sinyali (ağ hatası, zaman
+    aşımı, Telegram 5xx).
+
+    `SonraDene` gibi: uyarıda kusur yok, deneme sayacı ARTMAZ. Eskiden bu
+    hatalar `False` döndürüp sayacı yakıyordu; `TELEGRAM_AZAMI_DENEME` (5)
+    dakikalık turlarla ~5 dakikaya denk geldiği için o kadar süren bir
+    kesinti uyarıları kalıcı olarak bırakırdı. Kalıcı hatalar (403 engellendi,
+    400 geçersiz sohbet…) `False` olarak dönmeye devam eder ve sayılır."""
+
+
 class Postaci(Protocol):
     """Gönderim arayüzü. Testler sahte bir uygulama verir — gerçek ağa
     çıkmadan tüm akış doğrulanabilsin.
 
     `True` = gönderildi, `False` = gönderilemedi (deneme sayılır).
-    Hız sınırında `SonraDene` yükseltilebilir: deneme SAYILMAZ, tur durur.
+    Hız sınırında `SonraDene`, geçici kesintide (ağ/zaman aşımı/5xx)
+    `GeciciHata` yükseltilebilir: deneme SAYILMAZ, tur durur.
 
     `klavye` (D3) isteğe bağlı: `kartlar` biçiminde satır içi düğmeler.
     Gönderici onu YALNIZCA düğme varken geçirir — klavyesiz uyarıda çağrı
@@ -216,14 +228,19 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
                 basarili = await postaci.gonder(chat_id, metin, klavye=klavye)
             else:
                 basarili = await postaci.gonder(chat_id, metin)
-        except SonraDene as e:
-            # Hız sınırı: bu uyarı da kalanlar da sonraki tura. Sayaç
-            # ARTMAZ — uyarıda kusur yok; devam etmek yalnızca sınırı uzatır.
-            # Kira HEMEN bırakılır: hız sınırı bu sürece değil bota ait,
-            # sınır kalkınca hangi süreç önce gelirse o göndersin.
+        except (SonraDene, GeciciHata) as e:
+            # Hız sınırı ya da geçici kesinti: bu uyarı da kalanlar da sonraki
+            # tura. Sayaç ARTMAZ — uyarıda kusur yok; devam etmek yalnızca
+            # sınırı/kesintiyi uzatır (kesintide her uyarı zaman aşımına kadar
+            # beklerdi). Kira HEMEN bırakılır: sorun bu sürece değil bota/ağa
+            # ait, düzelince hangi süreç önce gelirse o göndersin.
             uyari.gonderim_kira_bitis = None
-            log.info("Telegram hız sınırı (%s sn) — tur durduruldu, "
-                     "kalanlar sonraki tura", e.bekle_sn)
+            if isinstance(e, SonraDene):
+                log.info("Telegram hız sınırı (%s sn) — tur durduruldu, "
+                         "kalanlar sonraki tura", e.bekle_sn)
+            else:
+                log.warning("Telegram'a ulaşılamadı (%s) — tur durduruldu, "
+                            "deneme sayılmadı, sonraki turda yeniden denenecek", e)
             break
         except Exception as e:                    # ağ hatası turu düşürmesin
             log.warning("Uyarı %s iletilemedi: %s", uyari.id, e)

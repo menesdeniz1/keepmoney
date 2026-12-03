@@ -17,7 +17,13 @@ import signal
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramEntityTooLarge,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
@@ -34,7 +40,7 @@ from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
 from ..servisler import urun as urun_svc
 from . import kartlar
-from .gonderici import SonraDene
+from .gonderici import GeciciHata, SonraDene
 
 log = logging.getLogger("keepmoney.bot")
 dp = Dispatcher()
@@ -209,8 +215,20 @@ async def hedef_menusu(cb: CallbackQuery) -> None:
             return
         # F5 — kısayollar hedefle karşılaştırılan tutardan (ek maliyet dahil).
         fiyat = izleme_svc.etkin_fiyat(w)
-        await cb.message.edit_reply_markup(
-            reply_markup=_klavye(kartlar.hedef_secim_klavyesi(izleme_id, fiyat)))
+        # Kart aynı menüyle yeniden açılırsa Telegram "message is not
+        # modified" (400) döner; menü zaten ekranda, işlem bozulmasın.
+        try:
+            await cb.message.edit_reply_markup(
+                reply_markup=_klavye(kartlar.hedef_secim_klavyesi(izleme_id, fiyat)))
+        except TelegramBadRequest as e:
+            log.info("hd: menü güncellenemedi (izleme=%s): %s", izleme_id, e)
+    if fiyat and not kartlar.hedef_kisayollari(fiyat):
+        # Küçük fiyatta yüzdelik kısayol hedefi fiyata eşitler ya da sıfırlar;
+        # düğme çıkmaz, sebebi söylenir.
+        await cb.answer(
+            f"Fiyat ({tl(fiyat)}) çok düşük: yüzdelik kısayollar anlamlı bir "
+            "hedef üretmiyor. Hedefi elle yaz.", show_alert=True)
+        return
     await cb.answer()
 
 
@@ -501,7 +519,12 @@ async def link_ekle(mesaj: Message) -> None:
 
         url, hedef = kartlar.link_ve_hedef(mesaj.text or "")
         try:
-            w = izleme_svc.ekle(db, k, url, hedef_fiyat=hedef)
+            # `ekle` SSRF kapısında DNS çözer (aglar.url_sorunu) ve veritabanı
+            # yazar: ikisi de bloklayıcı. Olay döngüsünü tutmasın diye ayrı
+            # thread'de; oturuma bu sırada başka yerden dokunulmaz, `await`
+            # bitince döngü thread'inde kullanılmaya devam eder.
+            w = await asyncio.to_thread(
+                izleme_svc.ekle, db, k, url, hedef_fiyat=hedef)
         except izleme_svc.KotaDoldu as e:
             await mesaj.answer(f"⚠️ {e}")
             return
@@ -525,10 +548,12 @@ async def serbest_metin(mesaj: Message) -> None:
             await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
             return
 
-        sorgu = (mesaj.text or "").casefold().strip()
+        # Sorgu ve ürün adı AYNI Türkçe kuralıyla normalleştirilir
+        # (`kartlar.arama_anahtari`): "İphone", "IPHONE", "iphone" aynı yere varır.
+        sorgu = kartlar.arama_anahtari(mesaj.text or "").strip()
         bulunan = [
             w for w in izleme_svc.izlemeler(db, k)
-            if w.product and sorgu in w.product.ad.casefold()
+            if w.product and sorgu in kartlar.arama_anahtari(w.product.ad)
         ]
         if not bulunan:
             await mesaj.answer(
@@ -549,6 +574,26 @@ async def serbest_metin(mesaj: Message) -> None:
 dp.include_router(ozel)
 
 
+def _gecici_hata_mi(e: Exception) -> bool:
+    """Gönderim hatası GEÇİCİ mi (sonra yeniden denenirse düzelebilir)?
+
+    GEÇİCİ (deneme sayacı artmaz → `GeciciHata`):
+      - `TelegramNetworkError`: bağlantı hatası ve istek zaman aşımı (aiogram
+        ikisini de bununla sarar) — `TelegramEntityTooLarge` HARİÇ;
+      - `TelegramServerError` (5xx; `RestartingTelegram` dahil);
+      - yalın `TimeoutError` / `ConnectionError`.
+    KALICI (eskisi gibi sayaç artar): `TelegramForbiddenError` (403, bot
+    engellendi), `TelegramBadRequest` (400, geçersiz sohbet/metin),
+    `TelegramNotFound`, `TelegramUnauthorizedError`, `TelegramConflictError`,
+    `TelegramMigrateToChat`, `TelegramEntityTooLarge` (413: yeniden denemek
+    boyutu küçültmez) ve tanınmayan her istisna.
+    `TelegramRetryAfter` (429) ayrı: `SonraDene`."""
+    if isinstance(e, TelegramEntityTooLarge):
+        return False
+    return isinstance(e, (TelegramNetworkError, TelegramServerError,
+                          TimeoutError, ConnectionError))
+
+
 class AiogramPostaci:
     """`gonderici.Postaci` uygulaması — gerçek Telegram gönderimi."""
 
@@ -565,7 +610,8 @@ class AiogramPostaci:
             # tekrarlanır, deneme sayacı dolar ve uyarı HİÇ gitmezdi. Klavye
             # kurulamazsa ya da klavyeli gönderim hata verirse aynı metin bir
             # kez klavyesiz denenir. 429 bunun dışında: hız sınırı klavyeden
-            # değil, tur durmalı.
+            # değil, tur durmalı. Geçici hata (ağ/zaman aşımı/5xx) da öyle:
+            # sorun klavyede değil, ikinci deneme de aynı kesintiye çarpar.
             try:
                 await self.bot.send_message(chat_id, metin, parse_mode="Markdown",
                                             reply_markup=_klavye(klavye))
@@ -573,6 +619,8 @@ class AiogramPostaci:
             except TelegramRetryAfter as e:
                 raise SonraDene(e.retry_after) from e
             except Exception as e:
+                if _gecici_hata_mi(e):
+                    raise GeciciHata(str(e)) from e
                 log.warning("Klavyeli gönderim başarısız (chat=%s), klavyesiz "
                             "yeniden deneniyor: %s", chat_id, e)
         try:
@@ -582,6 +630,9 @@ class AiogramPostaci:
             # 429 kalıcı hata DEĞİL: deneme sayacı yanmasın, tur dursun.
             raise SonraDene(e.retry_after) from e
         except Exception as e:
+            if _gecici_hata_mi(e):
+                # Kesinti uyarıda değil Telegram/ağda: sayaç yanmasın.
+                raise GeciciHata(str(e)) from e
             log.warning("Telegram gönderimi başarısız (chat=%s): %s", chat_id, e)
             return False
 

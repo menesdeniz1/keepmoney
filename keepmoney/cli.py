@@ -25,7 +25,9 @@ Kullanıcı seçimi: `--eposta ADRES`, yoksa `KEEPMONEY_CLI_EPOSTA`, o da yoksa
 veritabanında TEK kullanıcı varsa o. Birden çok kullanıcı varsa açık hata —
 e-posta listesi BASILMAZ (kişisel veri).
 
-Çıkış kodları: 0 başarı · 1 iş kuralı/doğrulama hatası · 2 kullanım hatası.
+Çıkış kodları: 0 başarı · 1 iş kuralı/doğrulama hatası · 2 kullanım hatası
+(eksik/yanlış argüman; eksi ya da sıfır tutar ve aralık dışı kimlik de buraya
+girer). `--json` verildiyse hata da `{"hata": "..."}` olarak stdout'a gider.
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from datetime import datetime
@@ -40,8 +43,10 @@ from pathlib import Path
 
 import pydantic
 from sqlalchemy import func
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import semalar
 from .fiyat import ek_dahil_metni, parse_tl, tl
@@ -67,6 +72,16 @@ YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
 class CliHatasi(Exception):
     """Kullanıcıya olduğu gibi gösterilecek hata (çıkış kodu 1)."""
 
+
+class KullanimHatasi(CliHatasi):
+    """Komut satırı argümanı geçersiz (eksi/sıfır tutar, aralık dışı kimlik):
+    argparse kullanım hatasıyla aynı çıkış kodu (2). Veritabanına hiç
+    dokunulmadan, yedek bile alınmadan reddedilir."""
+
+
+# Veritabanı kimlikleri 32 bitlik tam sayıdır (SQLite/PostgreSQL INTEGER);
+# daha büyüğü sorguda `OverflowError` ile çökerdi.
+EN_BUYUK_KIMLIK = 2_147_483_647
 
 # API'nin 4xx'e çevirdiği türler — hepsi temiz mesaj + çıkış kodu 1.
 IS_HATALARI = (izleme_svc.IzlemeHatasi, set_svc.SetHatasi,
@@ -278,11 +293,31 @@ def k_ekle(db: Session, a) -> tuple[object, str]:
                   f"(hedef {tl(veri['hedef_fiyat'])}). Fiyat ilk taramada okunur.")
 
 
-def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50") -> float:
-    """Komut argümanındaki fiyat (`hedef`, `aldim`); anlaşılmazsa çıkış 1."""
-    fiyat = parse_tl(metin)
+# `parse_tl` işareti yutar ("-500" → 500) ve 0'ı None'a düşürür; ikisi de
+# kullanıcıya yanlış bir mesajla (ya da hiç hatasız) dönerdi.
+_EKSI_ISARETLERI = ("-", "−", "–", "—")
+
+
+def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50", *,
+               ad: str = "Fiyat", secenek: bool = False) -> float:
+    """Komut argümanındaki fiyat (`hedef`, `aldim`, `--hedef`, `--butce`).
+
+    Eksi ya da sıfır tutar kullanım hatasıdır (çıkış 2). Anlaşılmayan metin
+    konumsal argümanda çıkış 1 (eskisi gibi); `secenek=True` (`--hedef`,
+    `--butce`) ise argparse'ın eski davranışı gibi çıkış 2."""
+    temiz = metin.strip()
+    if temiz.startswith(_EKSI_ISARETLERI):
+        raise KullanimHatasi(
+            f"{ad} sıfırdan büyük olmalı, eksi tutar olmaz: {metin!r} "
+            f"(örnek: {ornek})")
+    fiyat = parse_tl(temiz)
     if fiyat is None:
-        raise CliHatasi(f"Fiyat anlaşılamadı: {metin!r} (örnek: {ornek})")
+        # `parse_tl` yalnızca sayı bulamayınca ya da sıfır olunca None döner.
+        if re.fullmatch(r"[0.,\s]*0[0.,\s]*(?:TL|₺)?", temiz, re.IGNORECASE):
+            raise KullanimHatasi(
+                f"{ad} sıfırdan büyük olmalı: {metin!r} (örnek: {ornek})")
+        hata = KullanimHatasi if secenek else CliHatasi
+        raise hata(f"Fiyat anlaşılamadı: {metin!r} (örnek: {ornek})")
     return fiyat
 
 
@@ -291,7 +326,7 @@ def k_hedef(db: Session, a) -> tuple[object, str]:
     if a.fiyat.strip().lower() == "yok":
         hedef = None
     else:
-        hedef = _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da 'yok'")
+        hedef = _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da kaldırmak için 'yok'")
     istek = semalar.IzlemeGuncelleIstegi(hedef_fiyat=hedef)
     w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
     veri = _izleme_yaniti(w)
@@ -669,6 +704,10 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     # tarandı, diğeri kirada) tek bir hata mesajına sıkışmasın. Ayırt edici
     # alan JSON'da her zaman var (tur kipinde boş liste).
     kirada: list[dict] = []
+    # Seçildikten sonra, taranmadan önce BAŞKA bir süreçte silinen ürünler.
+    # Hata değil: atlanır, kalanlar taranır (ayırt edici alan JSON'da her
+    # zaman var).
+    silinen: list[dict] = []
     cekici = a.cekici_fabrikasi()
     try:
         tarayici = Tarayici(db, cekici)
@@ -679,7 +718,16 @@ def k_tara(db: Session, a) -> tuple[object, str]:
             # yok — kullanıcı ürünü ŞİMDİ taratmak istiyor (--izleme / --set).
             sonuc = TaramaSonucu()
             for urun in urunler[:a.limit]:
-                urun_id, urun_ad = urun.id, urun.ad
+                try:
+                    urun_id, urun_ad = urun.id, urun.ad
+                except ObjectDeletedError:
+                    # Satır gitti; kimlik oturumun kimlik eşlemesinden okunur
+                    # (veritabanına gitmez).
+                    kimlik = sa_inspect(urun).identity
+                    urun_id = kimlik[0] if kimlik else None
+                    silinen.append({"urun_id": urun_id,
+                                    "izleme_idler": izleme_idleri.get(urun_id, [])})
+                    continue
                 if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
                     kirada.append({"urun_id": urun_id, "ad": urun_ad,
                                    "izleme_idler": izleme_idleri[urun_id]})
@@ -690,6 +738,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
 
     veri = dataclasses.asdict(sonuc)
     veri["kirada"] = kirada
+    veri["silinen"] = silinen
     metin = (f"Taranan ürün: {sonuc.taranan_urun}\n"
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
@@ -699,6 +748,12 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                   "(birkaç dakika sonra yeniden dene):\n"
                   + "\n".join(f"  - {u['ad']} (izleme {', '.join(map(str, u['izleme_idler']))})"
                               for u in kirada))
+    if silinen:
+        metin += ("\nSilinmiş, atlandı (tarama sırasında başka bir yerden "
+                  "silindi):\n"
+                  + "\n".join(f"  - ürün {u['urun_id']} (izleme "
+                              f"{', '.join(map(str, u['izleme_idler']))})"
+                              for u in silinen))
     if sonuc.hatalar:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
     return veri, metin
@@ -791,11 +846,37 @@ def _uyari_limiti(s: str) -> int:
     return n
 
 
-def _fiyat(s: str) -> float:
-    v = parse_tl(s)
-    if v is None:
-        raise argparse.ArgumentTypeError(f"fiyat anlaşılamadı: {s!r} (örnek: 45000, 45.000,50)")
-    return v
+# Kimlik taşıyan argümanlar (`dest` adları). Tek tek `type=` ile değil burada
+# doğrulanır ki `--json` ile hata JSON dönebilsin ve veritabanına dokunulmasın.
+_KIMLIK_ALANLARI = ("izleme_id", "set_id", "kaynak", "set")
+_KIMLIK_LISTELERI = ("izleme_idler", "izleme")
+
+
+def _kimlik_dogrula(deger) -> None:
+    if not 1 <= deger <= EN_BUYUK_KIMLIK:
+        raise KullanimHatasi(
+            f"Kimlik 1 ile {EN_BUYUK_KIMLIK} arasında olmalı: {deger}")
+
+
+def _argumanlari_dogrula(a) -> None:
+    """Ayrıştırmadan SONRA, oturum açılmadan ÖNCE: kimlik aralığı ve tutarlar.
+
+    Geçerli `--hedef`/`--butce` metni burada sayıya çevrilip yerine yazılır."""
+    for alan in _KIMLIK_ALANLARI:
+        if getattr(a, alan, None) is not None:
+            _kimlik_dogrula(getattr(a, alan))
+    for alan in _KIMLIK_LISTELERI:
+        for deger in getattr(a, alan, None) or []:
+            _kimlik_dogrula(deger)
+
+    if a.komut == "ekle" and a.hedef is not None:
+        a.hedef = _fiyat_coz(a.hedef, ad="--hedef", secenek=True)
+    elif a.komut == "set-olustur" and a.butce is not None:
+        a.butce = _fiyat_coz(a.butce, ad="--butce", secenek=True)
+    elif a.komut == "hedef" and a.fiyat.strip().lower() != "yok":
+        _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da kaldırmak için 'yok'")
+    elif a.komut == "aldim" and a.fiyat is not None:
+        _fiyat_coz(a.fiyat)
 
 
 def _pozitif(s: str) -> int:
@@ -808,6 +889,17 @@ def _pozitif(s: str) -> int:
     return n
 
 
+# argparse yalnızca "-500" ve "-1.5" gibi yazımları eksi SAYI sayar; "-45.000,50"
+# seçenek sanılır ve kullanıcı "argüman eksik" gibi alakasız bir hata görürdü.
+# Türkçe tutar yazımı da sayı sayılsın ki `_fiyat_coz` açık mesajı versin.
+# (Matcher argparse'ın belgelenmemiş bir özniteliğidir; bulunamazsa etkisizdir.)
+_EKSI_TUTAR_DESENI = re.compile(r"^-\d[\d.,]*$")
+
+
+def _eksi_tutari_secenek_sayma(parser: argparse.ArgumentParser) -> None:
+    parser._negative_number_matcher = _EKSI_TUTAR_DESENI
+
+
 def ayristirici() -> argparse.ArgumentParser:
     ortak = argparse.ArgumentParser(add_help=False)
     ortak.add_argument("--json", action="store_true", help="tek JSON belgesi bas")
@@ -816,18 +908,20 @@ def ayristirici() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m keepmoney.cli",
         description="keepmoney — terminalden fiyat takibi (yerel yönetici aracı, parola sormaz).")
+    _eksi_tutari_secenek_sayma(p)
     alt = p.add_subparsers(dest="komut", required=True, metavar="KOMUT")
 
     def ekle(ad, islev, yardim):
         sp = alt.add_parser(ad, parents=[ortak], help=yardim, description=yardim)
         sp.set_defaults(islev=islev)
+        _eksi_tutari_secenek_sayma(sp)
         return sp
 
     ekle("liste", k_liste, "izlemeleri listele")
     ekle("detay", k_detay, "tek izlemenin ayrıntısı").add_argument("izleme_id", type=int)
     sp = ekle("ekle", k_ekle, "yeni ürün izle")
     sp.add_argument("url")
-    sp.add_argument("--hedef", type=_fiyat, metavar="FIYAT")
+    sp.add_argument("--hedef", metavar="FIYAT")
     sp = ekle("hedef", k_hedef, "hedef fiyatı ayarla ya da temizle ('yok')")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("fiyat", metavar="FIYAT|yok")
@@ -864,7 +958,7 @@ def ayristirici() -> argparse.ArgumentParser:
          "tek tabloda karşılaştır").add_argument("set_id", type=int)
     sp = ekle("set-olustur", k_set_olustur, "yeni set kur (isteğe bağlı üyelerle)")
     sp.add_argument("ad")
-    sp.add_argument("--butce", type=_fiyat, metavar="FIYAT")
+    sp.add_argument("--butce", metavar="FIYAT")
     sp.add_argument("--izleme", type=int, nargs="+", metavar="ID")
     sp = ekle("set-ekle", k_set_ekle, "sete izleme ekle")
     sp.add_argument("set_id", type=int)
@@ -906,6 +1000,17 @@ def _yedekle(db: Session) -> None:
         print(f"Uyarı: günlük yedek alınamadı — {sonuc.sebep}", file=sys.stderr)
 
 
+def _hata_yaz(a, e: Exception) -> int:
+    """Hatayı yazar (`--json` ise stdout'a JSON, değilse stderr'e düz metin) ve
+    çıkış kodunu döner: kullanım hatası 2, diğerleri 1."""
+    mesaj = _hata_metni(e)
+    if a.json:
+        print(json.dumps({"hata": mesaj}, ensure_ascii=False))
+    else:
+        print(f"Hata: {mesaj}", file=sys.stderr)
+    return 2 if isinstance(e, KullanimHatasi) else 1
+
+
 def main(argv: list[str] | None = None, *,
          oturum_fabrikasi: Callable[[], Session] | None = None,
          cekici_fabrikasi: Callable[[], object] | None = None) -> int:
@@ -919,6 +1024,10 @@ def main(argv: list[str] | None = None, *,
         from .cekici import HttpCekici
         cekici_fabrikasi = HttpCekici
     a.cekici_fabrikasi = cekici_fabrikasi
+    try:
+        _argumanlari_dogrula(a)
+    except CliHatasi as e:                  # oturum açılmadan, yedek alınmadan
+        return _hata_yaz(a, e)
     if oturum_fabrikasi is None:
         from .db import SessionLocal
         oturum_fabrikasi = SessionLocal
@@ -930,12 +1039,7 @@ def main(argv: list[str] | None = None, *,
             veri, metin = a.islev(db, a)
         except IS_HATALARI as e:
             db.rollback()
-            mesaj = _hata_metni(e)
-            if a.json:
-                print(json.dumps({"hata": mesaj}, ensure_ascii=False))
-            else:
-                print(f"Hata: {mesaj}", file=sys.stderr)
-            return 1
+            return _hata_yaz(a, e)
     print(json.dumps(veri, ensure_ascii=False, indent=2) if a.json else metin)
     return 0
 

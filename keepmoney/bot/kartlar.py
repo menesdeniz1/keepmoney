@@ -1,9 +1,13 @@
-"""Telegram mesaj ve klavye kurucuları — SAF fonksiyonlar.
+"""Telegram mesaj ve klavye kurucuları.
 
-aiogram import EDİLMEZ. Girdi: model nesneleri. Çıktı: metin ve düğme
-sözlükleri. Sebep tanıdık: mesaj biçimi, ürünün kullanıcıya dokunduğu yerdir
-ve ağ/kütüphane olmadan test edilebilmelidir. Handler katmanı bu çıktıları
-aiogram nesnelerine çevirir, başka iş yapmaz.
+Bu modül SAF DEĞİLDİR (alan katmanı gibi): aiogram import edilmez, ağ çağrısı
+ve oturum açma yoktur, ama servis katmanını (`servisler.izleme`,
+`servisler.urun`) import eder — "hedefte mi", etkin fiyat, pazar özeti ve
+sağlık cümleleri oradan okunur, burada yeniden hesaplanmaz. Girdi ORM model
+nesneleridir; ilişkiler (`urun.sources` gibi) tembel yüklenirken oturumdan
+okunabilir. Çıktı: metin ve düğme sözlükleri. Sebep tanıdık: mesaj biçimi,
+ürünün kullanıcıya dokunduğu yerdir ve ağ/kütüphane olmadan test edilebilmelidir.
+Handler katmanı bu çıktıları aiogram nesnelerine çevirir, başka iş yapmaz.
 
 Düğme verisi (`callback_data`) Telegram'da 64 BAYT ile sınırlı — bu yüzden
 kısa eylem kodları kullanılır ("h:12:45000" gibi), okunaklı isimler değil.
@@ -293,21 +297,42 @@ def uyari_klavyesi(izleme_id: int, magaza_url: str | None) -> list[list[dict]]:
     return satirlar
 
 
+# Yüzdelik kısayolların yüzdeleri (taban fiyatın kaç yüzde ALTI).
+HEDEF_KISAYOL_YUZDELERI = (3, 5, 10)
+
+# Hedef olabilecek en küçük tutar (kuruş).
+EN_KUCUK_HEDEF = 0.01
+
+
+def hedef_kisayollari(taban_fiyat: float | None) -> list[tuple[int, int]]:
+    """[(yüzde, hedef)] — YALNIZCA anlamlı olanlar.
+
+    Hedef tam liraya yuvarlanır. Küçük fiyatta yuvarlama hedefi fiyata eşitler
+    (15 TL'nin %3 altı → 15) ya da sıfırlar (1 TL'nin %10 altı → 1; 0,4 TL → 0):
+    eşit hedef "zaten hedefte" demek olur, 0 ise servis tarafından reddedilir.
+    Bu yüzden hedef ≥ 0,01 ve taban fiyattan KÜÇÜK olmalı; olmayan kısayol
+    üretilmez."""
+    if not taban_fiyat:
+        return []
+    kisayollar = []
+    for yuzde in HEDEF_KISAYOL_YUZDELERI:
+        yeni = round(taban_fiyat * (1 - yuzde / 100))
+        if EN_KUCUK_HEDEF <= yeni < taban_fiyat:
+            kisayollar.append((yuzde, yeni))
+    return kisayollar
+
+
 def hedef_secim_klavyesi(izleme_id: int, taban_fiyat: float | None) -> list[list[dict]]:
     """Yüzdelik kısayollar — kullanıcı rakam yazmak zorunda kalmasın.
 
     F5 — `taban_fiyat` hedefle karşılaştırılan tutardır (etkin fiyat: ürün
-    fiyatı + ek maliyet); kısayollar onun %3, %5 ve %10 altı."""
-    if not taban_fiyat:
-        return [[{"text": "✍️ Elle yaz", "callback_data": f"he:{izleme_id}"}]]
-
-    satirlar = []
-    for yuzde in (3, 5, 10):
-        yeni = round(taban_fiyat * (1 - yuzde / 100))
-        satirlar.append([{
-            "text": f"%{yuzde} altı → {kisa_tl(yeni)}",
-            "callback_data": f"hs:{izleme_id}:{yeni}",
-        }])
+    fiyatı + ek maliyet); kısayollar onun %3, %5 ve %10 altı. Anlamsız
+    kısayollar (`hedef_kisayollari`) çıkmaz; hiçbiri kalmazsa yalnızca
+    "Elle yaz" durur."""
+    satirlar = [[{
+        "text": f"%{yuzde} altı → {kisa_tl(yeni)}",
+        "callback_data": f"hs:{izleme_id}:{yeni}",
+    }] for yuzde, yeni in hedef_kisayollari(taban_fiyat)]
     satirlar.append([{"text": "✍️ Elle yaz", "callback_data": f"he:{izleme_id}"}])
     return satirlar
 
@@ -365,6 +390,25 @@ def uyari_mesaji(uyari, simdi: datetime | None = None) -> str:
     onek = _yas_oneki(getattr(uyari, "created_at", None),
                       simdi if simdi is not None else utc_simdi())
     return f"{onek}{_kalin(uyari.baslik)}\n{_govde(uyari.mesaj)}"
+
+
+_TR_BUYUK_HARF = str.maketrans({"İ": "i", "I": "ı"})
+
+
+def arama_anahtari(metin: str) -> str:
+    """Serbest arama için normalleştirilmiş metin; sorgu VE aday AYNI
+    fonksiyondan geçer.
+
+    Python'un `casefold()`u "İ"yi "i̇" (i + birleşik nokta, 2 karakter) yapar;
+    "İphone" hiçbir "iphone"a eşleşmezdi. Önce Türkçe kuralı: İ→i, I→ı, sonra
+    küçültme. Ardından `ı`, `i`ye katlanır: kural TEK BAŞINA uygulansaydı
+    büyük harfle yazılmış ürün adı ("LOGITECH MX" → "logıtech mx") ve
+    İngilizce klavyeyle yazılan sorgu ("Iphone" → "ıphone") küçük harfli
+    "logitech"/"iphone" ile eşleşmez, eskiden çalışan aramalar bozulurdu.
+    Bedeli: arama ı/i ayrımına duyarsızdır ("sık" ile "sik" aynı sayılır);
+    telefonda Türkçe harfsiz yazan kullanıcı için bu istenen davranıştır."""
+    return (metin.translate(_TR_BUYUK_HARF).casefold()
+            .replace("\u0307", "").replace("\u0131", "i"))
 
 
 def callback_gecerli_mi(veri: str) -> bool:
