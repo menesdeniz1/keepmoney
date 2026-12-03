@@ -16,14 +16,21 @@ Bu dosya göçü GERÇEK VERİYLE koşturur: önceki sürümde bir kayıt yarat�
 """
 from __future__ import annotations
 
-import pathlib
-
-import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
-KOK = pathlib.Path(__file__).resolve().parents[1]
+from tests.gocler import conftest as _goc
+
+# Ortak yardımcılar `tests/gocler/conftest.py`de (yeni göç testleri o dizine
+# `test_<rev>.py` olarak yazılır). Bu dosya dizinin dışında kaldığı için
+# conftest ona uygulanmaz; fikstür ve yardımcılar buraya ATAMAYLA bağlanır
+# (içe aktarma + aynı adlı parametre ruff F811 verirdi).
+KOK = _goc.KOK
+gecici_veritabani = _goc.gecici_veritabani
+_indeksler = _goc.indeksler
+_sutunlar = _goc.sutunlar
+_sema = _goc.sema
 
 # Çoklu set üyeliğini getiren göç ve bir öncesi.
 ONCEKI = "28f883ebaff7"
@@ -79,26 +86,6 @@ KURAL_SAGLIGI = "f7b3c1d9e2a4"
 
 # `watches.ek_maliyet` — kargo / ek maliyet (F5). Bir öncesi KURAL_SAGLIGI.
 EK_MALIYET = "f5a7c2e9d184"
-
-
-@pytest.fixture
-def gecici_veritabani(tmp_path, monkeypatch):
-    """Boş bir SQLite dosyası + o dosyaya bakan alembic yapılandırması.
-
-    Ayarlar `lru_cache`li ve `migrations/env.py` adresi ORADAN okuyor; bu
-    yüzden ortam değişkeni ayarlanıp önbellek temizleniyor. Gerçek
-    veritabanına dokunmamak kritik: göç testi tabloları yeniden kuruyor.
-    """
-    from keepmoney.ayarlar import ayarlar
-
-    yol = tmp_path / "goc-denemesi.sqlite"
-    monkeypatch.setenv("KEEPMONEY_VERITABANI_URL", f"sqlite:///{yol}")
-    ayarlar.cache_clear()
-
-    cfg = Config(str(KOK / "alembic.ini"))
-    yield cfg, yol
-
-    ayarlar.cache_clear()
 
 
 def test_coklu_set_gocu_uyelikleri_korur(gecici_veritabani):
@@ -546,11 +533,6 @@ def test_telegram_deneme_gocu_veri_varken_geri_alinabiliyor(gecici_veritabani):
     motor.dispose()
 
 
-def _indeksler(motor, tablo: str) -> dict[str, list[str]]:
-    return {i["name"]: i["column_names"]
-            for i in sa.inspect(motor).get_indexes(tablo)}
-
-
 def _indeks_verisi_kur(motor) -> None:
     with motor.begin() as b:
         b.execute(sa.text(
@@ -664,10 +646,6 @@ def _urun_satirlari(motor) -> dict[str, list]:
         }
 
 
-def _sutunlar(motor, tablo: str) -> list[str]:
-    return [c["name"] for c in sa.inspect(motor).get_columns(tablo)]
-
-
 def test_urun_kirasi_gocu_sutunu_ekler_veriye_dokunmaz(gecici_veritabani):
     cfg, yol = gecici_veritabani
     command.upgrade(cfg, YABANCI_ANAHTAR_INDEKSLERI)
@@ -689,15 +667,6 @@ def test_urun_kirasi_gocu_sutunu_ekler_veriye_dokunmaz(gecici_veritabani):
     assert "kira_bitis" not in _sutunlar(motor, "products")
     assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
     motor.dispose()
-
-
-def _sema(motor) -> list[tuple]:
-    """SQLite'ın sakladığı şema metni — tablo yeniden kurulursa ya da bir
-    sütunun tipi değişirse bu değişir."""
-    with motor.begin() as b:
-        return list(b.execute(sa.text(
-            "SELECT type, name, sql FROM sqlite_master "
-            "WHERE name != 'alembic_version' ORDER BY type, name")))
 
 
 def test_para_ondalik_gocu_sqlitede_sema_ve_veriye_dokunmaz(gecici_veritabani):
@@ -993,3 +962,17 @@ def test_ek_maliyet_gocu_sutunu_ekler_izlemelere_dokunmaz(gecici_veritabani):
     assert _satir_sayilari(motor) == sayilar_once
     assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
     motor.dispose()
+
+
+def test_alembic_tek_head_tasir():
+    """Göç bekçisi: iki dal aynı revizyondan yeni göç türetip birleşirse
+    Alembic iki head görür ve `upgrade head` "Multiple head revisions"
+    hatasıyla durur — üretimde, açılışta. Birleştirmeden önce burada düşsün;
+    çözüm `alembic merge` ya da yeni göçün `down_revision`ını düzeltmek."""
+    from alembic.script import ScriptDirectory
+
+    headler = ScriptDirectory.from_config(
+        Config(str(KOK / "alembic.ini"))).get_heads()
+    assert len(headler) == 1, (
+        f"Alembic'in tek head'i olmalı; {len(headler)} tane var: "
+        f"{', '.join(sorted(headler))}")
