@@ -214,6 +214,39 @@ def test_puan_ana_urunde_yoksa_oneri_puani_alinmaz():
     assert puan_ayikla(sayfa(ust=ld(bloklar))) == (None, None)
 
 
+def test_puan_ayri_product_blogunda_ise_geri_dusulur():
+    """Fiyat bir Product bloğunda, aggregateRating aynı ürünün ayrı ikinci
+    Product bloğunda: ana ürün düğümünde puan yoksa ItemList DIŞINDAKİ öbür
+    düğümlere dönülür (main'de (4.6, 120) okunuyordu)."""
+    bloklar = [
+        {"@type": "Product", "name": "X", "offers": {"price": "100"}},
+        {"@type": "Product", "name": "X",
+         "aggregateRating": {"ratingValue": 4.6, "reviewCount": 120}},
+    ]
+    assert puan_ayikla(sayfa(ust=ld(bloklar[0]) + ld(bloklar[1]))) == (4.6, 120)
+
+
+def test_puan_ana_urun_puani_geri_dusmeden_once_gelir():
+    bloklar = [
+        {"@type": "Product", "name": "X", "offers": {"price": "100"},
+         "aggregateRating": {"ratingValue": 4.0, "reviewCount": 10}},
+        {"@type": "Product", "name": "Y",
+         "aggregateRating": {"ratingValue": 2.0, "reviewCount": 5}},
+    ]
+    assert puan_ayikla(sayfa(ust=ld(bloklar[0]) + ld(bloklar[1]))) == (4.0, 10)
+
+
+def test_puan_geri_dusmede_oneri_listesi_hala_atlanir():
+    bloklar = [
+        {"@type": "Product", "name": "X", "offers": {"price": "100"}},
+        {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+            "@type": "Product", "name": "kablo",
+            "aggregateRating": {"ratingValue": "2.1", "reviewCount": "5"}}}]},
+    ]
+    assert puan_ayikla(sayfa(ust=ld(bloklar[0]) + ld(bloklar[1]))) == (
+        None, None)
+
+
 def _agg(**kw) -> str:
     return sayfa(ust=ld({"@type": "Product", "aggregateRating": kw}))
 
@@ -347,6 +380,35 @@ def test_robots_yorum_ve_buyuk_kucuk_harf(robots):
 def test_robots_yuzde_kodlu_yol_ayni_sayilir(robots):
     k = robots("User-agent: *\nDisallow: /a b\n")
     assert k.izin_var_mi("https://a.com/a%20b") is False
+
+
+# RFC 9309 §2.2.3: kuraldaki KODLU %24 / %2A, URL'deki harfi harfine `$` / `*`
+# ile eşleşir; kural sözdizimi yalnızca kodlanmamış `*` ve sondaki `$`'dır.
+
+def test_robots_kodlu_dolar_harfi_harfine_eslesir(robots):
+    k = robots("User-agent: *\nDisallow: /x%24\n")
+    assert k.izin_var_mi("https://a.com/x%24y") is False
+    assert k.izin_var_mi("https://a.com/x$y") is False
+    assert k.izin_var_mi("https://a.com/xy") is True
+
+
+def test_robots_kodlu_yildiz_joker_degil_harfi_harfine(robots):
+    k = robots("User-agent: *\nDisallow: /a%2Ab\n")
+    assert k.izin_var_mi("https://a.com/a-b") is True
+    assert k.izin_var_mi("https://a.com/a*b") is False
+    assert k.izin_var_mi("https://a.com/a%2Ab") is False
+
+
+def test_robots_kodlu_dolar_satir_sonu_capasi_degil(robots):
+    k = robots("User-agent: *\nDisallow: /x%24\n")
+    # '%24' sonda olsa da çapa değil: '/x$' ile BAŞLAYAN yollar eşleşir
+    assert k.izin_var_mi("https://a.com/x$/devam") is False
+
+
+def test_robots_kodsuz_joker_ve_dolar_calismaya_devam_eder(robots):
+    k = robots("User-agent: *\nDisallow: /a*b$\n")
+    assert k.izin_var_mi("https://a.com/a-xx-b") is False
+    assert k.izin_var_mi("https://a.com/a-xx-b/") is True
 
 
 # 429 ve 5xx: kısa önbellek

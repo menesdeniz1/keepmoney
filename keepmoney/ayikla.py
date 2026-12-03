@@ -409,18 +409,20 @@ def puan_ayikla(html: str) -> tuple[float | None, int | None]:
         return None, None
     bloklar = _ld_bloklari(_corba(html))
 
-    # Yalnızca ANA ürünün puanı (bkz. `_ld_ana_urun`): "önerilen ürünler"
-    # ItemList'indeki bir kablonun 2.1 puanı, ana ürünün puanı diye
-    # okunuyordu. JSON-LD'de hiç Product yoksa (tipsiz düğüm) ItemList dışı
-    # tüm düğümlere bakılır.
+    # ÖNCE ana ürünün puanı (bkz. `_ld_ana_urun`); orada geçerli puan yoksa
+    # ItemList DIŞINDAKİ öbür düğümlere dönülür (fiyat bir Product bloğunda,
+    # `aggregateRating` aynı ürünün ayrı ikinci bloğunda olabiliyor). ItemList
+    # içindeki "önerilen ürün" puanı HİÇ okunmaz: bir kablonun 2.1 puanı
+    # ana ürünün puanı diye okunuyordu.
     urun, _ = _ld_ana_urun(bloklar)
-    if urun is not None:
-        adaylar = _ld_dugumler(urun, liste_atla=True)
-    else:
-        adaylar = (obj for blok in bloklar
-                   for obj in _ld_dugumler(blok, liste_atla=True))
 
-    for obj in adaylar:
+    def adaylar():
+        if urun is not None:
+            yield from _ld_dugumler(urun, liste_atla=True)
+        for blok in bloklar:
+            yield from _ld_dugumler(blok, liste_atla=True)
+
+    for obj in adaylar():
         agg = obj.get("aggregateRating")
         if not isinstance(agg, dict):
             continue

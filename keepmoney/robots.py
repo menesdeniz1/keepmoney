@@ -125,7 +125,10 @@ class RobotsKurallari:
             elif alan in ("allow", "disallow") and mevcut is not None:
                 basladi = True
                 if deger:                      # boş Disallow: kısıtlama yok
-                    mevcut[1].append((alan == "allow", _yol_normalle(deger)))
+                    # HAM saklanır: kural sözdizimi (`*`, sondaki `$`) ancak
+                    # kodlanmamış karakterlerdir; normalleştirme `_derle`'de
+                    # sözdizimi ayrıldıktan SONRA yapılır (RFC 9309 §2.2.3).
+                    mevcut[1].append((alan == "allow", deger))
             # sitemap, crawl-delay vb. yok sayılır
 
         # Adımızı içeren bir grup VARSA yalnızca onlar geçerlidir (kuralsız
@@ -143,11 +146,17 @@ class RobotsKurallari:
     def _derle(kurallar: list[tuple[bool, str]]):
         out = []
         for izin, yol in kurallar:
+            # Önce HAM metinde sözdizimini ayır (sondaki `$`, `*` ile böl);
+            # her parça ANCAK SONRA normalleştirilip kaçışlanır: kodlu `%24`
+            # ve `%2A` böylece joker/çapa değil, harfi harfine karakter olur.
             capali = yol.endswith("$")
             govde = yol[:-1] if capali else yol
-            desen = ".*".join(re.escape(p) for p in govde.split("*"))
-            out.append((izin, len(yol), re.compile(desen + (r"\Z" if capali else ""),
-                                                   re.DOTALL)))
+            parcalar = [_yol_normalle(p) for p in govde.split("*")]
+            desen = ".*".join(re.escape(p) for p in parcalar)
+            # Uzunluk: normalleşmiş kural metni (`*` ve çapa dahil)
+            uzunluk = len("*".join(parcalar)) + (1 if capali else 0)
+            out.append((izin, uzunluk, re.compile(
+                desen + (r"\Z" if capali else ""), re.DOTALL)))
         return out
 
     def izinli_mi(self, url: str) -> bool:
@@ -165,8 +174,10 @@ class RobotsKurallari:
 
 
 def _yol_normalle(yol: str) -> str:
-    """Yüzde kodlamayı iki tarafta AYNI biçime getirir ('/a b' ≡ '/a%20b').
-    `*` ve `$` kural sözdizimi olduğu için kodlanmaz."""
+    """Yüzde kodlamayı iki tarafta AYNI biçime getirir ('/a b' ≡ '/a%20b';
+    '%2A' ≡ '*', '%24' ≡ '$'). Kural tarafında `*`/`$` sözdizimi bu
+    fonksiyondan ÖNCE ayrılmış olmalıdır (bkz. `_derle`): burada çözülen
+    karakterler artık harfi harfinedir."""
     return quote(unquote(yol), safe="/?&=:@+$,;!~*'()-._")
 
 
