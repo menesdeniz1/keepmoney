@@ -1,6 +1,12 @@
 name: CI
 
-on: [push, pull_request]
+# PR dalında her iş İKİ kez koşuyordu (push + pull_request). Artık PR'da bir
+# kez; push yalnızca main'de. Elle tetikleme: Actions sekmesi → "Run workflow".
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 # En az yetki: işler yalnızca depoyu okur. Varsayılan GITHUB_TOKEN yetkisi
 # depo ayarına bağlı ve yazma içerebiliyor; bir bağımlılık ya da eylem ele
