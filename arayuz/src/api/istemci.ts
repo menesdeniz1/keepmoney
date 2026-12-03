@@ -2,8 +2,13 @@
  * Tipli API istemcisi.
  *
  * TOKEN YÖNETİMİ YOK — bilerek. Oturum httpOnly çerezde duruyor (bkz.
- * docs/MIMARI.md K22); JavaScript token'ı ne okuyabilir ne yazabilir, bu
- * yüzden XSS ile çalınamaz. Tek yapmamız gereken `credentials: 'include'`.
+ * docs/MIMARI.md K22); JavaScript çerezi ne okuyabilir ne yazabilir. Arayüz
+ * token'ı hiçbir yerde SAKLAMAZ: ne localStorage, ne bellek, ne durum.
+ * Tek yapmamız gereken `credentials: 'include'`.
+ *
+ * NOT: `/auth/giris` yanıt gövdesinde de `erisim_tokeni` döner (API
+ * istemcileri için), yani yanıtı okuyan kod token'ı bir an görebilir;
+ * arayüz bu alanı kullanmaz ve atar. Korunan şey çerezin kendisidir.
  *
  * localStorage'da token tutmak yaygın ama zayıf bir kalıptır: sayfaya sızan
  * herhangi bir üçüncü parti script token'ı okuyup dışarı gönderebilir.
@@ -55,6 +60,35 @@ export class ApiHatasi extends Error {
   }
 }
 
+/** 422 `detail` dizisinden kullanıcıya gösterilebilir mesaj. Yalnızca
+ *  projenin KENDİ (Türkçe) doğrulayıcılarının mesajı gösterilir: pydantic
+ *  bunlara "Value error, " öneki koyar, önek atılır. Pydantic'in kendi alan
+ *  kısıtı ve EmailStr mesajları İngilizcedir ("Input should be less than…",
+ *  "value is not a valid email address…") ve Türkçe arayüze sızmamalı;
+ *  onlar için `null` döner (çağıran genel "Girdi geçersiz"e düşer). */
+const DEGER_HATASI_ONEKI = 'Value error, '
+function ilkDogrulamaMesaji(dizi: unknown[]): string | null {
+  for (const oge of dizi) {
+    const msg = (oge as { msg?: unknown } | null)?.msg
+    if (typeof msg !== 'string' || !msg.startsWith(DEGER_HATASI_ONEKI)) continue
+    const temiz = msg.slice(DEGER_HATASI_ONEKI.length).trim()
+    if (temiz) return temiz
+  }
+  return null
+}
+
+/** Sunucu parolayı BAYT olarak sınırlıyor (bcrypt 72 baytta keser); tarayıcının
+ *  `maxLength`i ise KARAKTER sayar — 40 "ş" = 80 bayt. Gönderimden önce
+ *  kontrol edilir; sorun yoksa `null`. Mesaj sunucununkiyle aynıdır. */
+export const PAROLA_MAKS_BAYT = 72
+export function parolaBaytSorunu(parola: string): string | null {
+  if (new TextEncoder().encode(parola).length <= PAROLA_MAKS_BAYT) return null
+  return (
+    `Parola en fazla ${PAROLA_MAKS_BAYT} bayt olabilir; Türkçe karakterler ` +
+    '(ç, ğ, ı, ö, ş, ü) 2 bayt sayılır. Daha kısa bir parola seç.'
+  )
+}
+
 async function istek<T>(
   yol: string,
   ayar: RequestInit & { gövde?: unknown } = {},
@@ -81,7 +115,7 @@ async function istek<T>(
       typeof ayrinti === 'string'
         ? ayrinti
         : Array.isArray(ayrinti)
-          ? 'Girdi geçersiz'
+          ? (ilkDogrulamaMesaji(ayrinti) ?? 'Girdi geçersiz')
           : `İstek başarısız (${yanit.status})`
     throw new ApiHatasi(mesaj, yanit.status)
   }

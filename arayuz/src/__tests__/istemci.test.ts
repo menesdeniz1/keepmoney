@@ -33,10 +33,41 @@ describe('hata çevirisi', () => {
     await expect(api.izlemeler()).rejects.toThrow('Bu ürünü zaten izliyorsun')
   })
 
-  it('doğrulama hatası dizisini okunur mesaja çevirir', async () => {
-    // FastAPI 422'de {detail: [{loc, msg, type}, ...]} döner; bunu ham
-    // göstermek kullanıcıya hiçbir şey ifade etmez.
-    yanitVer(422, { detail: [{ loc: ['body', 'url'], msg: 'invalid' }] })
+  it('"Value error, " önekli (projenin Türkçe doğrulayıcısı) mesajı öneksiz gösterir', async () => {
+    // FastAPI 422'de {detail: [{loc, msg, type}, ...]} döner; ham diziyi
+    // göstermek anlamsız. Projenin kendi doğrulayıcıları (ör. parola 72 bayt)
+    // Türkçe mesaj üretir ve pydantic başına "Value error, " koyar.
+    yanitVer(422, {
+      detail: [{ loc: ['body', 'parola'], msg: 'Value error, Parola en fazla 72 bayt olabilir' }],
+    })
+    await expect(api.izlemeler()).rejects.toThrow(/^Parola en fazla 72 bayt olabilir$/)
+  })
+
+  it("pydantic'in İngilizce kısıt mesajını göstermez: \"Girdi geçersiz\"", async () => {
+    yanitVer(422, {
+      detail: [{ loc: ['body', 'hedef_butce'], msg: 'Input should be less than or equal to 9999999999.99' }],
+    })
+    await expect(api.izlemeler()).rejects.toThrow(/^Girdi geçersiz$/)
+    yanitVer(422, {
+      detail: [{ loc: ['body', 'eposta'], msg: 'value is not a valid email address: bad' }],
+    })
+    await expect(api.izlemeler()).rejects.toThrow(/^Girdi geçersiz$/)
+  })
+
+  it('birden çok hatada "Value error, " önekli ilk Türkçe mesajı seçer', async () => {
+    yanitVer(422, {
+      detail: [
+        { loc: ['body', 'eposta'], msg: 'value is not a valid email address' },
+        { loc: ['body', 'parola'], msg: 'Value error, Parola çok uzun' },
+      ],
+    })
+    await expect(api.izlemeler()).rejects.toThrow(/^Parola çok uzun$/)
+  })
+
+  it('msg alanı olmayan dizide genel mesaja düşer', async () => {
+    yanitVer(422, { detail: [{ loc: ['body'] }] })
+    await expect(api.izlemeler()).rejects.toThrow('Girdi geçersiz')
+    yanitVer(422, { detail: [] })
     await expect(api.izlemeler()).rejects.toThrow('Girdi geçersiz')
   })
 

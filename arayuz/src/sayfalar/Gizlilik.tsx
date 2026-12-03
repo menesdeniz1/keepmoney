@@ -89,8 +89,9 @@ export default function Gizlilik() {
 
       <Bolum baslik="Güvenlik">
         <p>
-          Oturum bilgin yalnızca sunucunun okuyabildiği (httpOnly) bir
-          çerezde tutulur; sayfadaki hiçbir betik onu okuyamaz. Parolanı
+          Oturum çerezin httpOnly olarak kurulur; sayfadaki hiçbir betik
+          çerezi okuyamaz ve arayüz oturum bilgini tarayıcıda başka bir
+          yerde saklamaz. Parolanı
           değiştirdiğinde o ana kadar açık olan tüm oturumlar düşer.
           Parola sıfırlama ve e-posta doğrulama bağlantıları kısa ömürlü,
           tek kullanımlıktır ve veritabanında karma hâlinde saklanır.

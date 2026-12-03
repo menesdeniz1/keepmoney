@@ -16,6 +16,7 @@ import SetUyeSecici from '../bilesenler/SetUyeSecici'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
 import SorguHatasi from '../bilesenler/SorguHatasi'
 import { EK_MALIYET_ACIKLAMASI, kisaTl, tl } from '../yardimcilar/bicim'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 import { butceDurumu, enPahaliUye } from '../yardimcilar/setButcesi'
 import { eksikParcalar, SABLON_SECENEKLERI } from '../yardimcilar/setSablonlari'
 
@@ -40,6 +41,18 @@ export default function Setler() {
   // B3 — karşılaştırma tablosu da yalnızca açıldığında sorgulanır.
   const [karsilastirmaAcikSet, setKarsilastirmaAcikSet] = useState<number | null>(null)
   const uyeCikar = useSetUyeCikar()
+
+  // Hata kutusu EN SON başlatılan işlemin sonucunu gösterir: eskiden
+  // `olustur.error ?? sil.error ?? guncelle.error` sırayla ilk hatayı
+  // seçiyordu — çoktan aşılmış eski bir hata, yeni hatanın önüne geçiyordu.
+  // Son işlem başarılıysa (ya da sürüyorsa) kutu boştur.
+  const sonIslem = [olustur, guncelle, sil, uyeCikar].reduce<{
+    submittedAt: number
+    isError: boolean
+    error: unknown
+  }>((son, m) => (m.submittedAt > son.submittedAt ? m : son), {
+    submittedAt: 0, isError: false, error: null,
+  })
 
   return (
     <div className="space-y-6">
@@ -99,10 +112,10 @@ export default function Setler() {
         </button>
       </form>
 
-      {(olustur.isError || sil.isError || guncelle.isError) && (
+      {sonIslem.isError && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700
                       dark:bg-red-950/50 dark:text-red-300">
-          {(olustur.error ?? sil.error ?? guncelle.error)?.message}
+          {hataMesaji(sonIslem.error)}
         </p>
       )}
 

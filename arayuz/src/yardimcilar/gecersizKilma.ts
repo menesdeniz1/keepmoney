@@ -49,6 +49,50 @@ export function izlemeSilAnahtarlari(): SorguAnahtari[] {
   ]
 }
 
+// ── Set mutasyonları ────────────────────────────────────────────
+// Üyelik değişince etkilenen her yer: set listesi, kartlardaki üyelik rozeti
+// (izleme listesi) ve ürün DETAYI — detaydaki onay kutuları `set_idler`i
+// oradan okuyor. Hangi ürünlerin üyeliği değiştiği çoğu zaman bilinmediğinden
+// (silmede hiç bilinmez) TÜM detay sorguları önekle bayatlatılır.
+
+export function setOlusturAnahtarlari(): SorguAnahtari[] {
+  return [anahtar.setler]
+}
+
+export function setGuncelleAnahtarlari(): SorguAnahtari[] {
+  return [anahtar.setler]
+}
+
+export function setSilAnahtarlari(): SorguAnahtari[] {
+  return [
+    anahtar.setler,
+    anahtar.izlemeler,
+    anahtar.izlemeHepsi,
+    // Silinen setin geçmişi artık yok; kalan setlerinki de bayatlar.
+    anahtar.setGecmisHepsi,
+  ]
+}
+
+export function setUyeEkleAnahtarlari(setId: number): SorguAnahtari[] {
+  return [
+    anahtar.setler,
+    // İzleme listesi de tazelenir: kartlarda üyelik rozeti gösteriliyor.
+    anahtar.izlemeler,
+    anahtar.izlemeHepsi,
+    // BACKLOG F2: üye eklenince geçmiş grafiği de yeniden hesaplanmalı.
+    anahtar.setGecmis(setId),
+  ]
+}
+
+export function setUyeCikarAnahtarlari(setId: number): SorguAnahtari[] {
+  return [
+    anahtar.setler,
+    anahtar.izlemeler,
+    anahtar.izlemeHepsi,
+    anahtar.setGecmis(setId),
+  ]
+}
+
 export function kaynakEkleAnahtarlari(id: number): SorguAnahtari[] {
   return [anahtar.izleme(id), anahtar.izlemeler, anahtar.firsatlar]
 }

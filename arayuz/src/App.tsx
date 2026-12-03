@@ -25,18 +25,26 @@ export default function App() {
 
   // Oturum uygulama AÇIKKEN de dolabilir (token 7 gün ömürlü).
   //
-  // DİKKAT — burada yalnızca `qc.clear()` çağırmak SONSUZ DÖNGÜ kuruyordu:
-  // önbellek temizlenince bağlı bileşenlerin sorguları hemen yeniden
-  // çalışıyor, 401 alıyor, olayı yeniden tetikliyor… Ekran "giriş yapılmış"
-  // düzeninde kilitlenip arka planda 401 yağdırıyordu.
+  // İKİ TUZAK var:
+  //  1. Yalnızca `qc.clear()` SONSUZ DÖNGÜ kuruyordu: önbellek temizlenince
+  //     bağlı bileşenlerin sorguları yeniden çalışıyor, 401 alıyor, olayı
+  //     yeniden tetikliyordu.
+  //  2. `qc.clear()` + `setQueryData` ise App'in `useBen` gözlemcisini
+  //     silinmiş ESKİ sorguya bağlı bırakıyordu: yeni `null` değeri başka bir
+  //     sorguya yazılıyor, gözlemci hâlâ eski kullanıcıyı görüyor ve giriş
+  //     ekranı ancak sayfa değişince çıkıyordu.
   //
-  // Çözüm: `ben`i AÇIKÇA null yap. Aşağıdaki dal anında giriş ekranına
-  // geçer, korumalı sayfalar ve sorguları unmount olur — yeniden çekecek
-  // kimse kalmaz, döngü kapanır.
+  // Çözüm: `ben` sorgusu SİLİNMEZ, yerinde `null` yapılır (gözlemci aynı
+  // sorguya bağlı kalır, App hemen giriş dalına geçer; korumalı sayfalar
+  // unmount olur). Geri kalan her sorgu yarım kalan istekleri iptal edilerek
+  // silinir; yeniden çekecek gözlemci kalmadığı için döngü de kapanır.
   useEffect(() => {
     const isle = () => {
-      qc.clear()
       qc.setQueryData(anahtar.ben, null)
+      const benDegil = (q: { queryKey: readonly unknown[] }) =>
+        q.queryKey[0] !== anahtar.ben[0]
+      void qc.cancelQueries({ predicate: benDegil })
+      qc.removeQueries({ predicate: benDegil })
     }
     window.addEventListener(OTURUM_BITTI, isle)
     return () => window.removeEventListener(OTURUM_BITTI, isle)

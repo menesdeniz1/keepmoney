@@ -6,11 +6,14 @@ import { Download } from 'lucide-react'
 import { ApiHatasi, api, verilerimAdresi } from '../api/istemci'
 import { anahtar, useBen, useYapilandirma } from '../api/kancalar'
 import Onay from '../bilesenler/Onay'
+import { hataMesaji } from '../yardimcilar/hataDurumu'
 
 export default function Ayarlar() {
   const { data: ben } = useBen()
   const qc = useQueryClient()
   const [baglanti, setBaglanti] = useState<string | null>(null)
+  // Bağlantının geçerlilik süresi sunucudan gelir (dk); sabit yazılmaz.
+  const [gecerlilikDk, setGecerlilikDk] = useState<number | null>(null)
   const [hata, setHata] = useState<string | null>(null)
   const [dogrulamaBilgi, setDogrulamaBilgi] = useState<string | null>(null)
   const yapilandirma = useYapilandirma()
@@ -34,9 +37,7 @@ export default function Ayarlar() {
       const y = await api.dogrulamaYenidenGonder()
       setDogrulamaBilgi(y.durum)
     } catch (e) {
-      setDogrulamaBilgi(
-        e instanceof ApiHatasi ? e.message : 'Bağlantı gönderilemedi',
-      )
+      setDogrulamaBilgi(hataMesaji(e))
     }
   }
 
@@ -51,7 +52,7 @@ export default function Ayarlar() {
       // Ayrıca yeniden yükleme, JS belleğinde kalan kişisel veriyi de siler.
       window.location.assign('/giris')
     } catch (e) {
-      setSilHata(e instanceof ApiHatasi ? e.message : 'Hesap silinemedi')
+      setSilHata(hataMesaji(e))
     }
   }
 
@@ -66,7 +67,7 @@ export default function Ayarlar() {
       await qc.invalidateQueries({ queryKey: anahtar.ben })
       setTelegramOnay(false)
     } catch (e) {
-      setTelegramHata(e instanceof ApiHatasi ? e.message : 'Bağlantı kaldırılamadı')
+      setTelegramHata(hataMesaji(e))
       setTelegramOnay(false)
     } finally {
       setTelegramKaldiriliyor(false)
@@ -78,8 +79,12 @@ export default function Ayarlar() {
     try {
       const y = await api.telegramBaglanti()
       setBaglanti(y.baglanti)
+      setGecerlilikDk(y.gecerlilik_dk)
     } catch (e) {
-      setHata(e instanceof ApiHatasi ? e.message : 'Bağlantı üretilemedi')
+      // 503 BİLEREK sunucunun kendi cümlesiyle gösterilir ("Telegram botu
+      // yapılandırılmamış"): `hataMesaji` 5xx'i genel "yanıt veremiyor"a
+      // çevirir, ama burada 503 = özellik kapalı, geçici arıza değil.
+      setHata(e instanceof ApiHatasi && e.durum === 503 ? e.message : hataMesaji(e))
     }
   }
 
@@ -110,7 +115,7 @@ export default function Ayarlar() {
               Doğrulama bağlantısını yeniden gönder
             </button>
             {dogrulamaBilgi && (
-              <p className="text-sm text-slate-500">{dogrulamaBilgi}</p>
+              <p role="status" className="text-sm text-slate-500">{dogrulamaBilgi}</p>
             )}
           </div>
         )}
@@ -154,7 +159,7 @@ export default function Ayarlar() {
                 <p>
                   <a href={baglanti} target="_blank" rel="noopener noreferrer"
                      className="text-blue-600 underline">Bu bağlantıya tıkla</a>
-                  {' '}— 10 dakika geçerli. Chat ID kopyalaman gerekmiyor.
+                  {' '}— {gecerlilikDk} dakika geçerli. Chat ID kopyalaman gerekmiyor.
                 </p>
                 {/* YEDEK YOL — gerçek kullanımda gerekti.
                     Telegram `?start=` yükünü YALNIZCA "Başlat" düğmesine
@@ -177,7 +182,7 @@ export default function Ayarlar() {
                 </details>
               </div>
             )}
-            {hata && <p className="text-sm text-red-600">{hata}</p>}
+            {hata && <p role="alert" className="text-sm text-red-600">{hata}</p>}
           </div>
         )}
       </section>
@@ -246,7 +251,15 @@ export default function Ayarlar() {
             Hesabımı silmek istiyorum
           </button>
         ) : (
-          <div className="mt-3 space-y-2">
+          // <form>: Enter ile de gönderilir; parola yöneticileri de alanı
+          // tanır. Boş parolayla gönderim düğmeyle aynı şekilde engellenir.
+          <form
+            className="mt-3 space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (silParola) void hesabiSil()
+            }}
+          >
             <label htmlFor="sil-parola" className="sr-only">
               Onaylamak için parolan
             </label>
@@ -258,10 +271,10 @@ export default function Ayarlar() {
               className="w-full max-w-xs rounded-md border border-slate-300 px-3 py-2
                          text-sm dark:border-slate-700 dark:bg-slate-950"
             />
-            {silHata && <p className="text-sm text-red-600">{silHata}</p>}
+            {silHata && <p role="alert" className="text-sm text-red-600">{silHata}</p>}
             <div className="flex gap-2">
               <button
-                onClick={() => void hesabiSil()}
+                type="submit"
                 disabled={!silParola}
                 className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium
                            text-white disabled:opacity-50"
@@ -269,6 +282,7 @@ export default function Ayarlar() {
                 Kalıcı olarak sil
               </button>
               <button
+                type="button"
                 onClick={() => { setSilOnay(false); setSilParola(''); setSilHata(null) }}
                 className="rounded-md border border-slate-300 px-4 py-2 text-sm
                            dark:border-slate-700"
@@ -276,7 +290,7 @@ export default function Ayarlar() {
                 Vazgeç
               </button>
             </div>
-          </div>
+          </form>
         )}
       </section>
     </div>
