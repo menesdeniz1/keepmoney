@@ -206,6 +206,15 @@ def _kayit_ol(s: Page, taban: str) -> str:
     return eposta
 
 
+def _metin(s: Page, metin: str):
+    """`metin in s.content()` kontrolünün BEKLEYEN karşılığı için konum
+    belirleyici: sayfanın tamamında, büyük/küçük harf DUYARLI alt dize
+    (`get_by_text("...")` düz dizgeyle harf duyarsız olurdu — eski
+    kontrolden gevşek). `expect(...)` ile kullanılır; olumlu kontrolde
+    `.first` + `to_be_visible()`, olumsuzda `to_have_count(0)`."""
+    return s.get_by_text(re.compile(re.escape(metin)))
+
+
 def _urun_ekle(s: Page, url: str = "https://www.example.com/urun/ekran-karti",
                hedef: str = "45000") -> None:
     s.locator("input[type=url]").fill(url)
@@ -291,11 +300,11 @@ def test_urun_ekle_ve_detayini_ac(sayfa, sunucu):
     # BACKLOG C4: "İzlenen ürün" kutucuğu kaldırıldı — üst kutucuk satırının
     # gerçekten render olduğunun kanıtı artık "Dip bölgesinde" (aynı satır,
     # izlemeler.length > 0 olduğu sürece HER ZAMAN görünür).
-    assert "Dip bölgesinde" in sayfa.content()
+    expect(_metin(sayfa, "Dip bölgesinde").first).to_be_visible()
 
     sayfa.locator("a[href^='/izleme/']").first.click()
     sayfa.wait_for_selector("text=Fiyat geçmişi", timeout=15000)
-    assert "Kaynaklar" in sayfa.content()
+    expect(_metin(sayfa, "Kaynaklar").first).to_be_visible()
 
 
 def test_yeni_urunde_sinyal_degil_biriktiriliyor_gorunur(sayfa, sunucu):
@@ -328,7 +337,7 @@ def test_yeni_urunde_sinyal_degil_biriktiriliyor_gorunur(sayfa, sunucu):
     # ÖZGÜ, panelde hiç geçmeyen "Fiyat geçmişi" başlığı bekleniyor.
     sayfa.locator("a[href^='/izleme/']").first.click()
     sayfa.wait_for_selector("text=Fiyat geçmişi", timeout=15000)
-    assert "henüz hiç fiyat okunmadı" in sayfa.content()
+    expect(_metin(sayfa, "henüz hiç fiyat okunmadı").first).to_be_visible()
 
 
 def test_sinyalli_kartta_rozet_metni_ve_kivilcim_gorunur(sayfa, sunucu):
@@ -416,9 +425,11 @@ def test_hedef_fiyat_ayarlanir_ve_kaldirilir(sayfa, sunucu):
     # süre beklemek yerine ikinci kaydın bittiği beklenir.
     sayfa.get_by_role("button", name="Kaydet").click()
     sayfa.wait_for_selector("text=✓ Kaydedildi", timeout=15000)
-    sayfa.wait_for_timeout(500)   # kayıt sonrası tazeleme formu eşitlesin
-    assert sayfa.locator("#hedef-fiyat").count() == 0
-    assert "hedefin:" not in sayfa.content()
+    # Olumlu sinyal yukarıda: "✓ Kaydedildi" (ikinci kayıt bitti). Ardından
+    # gelen tazeleme formu ve "hedefin:" özetini eşitler — sabit süre yerine
+    # o son durumun kendisi beklenir.
+    expect(sayfa.locator("#hedef-fiyat")).to_have_count(0)
+    expect(_metin(sayfa, "hedefin:")).to_have_count(0)
 
 
 # ── Uyarı kurma arayüzü (BACKLOG E3) ──────────────────────────────
@@ -483,7 +494,7 @@ def test_gecmis_yetersizken_yuzde_secenegi_pasif(sayfa, sunucu):
 
     kutu = sayfa.locator("#yuzde-dususu-onay")
     expect(kutu).to_be_disabled()
-    assert "Yeterli geçmiş birikince kullanılabilir" in sayfa.content()
+    expect(_metin(sayfa, "Yeterli geçmiş birikince kullanılabilir").first).to_be_visible()
     # Girdi hiç görünmemeli — pasif seçenek doldurulamaz olmalı.
     assert sayfa.locator("#yuzde-dususu").count() == 0
 
@@ -524,7 +535,9 @@ def test_susturma_ve_duraklatma(sayfa, sunucu):
     sayfa.wait_for_selector("text=Bildirimler", timeout=15000)
 
     sayfa.get_by_role("button", name="7 gün sustur").click()
-    sayfa.wait_for_timeout(1000)
+    # Susturma kaydı dönüp detay tazelenince durum satırı çıkar; Duraklat
+    # ancak ondan sonra basılır (iki güncelleme birbirini ezmesin).
+    expect(sayfa.get_by_text(re.compile(r"^susturuldu — "))).to_be_visible()
     sayfa.get_by_role("button", name="Duraklat").click()
     sayfa.wait_for_selector("button:has-text('Devam ettir')", timeout=15000)
 
@@ -616,8 +629,7 @@ def test_takipten_cikarma_onay_ister(sayfa, sunucu):
     sayfa.wait_for_selector("dialog[open]", timeout=5000)
 
     sayfa.get_by_role("button", name="Vazgeç").click()
-    sayfa.wait_for_timeout(500)
-    assert sayfa.locator("dialog[open]").count() == 0
+    expect(sayfa.locator("dialog[open]")).to_have_count(0)
     assert "/izleme/" in sayfa.url                   # hâlâ duruyor
 
     sayfa.get_by_role("button", name="Takipten çıkar").first.click()
@@ -654,7 +666,7 @@ def test_setin_icinden_coklu_urun_eklenir(sayfa, sunucu):
     # çakışıyor (tesadüf, F4'ten önce yazılmış bir test). Başlık rolüyle
     # (<h3>) aramak <option>'ı (rolü "option") dışarıda bırakır.
     sayfa.get_by_role("heading", name="PC Toplama").wait_for(timeout=15000)
-    assert "Boş." in sayfa.content()                 # boş set uyarısı
+    expect(_metin(sayfa, "Boş.").first).to_be_visible()   # boş set uyarısı
 
     sayfa.get_by_role("button", name="Ürün ekle").click()
     kutular = sayfa.locator("input[type=checkbox]")
@@ -749,8 +761,9 @@ def test_set_silme_onay_ister(sayfa, sunucu):
     sayfa.get_by_role("button", name="Seti sil (ürünler silinmez)").click()
     sayfa.wait_for_selector("dialog[open]", timeout=5000)
     sayfa.get_by_role("button", name="Vazgeç").click()
-    sayfa.wait_for_timeout(400)
-    assert "Kombin" in sayfa.content()
+    # Olumlu sinyal: pencere kapandı (Vazgeç işlendi); set hâlâ yerinde.
+    expect(sayfa.locator("dialog[open]")).to_have_count(0)
+    expect(_metin(sayfa, "Kombin").first).to_be_visible()
 
 
 def test_set_butcesi_asinca_kirmizi_altindayken_yesil(sayfa, sunucu):
@@ -915,8 +928,11 @@ def test_set_gecmis_uye_cikarilinca_ucu_yeniden_hesaplanmis_veri_dondurur(sayfa,
     # Hangi üyenin kaldırılacağı DOM sırasına bağlı (ilişki sırası garanti
     # değil) — bu yüzden ikisi de kabul edilebilir sonuç.
     sayfa.wait_for_selector("button[aria-label*='setten çıkar']", timeout=15000)
-    sayfa.locator("button[aria-label*='setten çıkar']").first.click()
-    sayfa.wait_for_timeout(600)                 # invalidate + refetch
+    # Aşağıdaki `fetch` sunucuya doğrudan soruyor: beklenecek şey arayüzün
+    # tazelenmesi değil, çıkarma isteğinin (DELETE) sunucuda tamamlanması.
+    with sayfa.expect_response(
+            lambda r: r.request.method == "DELETE" and "/uyeler/" in r.url):
+        sayfa.locator("button[aria-label*='setten çıkar']").first.click()
 
     sonra = sayfa.evaluate(
         f"() => fetch('/api/setler/{set_id}/gecmis').then(r => r.json())")
@@ -965,8 +981,11 @@ def test_set_karsilastirma_tablosu_masaustunde_gorunur_dar_ekranda_tasmaz(sayfa,
     # Fiyatsız üye sonda, fiyat yerine sebebiyle (hiç taranmamış → bekliyor).
     expect(tablo.locator("tbody tr").last.get_by_text("bekliyor")).to_be_visible()
 
+    # Sabit bekleme gerekmiyor: `set_viewport_size` öykünme uygulanınca
+    # döner, `scrollWidth` okuması yerleşimi eşzamanlı hesaplatır; bu
+    # sayfada genişliğe bağlı JS çizimi yok (`useGenisEkran` yalnızca
+    # Panel'de), yani beklenecek bir yeniden çizim de yok.
     sayfa.set_viewport_size({"width": 390, "height": 844})
-    sayfa.wait_for_timeout(400)
     tasma = sayfa.evaluate(
         "document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert tasma <= 1, f"sayfa {tasma}px taşıyor"
@@ -1282,8 +1301,7 @@ def test_uyaridan_takipten_cikar_onay_ister(sayfa, sunucu):
     sayfa.get_by_role("button", name="Takipten çıkar").first.click()
     sayfa.wait_for_selector("dialog[open]", timeout=5000)
     sayfa.get_by_role("button", name="Vazgeç").click()
-    sayfa.wait_for_timeout(500)
-    assert sayfa.locator("dialog[open]").count() == 0
+    expect(sayfa.locator("dialog[open]")).to_have_count(0)
 
     sayfa.get_by_role("button", name="Takipten çıkar").first.click()
     sayfa.wait_for_selector("dialog[open]", timeout=5000)
@@ -1302,9 +1320,10 @@ def test_ayarlar_smtp_yokken_dogrulama_uyarisi_gizli(sayfa, sunucu):
     sayfanın geri kalanı yerinde. (SMTP'li görünüm vitest'te sınanıyor.)"""
     eposta = _kayit_ol(sayfa, sunucu)
     sayfa.goto(f"{sunucu}/ayarlar", wait_until="networkidle")
-    assert eposta in sayfa.content()
-    assert "Hesabı sil" in sayfa.content()
-    assert "doğrulanmadı" not in sayfa.content()
+    # Önce olumlu sinyaller (sayfa çizildi), sonra olumsuz kontrol.
+    expect(_metin(sayfa, eposta).first).to_be_visible()
+    expect(_metin(sayfa, "Hesabı sil").first).to_be_visible()
+    expect(_metin(sayfa, "doğrulanmadı")).to_have_count(0)
     expect(sayfa.get_by_role(
         "button", name="Doğrulama bağlantısını yeniden gönder")).to_have_count(0)
 
@@ -1378,7 +1397,10 @@ def test_besinci_sekme_mobilde_tasmiyor(sayfa, sunucu):
     """
     _kayit_ol(sayfa, sunucu)
     sayfa.set_viewport_size({"width": 375, "height": 812})
-    sayfa.wait_for_timeout(300)
+    # Ölçüm, panelin İÇERİĞİ çizildikten sonra: `_kayit_ol` yalnızca başlığı
+    # bekliyor, liste sorgusu dönünce gelen boş durum rehberi de yerleşime
+    # girmeli. (Ürün yok → genişliğe bağlı `ListeKontrol` çizilmiyor.)
+    expect(sayfa.get_by_text("Üç adımda başla")).to_be_visible()
     tasma = sayfa.evaluate(
         "document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert tasma <= 1, f"sayfa {tasma}px taşıyor"
@@ -1523,7 +1545,9 @@ def test_mobil_gorunumde_yatay_kaydirma_yok(sayfa, sunucu):
     _urun_ekle(sayfa)
     sayfa.wait_for_selector("a[href^='/izleme/']", timeout=15000)
     sayfa.set_viewport_size({"width": 390, "height": 844})
-    sayfa.wait_for_timeout(400)
+    # Panel genişliği `resize` olayıyla (useGenisEkran) öğreniyor; 768 px
+    # altında görünüm seçimi kalkar. Kalktıysa React dar düzeni çizmiştir.
+    expect(sayfa.get_by_role("button", name="Tablo görünümü")).to_have_count(0)
     assert not sayfa.evaluate(
         "document.documentElement.scrollWidth > document.documentElement.clientWidth")
 
@@ -1600,7 +1624,9 @@ def test_grafik_araligi_varsayilan_90g_ve_secim_degistirilebilir(sayfa, sunucu):
 
     yedi_gun = grup.get_by_role("button", name="7g", exact=True)
     yedi_gun.click()
-    sayfa.wait_for_timeout(300)
+    # Seçim ve grafik verisi aynı durumdan çiziliyor (animasyon kapalı):
+    # düğme basılı göründüğünde path de yeni aralıktadır.
+    expect(yedi_gun).to_have_attribute("aria-pressed", "true")
 
     assert yedi_gun.get_attribute("aria-pressed") == "true"
     assert varsayilan.get_attribute("aria-pressed") == "false"
@@ -1614,7 +1640,10 @@ def test_grafik_araligi_secimi_yenilemede_korunur(sayfa, sunucu):
 
     grup = sayfa.get_by_role("group", name="Grafik zaman aralığı")
     grup.get_by_role("button", name="30g", exact=True).click()
-    sayfa.wait_for_timeout(300)
+    # localStorage yazımı aynı tıklama işleyicisinde (`araligiSec`); düğme
+    # basılı görününce işleyici çalışmıştır, yenileme güvenle yapılabilir.
+    expect(grup.get_by_role("button", name="30g", exact=True)).to_have_attribute(
+        "aria-pressed", "true")
 
     sayfa.reload(wait_until="networkidle")
     sayfa.wait_for_selector("text=Fiyat geçmişi", timeout=15000)
@@ -1677,10 +1706,11 @@ def _uc_urun_farkli_fiyatla_kur(s: Page, sunucu):
     s.wait_for_selector("a[href^='/izleme/']", timeout=15000)
 
 
+_PANEL_KART_FIYATI = "a[href^='/izleme/'] .font-mono.text-lg.font-semibold"
+
+
 def _panel_kart_fiyatlari(s: Page) -> list[str]:
-    return s.locator(
-        "a[href^='/izleme/'] .font-mono.text-lg.font-semibold"
-    ).all_inner_texts()
+    return s.locator(_PANEL_KART_FIYATI).all_inner_texts()
 
 
 def test_panel_siralama_varsayilan_firsat(sayfa, sunucu):
@@ -1699,12 +1729,14 @@ def test_panel_siralama_fiyata_gore_degistirilebilir(sayfa, sunucu):
     _uc_urun_farkli_fiyatla_kur(sayfa, sunucu)
 
     sayfa.locator("#panel-siralama").select_option("fiyat_artan")
-    sayfa.wait_for_timeout(300)
+    expect(sayfa.locator(_PANEL_KART_FIYATI)).to_have_text(
+        ["₺100,00", "₺200,00", "₺300,00"])
     fiyatlar = _panel_kart_fiyatlari(sayfa)
     assert fiyatlar == ["₺100,00", "₺200,00", "₺300,00"]
 
     sayfa.locator("#panel-siralama").select_option("fiyat_azalan")
-    sayfa.wait_for_timeout(300)
+    expect(sayfa.locator(_PANEL_KART_FIYATI)).to_have_text(
+        ["₺300,00", "₺200,00", "₺100,00"])
     fiyatlar = _panel_kart_fiyatlari(sayfa)
     assert fiyatlar == ["₺300,00", "₺200,00", "₺100,00"]
 
@@ -1714,7 +1746,10 @@ def test_panel_siralama_secimi_yenilemede_korunur(sayfa, sunucu):
     _uc_urun_farkli_fiyatla_kur(sayfa, sunucu)
 
     sayfa.locator("#panel-siralama").select_option("fiyat_azalan")
-    sayfa.wait_for_timeout(300)
+    # Kartlar yeni sırada çizildiyse `siralamaDegistir` çalışmış, yani
+    # localStorage da yazılmıştır (aynı işleyici) — yenileme güvenli.
+    expect(sayfa.locator(_PANEL_KART_FIYATI)).to_have_text(
+        ["₺300,00", "₺200,00", "₺100,00"])
 
     sayfa.reload(wait_until="networkidle")
     sayfa.wait_for_selector("a[href^='/izleme/']", timeout=15000)
@@ -1752,12 +1787,14 @@ def test_panel_tablo_kolon_basligina_tiklayinca_siralanir(sayfa, sunucu):
         return sayfa.locator("tbody tr td:nth-child(4)").all_inner_texts()
 
     sayfa.get_by_role("button", name="Fiyat", exact=True).click()
-    sayfa.wait_for_timeout(300)
+    expect(sayfa.locator("tbody tr td:nth-child(4)")).to_have_text(
+        ["₺100,00", "₺200,00", "₺300,00"])
     assert fiyat_sutunu() == ["₺100,00", "₺200,00", "₺300,00"]
     assert sayfa.locator("#panel-siralama").input_value() == "fiyat_artan"
 
     sayfa.get_by_role("button", name="Fiyat", exact=True).click()
-    sayfa.wait_for_timeout(300)
+    expect(sayfa.locator("tbody tr td:nth-child(4)")).to_have_text(
+        ["₺300,00", "₺200,00", "₺100,00"])
     assert fiyat_sutunu() == ["₺300,00", "₺200,00", "₺100,00"]
     assert sayfa.locator("#panel-siralama").input_value() == "fiyat_azalan"
 
@@ -1866,7 +1903,7 @@ def test_panel_suzme_bos_sonuc_sebebini_soyler(sayfa, sunucu):
 
     sayfa.locator("#panel-arama").fill("bu-hicbir-urunle-eslesmeyecek-xyz")
     sayfa.wait_for_selector("text=Bu süzgeçlere uyan ürün yok", timeout=15000)
-    assert "Henüz ürün eklemedin" not in sayfa.content()
+    expect(_metin(sayfa, "Henüz ürün eklemedin")).to_have_count(0)
 
     sayfa.get_by_role("button", name="Süzgeçleri temizle").click()
     sayfa.wait_for_selector("a[href^='/izleme/']", timeout=15000)
@@ -1977,7 +2014,7 @@ def test_ust_kutucuklar_uc_kutu_da_dogru_eylemi_yapar(sayfa, sunucu):
     # Kutu 3: gerçek ürüne gider.
     sayfa.get_by_role("link", name="Son 30 günde en büyük düşüş").click()
     sayfa.wait_for_selector("text=Fiyat geçmişi", timeout=15000)
-    assert "dusen" in sayfa.content()
+    expect(_metin(sayfa, "dusen").first).to_be_visible()
 
 
 # ── Çoklu kaynak: öneri → seçim → ekleme ─────────────────────────
@@ -2021,7 +2058,7 @@ def test_kaynak_onerisi_secilince_gercekten_eklenir(sayfa, sunucu):
     # `wait_for_function` KULLANILMIYOR: CSP `unsafe-eval`i engelliyor
     # (doğru davranış) ve string olarak JS değerlendirilemiyor.
     expect(kaynak_baglantisi).to_have_count(2, timeout=15000)
-    assert "Akakçe" in sayfa.content()
+    expect(_metin(sayfa, "Akakçe").first).to_be_visible()
     assert not sayfa.sunucu_hatalari                  # type: ignore[attr-defined]
 
 
@@ -2036,7 +2073,12 @@ def test_arama_kendiliginden_calismaz(sayfa, sunucu):
                                            content_type="application/json",
                                            body="[]"))[1])
     _detaya_git(sayfa, sunucu)
-    sayfa.wait_for_timeout(1500)
+    # Sabit süre yerine olumlu sinyal: arama bileşeni çizildi ve BOŞTA.
+    # Sorgu açılışta tetiklenseydi React Query ilk çizimden itibaren
+    # `isFetching` olur ve düğme "Aranıyor…" yazardı; boş yanıt da hemen
+    # "eşleşme bulunamadı"ya dönerdi. İkisi de yoksa istek hiç gitmedi.
+    expect(sayfa.get_by_role("button", name="Başka mağazalarda ara")).to_be_visible()
+    expect(_metin(sayfa, "eşleşme bulunamadı")).to_have_count(0)
     assert cagrildi == []
 
 
@@ -2193,7 +2235,7 @@ def test_aykiri_fiyat_uyarisi_gosteriliyor(sayfa, sunucu):
     _detay_yanitini_degistir(sayfa, satici_sayisi=9, ikinci_fiyat=52000.0,
                              son_fiyat=4000.0)
     _detaya_git(sayfa, sunucu)
-    assert "tek satıcı belirgin ucuz" in sayfa.content()
+    expect(_metin(sayfa, "tek satıcı belirgin ucuz").first).to_be_visible()
 
 
 def test_makul_farkta_uyari_cikmiyor(sayfa, sunucu):
@@ -2450,11 +2492,13 @@ def test_grafik_tooltipi_dokununca_sabitlenir_ve_kaybolmaz(sayfa, sunucu):
 
     kapat = sayfa.get_by_role("button", name="kapat ✕")
     expect(kapat).to_be_visible(timeout=5000)
-    assert "Test Mağazası" in sayfa.content()
+    expect(_metin(sayfa, "Test Mağazası").first).to_be_visible()
 
     # Fare/dokunuş BAŞKA bir yere gitse de kutu KALIR (asıl kabul ölçütü).
     sayfa.mouse.move(kutu["x"] - 50, kutu["y"] - 50)
-    sayfa.wait_for_timeout(300)
+    # Fare ayrılınca recharts hover durumunu bırakır ve etkin noktayı
+    # kaldırır — bekleme yerine o durum beklenir.
+    expect(sayfa.locator(".recharts-active-dot")).to_have_count(0)
     expect(kapat).to_be_visible()
 
     kapat.click()
@@ -2483,7 +2527,7 @@ def test_tum_zamanlar_dibi_gunu_tooltipte_isaretli(sayfa, sunucu):
     # hâlde bu test hover yoluyla YANLIŞLIKLA geçebilir (sabitleme
     # tamamen bozulsa bile).
     sayfa.mouse.move(kutu["x"] - 50, kutu["y"] - 50)
-    sayfa.wait_for_timeout(300)
+    expect(sayfa.locator(".recharts-active-dot")).to_have_count(0)  # hover bitti
 
     # Sayfada BAŞKA bir cümle de "...tüm zamanların dibini..." geçiriyor
     # (E3 uyarı kurulumu açıklaması) — rozet emojisiyle birlikte aranır,
@@ -2615,7 +2659,7 @@ def test_ornek_link_url_kutusunu_dolduruyor(sayfa, sunucu):
     expect(kutu).to_have_value(_ornek_link())
     # Kendiliğinden EKLENMEDİ: liste hâlâ boş, rehber duruyor.
     expect(sayfa.locator("a[href^='/izleme/']")).to_have_count(0)
-    assert "Üç adımda başla" in sayfa.content()
+    expect(_metin(sayfa, "Üç adımda başla").first).to_be_visible()
     assert not sayfa.sunucu_hatalari
 
 
