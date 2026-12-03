@@ -1236,6 +1236,131 @@ def test_sessiz_saatte_fiyat_okunamayan_turda_set_uyarisi_ertelenir(
     assert uyari.iletim_sonrasi == _bugun_tr(8)
 
 
+# ---------- ACİL ile ertelenmiş uyarılar (K69) ----------
+# Gece yazılan normal HEDEF de `son_bildirim_ts`i günceller. ACİL'in 3 saatlik
+# freni onu sayarsa 03:00'teki ACİL bastırılır ve gece hiçbir şey gitmez;
+# 08:00'de eski fiyatlı mesaj gider. Fren kullanıcıya henüz ulaşmamış
+# bildirimi saymaz; ACİL yazılınca o izlemenin ertelenmişleri serbest kalır.
+
+def _acil_kur(db, fiyat="45000"):
+    _, p, s, w, t = kur(db, fiyat=fiyat, hedef=50000)
+    w.acil_fiyat = 40000
+    db.commit()
+    return p, s, w, t
+
+
+def _hedefler(db):
+    return (db.query(Alert).filter(Alert.tur == "HEDEF")
+            .order_by(Alert.created_at, Alert.id).all())
+
+
+def test_gece_ertelenmis_hedeften_sonra_acil_hemen_yazilir(db_uretim, monkeypatch):
+    """02:00 normal HEDEF (ertelenmiş) → 03:00 acil eşiğin altı: ACİL
+    beklemeden yazılır, hemen iletilir; 02:00 uyarısı da serbest kalır."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    assert [h.iletim_sonrasi for h in _hedefler(db)] == [_bugun_tr(8)]
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    gece, acil = _hedefler(db)
+    assert "ACİL" in acil.baslik and "39.000" in acil.mesaj
+    assert acil.iletim_sonrasi is None
+    assert gece.iletim_sonrasi is None, "02:00 uyarısı serbest bırakılmadı"
+
+
+def test_acilden_sonraki_taramada_yeni_acil_cikmaz(db_uretim, monkeypatch):
+    """ACİL yazılıp iletilebilir olunca 3 saatlik fren yeniden işler."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+    assert len(_hedefler(db)) == 2                     # önkoşul
+
+    _tr_saatine_sabitle(monkeypatch, 3, 30)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 2
+
+
+def test_gunduz_iletilmis_hedeften_bir_saat_sonra_acil_bastirilir(
+        db_uretim, monkeypatch):
+    """Normal fren değişmedi: kullanıcıya ULAŞMIŞ bir HEDEF'ten 1 saat
+    sonra ACİL 3 saatlik frene takılır."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 14)
+    p, s, _, t = _acil_kur(db)
+    t.urun_tara(p)
+    (ilk,) = _hedefler(db)
+    assert ilk.iletim_sonrasi is None
+    ilk.telegram_gonderildi = True
+    db.commit()
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 15)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 1
+
+
+def test_iletilmis_acilden_sonra_araya_giren_ertelenmis_dip_freni_delmez(
+        db_uretim, monkeypatch):
+    """Kural "en son HEDEF/YUZDE uyarısı ertelenmiş mi": 02:00'de ACİL
+    iletildi, 02:30'da ertelenmiş bir DIP yazıldı → 03:00'te (3 saat
+    içinde) yeni ACİL ÇIKMAZ ve DIP serbest kalmaz."""
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, _, w, t = _acil_kur(db, fiyat="39000")
+    t.urun_tara(p)
+    (acil,) = _hedefler(db)
+    assert "ACİL" in acil.baslik and acil.iletim_sonrasi is None
+    acil.telegram_gonderildi = True
+    db.add(Alert(user_id=w.user_id, watch_id=w.id, tur="DIP", baslik="d",
+                 mesaj="m", created_at=_bugun_tr(2, 30),
+                 iletim_sonrasi=_bugun_tr(8)))
+    db.commit()
+
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    assert len(_hedefler(db)) == 1
+    dip = db.query(Alert).filter(Alert.tur == "DIP", Alert.baslik == "d").one()
+    assert dip.iletim_sonrasi == _bugun_tr(8)
+
+
+def test_acil_baska_izlemenin_ertelenmis_uyarisini_serbest_birakmaz(
+        db_uretim, monkeypatch):
+    db = db_uretim
+    _tr_saatine_sabitle(monkeypatch, 2)
+    p, s, w, t = _acil_kur(db)
+    baska_urun = Product(ad="Başka", izleyen_sayisi=1)
+    db.add(baska_urun)
+    db.commit()
+    baska = Watch(user_id=w.user_id, product_id=baska_urun.id)
+    db.add(baska)
+    db.commit()
+    db.add(Alert(user_id=w.user_id, watch_id=baska.id, tur="DIP", baslik="b",
+                 mesaj="m", created_at=_bugun_tr(1),
+                 iletim_sonrasi=_bugun_tr(8)))
+    db.commit()
+    t.urun_tara(p)
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("39000")
+    _tr_saatine_sabitle(monkeypatch, 3)
+    t.urun_tara(p)
+
+    assert all(h.iletim_sonrasi is None for h in _hedefler(db))
+    diger = db.query(Alert).filter(Alert.watch_id == baska.id).one()
+    assert diger.iletim_sonrasi == _bugun_tr(8)
+
+
 # ---------- çoklu set üyeliği ----------
 
 

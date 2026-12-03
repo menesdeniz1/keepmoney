@@ -913,6 +913,12 @@ class Tarayici:
         # emoji/cooldown'unu değiştiren bir BAYRAK.
         if hedefte and self._hatirlatma_zamani(w, fiyat, simdi, acil):
             onek = "🚨 ACİL — " if acil else "🎯 "
+            if acil:
+                # ACİL sessiz saati bu izleme için DELER: gece ertelenmiş
+                # uyarıları (ör. 02:00'nin "🎯 45.000"i) 08:00'de eski
+                # fiyatla tek başına gitmesin, ACİL ile birlikte şimdi
+                # gitsin (gönderici `created_at` sırasıyla iletir).
+                self._ertelenmisleri_serbest_birak(w, simdi)
             self._uyari_ekle(
                 w, "HEDEF", f"{onek}{urun.ad}",
                 f"{tl(fiyat)} (hedef {tl(w.hedef_fiyat)}) · "
@@ -989,6 +995,12 @@ class Tarayici:
             return True
         gecen = simdi - w.son_bildirim_ts
         if acil:
+            # ACİL freni kullanıcıya HENÜZ ULAŞMAMIŞ bildirimi saymaz: gece
+            # yazılıp sabaha ertelenen normal HEDEF de `son_bildirim_ts`i
+            # günceller; fren onu sayarsa 03:00'teki ACİL bastırılır ve gece
+            # hiçbir şey gitmezdi (K69).
+            if self._son_fiyat_uyarisi_ertelenmis(w, simdi):
+                return True
             return gecen > timedelta(hours=3)
         if w.yeniden_kur_gun == 0:
             return False
@@ -1000,6 +1012,35 @@ class Tarayici:
         if w.son_bildirim_fiyat:
             return fiyat <= w.son_bildirim_fiyat * (1 - EK_DUSUS_YUZDE / 100)
         return False
+
+    def _son_fiyat_uyarisi_ertelenmis(self, w: Watch, simdi: datetime) -> bool:
+        """Bu izlemenin EN SON HEDEF/YUZDE uyarısı (`created_at`, eşitlikte
+        `id` azalan) hâlâ iletilmemiş VE ertelenmiş mi (`iletim_sonrasi >
+        simdi`)?
+
+        "Herhangi bir ertelenmiş uyarı" değil, bilerek EN SON HEDEF/YUZDE:
+        `son_bildirim_ts`i yalnızca bu iki tür günceller. Böylece ACİL
+        yazılıp serbest kalınca sonraki taramada fren yeniden işler; 3 saat
+        içinde iletilmiş bir ACİL'den sonra araya giren ertelenmiş DIP/SET
+        uyarısı da freni delmez."""
+        son = (self.db.query(Alert.telegram_gonderildi, Alert.iletim_sonrasi)
+               .filter(Alert.watch_id == w.id,
+                       Alert.tur.in_(("HEDEF", "YUZDE")))
+               .order_by(Alert.created_at.desc(), Alert.id.desc())
+               .first())
+        return bool(son and not son.telegram_gonderildi
+                    and son.iletim_sonrasi is not None
+                    and son.iletim_sonrasi > simdi)
+
+    def _ertelenmisleri_serbest_birak(self, w: Watch, simdi: datetime) -> None:
+        """Bu izlemenin hâlâ ertelenmiş ve iletilmemiş uyarılarını (tür
+        ayırmadan) hemen iletilebilir yapar. Başka izlemelere dokunmaz."""
+        (self.db.query(Alert)
+         .filter(Alert.watch_id == w.id,
+                 Alert.telegram_gonderildi.is_(False),
+                 Alert.iletim_sonrasi.isnot(None),
+                 Alert.iletim_sonrasi > simdi)
+         .update({Alert.iletim_sonrasi: None}, synchronize_session="fetch"))
 
     def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
         """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""

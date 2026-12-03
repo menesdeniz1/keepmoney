@@ -1160,6 +1160,13 @@ Bekleme frenleri (`son_bildirim_ts` / `_hatirlatma_zamani`, DIP'in 24 saat
 freni, setin 4 saatlik freni) değişmedi ve artık gece yazılan uyarı için de
 işler — amaçlanan bu: sabah aynı olay için ikinci uyarı çıkmaz.
 
+İki istisna ACİL'i korur. ACİL'in 3 saatlik freni, izlemenin en son
+HEDEF/YUZDE uyarısı hâlâ iletilmemiş ve ertelenmişse uygulanmaz (kullanıcıya
+henüz ulaşmamış bildirim fren sayılmaz; yoksa 02:00'nin ertelenmiş HEDEF'i
+03:00'teki ACİL'i bastırırdı). ACİL yazılınca aynı izlemenin ertelenmiş ve
+iletilmemiş bütün uyarıları serbest bırakılır (`iletim_sonrasi = NULL`), ACİL
+ile birlikte oluşturulma sırasıyla gider; başka izlemelere dokunulmaz.
+
 **Dürüst gecikme:** Uyarı yazıldıktan 12 saatten FAZLA sonra iletiliyorsa
 (worker/bot kapalıydı) Telegram metni yaşıyla başlar: "N saat önce:" ya da
 "N gün önce:" (`kartlar.uyari_mesaji`, `GECIKME_SOYLE_SAAT`). Sessiz saat

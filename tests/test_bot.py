@@ -1512,3 +1512,47 @@ async def test_uctan_uca_sessiz_saatte_yazilan_uyari_sabah_iletilir(db, monkeypa
     assert len(postaci.gonderilenler) == 2
     assert postaci.gonderilenler[1][1].startswith("*🎯 Normal*")
     assert db.query(Alert).filter(Alert.telegram_gonderildi.is_(False)).count() == 0
+
+async def test_uctan_uca_gece_acil_ertelenmis_hedefi_de_hemen_iletir(db, monkeypatch):
+    """K69: 02:00 normal HEDEF (ertelenmiş) + 03:00 ACİL → gönderici 03:00'te
+    ikisini de (oluşturulma sırasıyla) iletir; 08:00'de iletilecek bir şey
+    kalmaz."""
+    from keepmoney import worker
+    from keepmoney.zaman import sessiz_saat_mi as gercek_sessiz
+
+    def worker_saati(an):
+        monkeypatch.setattr(worker, "utc_simdi", lambda: an)
+        monkeypatch.setattr(worker, "sessiz_saat_mi",
+                            lambda b, s, dt=None: gercek_sessiz(b, s, dt or an))
+
+    tr_0200 = _SABAH_TR_0800 - timedelta(hours=6)
+    tr_0300 = _SABAH_TR_0800 - timedelta(hours=5)
+
+    u = User(email="gece@x.com", password_hash="x", telegram_chat_id="909")
+    p = Product(ad="Kart", guncel_fiyat=45000.0, guncel_satici="M")
+    db.add_all([u, p])
+    db.commit()
+    db.add(Watch(user_id=u.id, product_id=p.id, hedef_fiyat=50000,
+                 acil_fiyat=40000))
+    db.commit()
+    t = worker.Tarayici(db, cekici=None)
+
+    worker_saati(tr_0200)
+    assert t.uyari_uret(p, eski_fiyat=None) == 1
+    db.commit()
+
+    worker_saati(tr_0300)
+    p.guncel_fiyat = 39000.0
+    db.commit()
+    assert t.uyari_uret(p, eski_fiyat=45000.0) == 1
+    db.commit()
+
+    postaci = SahtePostaci()
+    _saati_sabitle(monkeypatch, tr_0300)
+    assert await bekleyenleri_gonder(db, postaci) == 2
+    assert postaci.gonderilenler[0][1].startswith("*🎯 Kart*")
+    assert "ACİL" in postaci.gonderilenler[1][1]
+
+    _saati_sabitle(monkeypatch, _SABAH_TR_0800)
+    assert await bekleyenleri_gonder(db, postaci) == 0
+    assert len(postaci.gonderilenler) == 2
