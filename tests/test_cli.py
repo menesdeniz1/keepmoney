@@ -171,6 +171,125 @@ def test_detay_json_ve_metin(fabrika, db, capsys):
     assert kod == 0 and "Kaynaklar:" in out and "Hedef: 100,00 TL" in out
 
 
+# ─────────────────────────── aldim / vazgec (E1) ───────────────────────────
+
+def test_aldim_fiyatla_json_ve_veritabani(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--hedef", "40.000")
+
+    kod, veri = jcalistir(fabrika, capsys, "aldim", str(w["id"]), "38.499,90")
+
+    assert kod == 0
+    assert (veri["kilitli"], veri["kilitli_fiyat"]) == (True, 38499.9)
+    assert veri["hedef_fiyat"] == 40000.0
+    assert datetime.fromisoformat(veri["kilit_ts"])     # ayrışabilir tarih
+    db.expire_all()
+    izl = db.get(Watch, w["id"])
+    assert (izl.kilitli, izl.kilitli_fiyat) == (True, 38499.9)
+    assert izl.kilit_ts is not None
+
+
+def test_aldim_fiyatsiz_guncel_fiyat_metin(fabrika, db, capsys):
+    u = kullanici(db)
+    p = Product(ad="Kulaklık", guncel_fiyat=1500.0, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    w = Watch(user_id=u.id, product_id=p.id)
+    db.add(w)
+    db.commit()
+
+    kod, out, _ = calistir(fabrika, capsys, "aldim", str(w.id))
+
+    assert kod == 0
+    assert f"#{w.id} Kulaklık: alındı: 1.500,00 TL (" in out
+    assert "fiyat uyarısı gitmez" in out and f"vazgec {w.id}" in out
+
+
+def test_aldim_fiyatsiz_urunde_fiyat_istenir(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)      # henüz taranmadı
+    kod, veri = jcalistir(fabrika, capsys, "aldim", str(w["id"]))
+    assert kod == 1 and "ödediğin fiyatı yaz" in veri["hata"]
+    db.expire_all()
+    assert not db.get(Watch, w["id"]).kilitli
+
+
+def test_aldim_anlasilmayan_fiyat(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL)
+    kod, out, err = calistir(fabrika, capsys, "aldim", str(w["id"]), "bedava")
+    assert kod == 1 and out == "" and "Fiyat anlaşılamadı" in err
+
+
+def test_aldim_vazgec_olmayan_ve_baskasinin_izlemesi(fabrika, db, capsys):
+    kullanici(db, "a@x.com")
+    kullanici(db, "b@x.com")
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--eposta", "a@x.com")
+    for komut in (["aldim", "100"], ["vazgec"]):
+        kod, veri = jcalistir(fabrika, capsys, komut[0], str(w["id"]),
+                              *komut[1:], "--eposta", "b@x.com")
+        assert kod == 1 and veri == {"hata": "İzleme bulunamadı"}
+        kod, veri = jcalistir(fabrika, capsys, komut[0], "999", *komut[1:],
+                              "--eposta", "a@x.com")
+        assert kod == 1 and veri == {"hata": "İzleme bulunamadı"}
+    db.expire_all()
+    assert not db.get(Watch, w["id"]).kilitli
+
+
+def test_vazgec_json_ve_metin(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--hedef", "40.000")
+    jcalistir(fabrika, capsys, "aldim", str(w["id"]), "38.000")
+
+    kod, veri = jcalistir(fabrika, capsys, "vazgec", str(w["id"]))
+    assert kod == 0
+    assert (veri["kilitli"], veri["kilitli_fiyat"], veri["kilit_ts"]) == (
+        False, None, None)
+    assert veri["hedef_fiyat"] == 40000.0
+
+    # Kilitsiz izlemede tekrar: hata yok.
+    kod, out, _ = calistir(fabrika, capsys, "vazgec", str(w["id"]))
+    assert kod == 0
+    assert "alındı işareti kaldırıldı (hedef 40.000,00 TL)" in out
+
+
+def test_liste_ve_detay_alindi_gosterir(fabrika, db, capsys):
+    kullanici(db)
+    _, w = jcalistir(fabrika, capsys, "ekle", URL, "--hedef", "40.000")
+    _, izlem = jcalistir(fabrika, capsys, "aldim", str(w["id"]), "38.000")
+    tarih = cli._gun(datetime.fromisoformat(izlem["kilit_ts"]))
+
+    kod, out, _ = calistir(fabrika, capsys, "liste")
+    assert kod == 0 and f"(alındı: 38.000,00 TL ({tarih}))" in out
+    kod, out, _ = calistir(fabrika, capsys, "detay", str(w["id"]))
+    assert kod == 0 and f"Kilit: alındı: 38.000,00 TL ({tarih})" in out
+
+    _, liste = jcalistir(fabrika, capsys, "liste")
+    assert liste[0]["kilit_ts"] == izlem["kilit_ts"]
+    _, detay = jcalistir(fabrika, capsys, "detay", str(w["id"]))
+    assert detay["kilit_ts"] == izlem["kilit_ts"]
+
+
+def test_kilit_tarihi_bilinmeyen_eski_kilit_tarihsiz_gosterilir(fabrika, db,
+                                                                capsys):
+    """E1 göçünden önce kilitlenmiş izleme: `kilit_ts` boş, tarih yazılmaz."""
+    u = kullanici(db)
+    p = Product(ad="Eski", guncel_fiyat=900.0, izleyen_sayisi=1)
+    db.add(p)
+    db.commit()
+    db.add(Watch(user_id=u.id, product_id=p.id, kilitli=True, kilitli_fiyat=850.0))
+    db.commit()
+
+    kod, out, _ = calistir(fabrika, capsys, "liste")
+    assert kod == 0 and "(alındı: 850,00 TL)\n" in out
+    _, liste = jcalistir(fabrika, capsys, "liste")
+    assert liste[0]["kilit_ts"] is None
+
+
+def test_aldim_vazgec_yazan_komut():
+    assert {"aldim", "vazgec"} <= cli.YAZAN_KOMUTLAR
+
+
 # ─────────────────── fiyatın yaşı (B1) ───────────────────
 
 def _fiyatli_izleme(db, u, url, fiyat_gun_once, son_kontrol_gun_once=0):

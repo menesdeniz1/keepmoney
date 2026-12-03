@@ -71,6 +71,9 @@ UYARI_KIRASI = "b6d1f4a8c3e2"
 # UYARI_KIRASI.
 ILETIM_ERTELEMESI = "d8a4e2c6f1b7"
 
+# `watches.kilit_ts` — "aldım" tarihi (E1). Bir öncesi ILETIM_ERTELEMESI.
+KILIT_ZAMANI = "e1a7c3d9b524"
+
 
 @pytest.fixture
 def gecici_veritabani(tmp_path, monkeypatch):
@@ -822,4 +825,64 @@ def test_iletim_ertelemesi_gocu_sutunu_ekler_bekleyen_uyarilara_dokunmaz(
     # Yerel DROP COLUMN: şema iki yönden sonra göç öncesiyle aynı (batch
     # tabloyu yeniden kursaydı CREATE metni değişirdi).
     assert _sema(motor) == sema_once
+    motor.dispose()
+
+
+def _kilitli_izlemeler(motor) -> list[tuple]:
+    with motor.begin() as b:
+        return list(b.execute(sa.text(
+            "SELECT id, kilitli, kilitli_fiyat, hedef_fiyat FROM watches "
+            "ORDER BY id")))
+
+
+def test_kilit_zamani_gocu_sutunu_ekler_kilitli_satirlar_bos_kalir(
+        gecici_veritabani):
+    """Göçten önce kilitlenmiş izlemenin alım tarihi bilinmiyor: `kilit_ts`
+    NULL kalır (backfill yok). Bağlı uyarılar ve set üyelikleri, satır
+    sayıları iki yönde de korunur; geri alma tabloyu yeniden kurmadan
+    sütunu düşürür."""
+    cfg, yol = gecici_veritabani
+    command.upgrade(cfg, ILETIM_ERTELEMESI)
+
+    motor = sa.create_engine(f"sqlite:///{yol}")
+    _urun_verisi_kur(motor)
+    with motor.begin() as b:
+        b.execute(sa.text(
+            "UPDATE watches SET kilitli = 1, kilitli_fiyat = 41000 WHERE id = 1"))
+        b.execute(sa.text("INSERT INTO products (id, ad) VALUES (2, 'İkinci')"))
+        b.execute(sa.text(
+            "INSERT INTO watches (id, user_id, product_id, kilitli) "
+            "VALUES (2, 1, 2, 0)"))
+        b.execute(sa.text(
+            "INSERT INTO set_uyeleri (watch_id, set_id) VALUES (2, 1)"))
+        b.execute(sa.text(
+            "INSERT INTO alerts (id, user_id, watch_id, tur, baslik, mesaj) "
+            "VALUES (2, 1, 2, 'HEDEF', 'b', 'm')"))
+    once = _urun_satirlari(motor)
+    izlemeler_once = _kilitli_izlemeler(motor)
+    sayilar_once = _satir_sayilari(motor)
+    sema_once = _sema(motor)
+    assert sayilar_once["watches"] == 2 and sayilar_once["alerts"] == 2
+
+    command.upgrade(cfg, KILIT_ZAMANI)
+
+    assert "kilit_ts" in _sutunlar(motor, "watches")
+    with motor.begin() as b:
+        assert list(b.execute(sa.text(
+            "SELECT id, kilit_ts FROM watches ORDER BY id"))) == [
+                (1, None), (2, None)]
+        # Yeni sütun yazılabilir (göç sonrası ilk "aldım").
+        b.execute(sa.text(
+            "UPDATE watches SET kilit_ts = '2026-12-03 18:00:00' WHERE id = 2"))
+    assert _urun_satirlari(motor) == once, "göç veriye dokundu"
+    assert _kilitli_izlemeler(motor) == izlemeler_once
+    assert _satir_sayilari(motor) == sayilar_once
+
+    command.downgrade(cfg, ILETIM_ERTELEMESI)
+
+    assert "kilit_ts" not in _sutunlar(motor, "watches")
+    assert _urun_satirlari(motor) == once, "geri alma veriye dokundu"
+    assert _kilitli_izlemeler(motor) == izlemeler_once
+    assert _satir_sayilari(motor) == sayilar_once
+    assert _sema(motor) == sema_once            # tablo yeniden kurulmadı
     motor.dispose()

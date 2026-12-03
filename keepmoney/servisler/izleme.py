@@ -643,6 +643,11 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     "sabitlenmiş" görünürdü. Kilitsizken kilitlenip fiyat verilmediyse o
     anki güncel fiyat alınır; zaten kilitliyken tekrar `kilitli=True`
     göndermek sabit fiyatı değiştirmez.
+
+    KİLİT ZAMANI (`kilit_ts`, E1): kilit kapalıdan açığa geçerken şu an
+    yazılır, kilit açılınca silinir; zaten kilitliyken yeniden kilitlemek
+    (ödenen fiyat düzeltilse de) DEĞİŞTİRMEZ — alım tarihi ilk "aldım"dır.
+    API PATCH'i, `aldim` ve `vazgec` hepsi buradan geçer: kural tek yerde.
     """
     w = izleme_getir(db, kullanici, izleme_id)
 
@@ -686,12 +691,15 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     if eski_kilitli and not w.kilitli:
         # Kilit açıldı: sabit fiyatın anlamı kalmadı (bkz. docstring).
         w.kilitli_fiyat = None
+        w.kilit_ts = None
     elif w.kilitli and w.product and (
             w.kilitli_fiyat is None
             or (not eski_kilitli and alanlar.get("kilitli_fiyat") is None)):
         # Kilitlenirken fiyat verilmediyse O ANKİ güncel fiyatı sabitle —
         # önceki bir kilitten kalmış değeri değil.
         w.kilitli_fiyat = w.product.guncel_fiyat
+    if w.kilitli and not eski_kilitli:
+        w.kilit_ts = utc_simdi()
 
     # Hedef GERÇEKTEN değiştiyse bildirim geçmişi sıfırlanır: kullanıcı yeni
     # hedeften alarm bekliyor, eski eşikte gönderilmiş bildirimin dedup kaydı
@@ -708,6 +716,34 @@ def guncelle(db: Session, kullanici: User, izleme_id: int, **alanlar) -> Watch:
     db.refresh(w)
     fiyat_yasini_isle(db, [w.product])     # yanıt `IzlemeYaniti` (B1)
     return w
+
+
+def aldim(db: Session, kullanici: User, izleme_id: int,
+          fiyat: float | None = None) -> Watch:
+    """"Bunu aldım" (E1): izlemeyi kilitler, set toplamına ödenen fiyatla
+    girer, worker artık fiyat uyarısı üretmez.
+
+    `fiyat` verilirse ödenen fiyat odur; verilmezse `guncelle`nin kuralı
+    işler (kilitlenirken o anki güncel fiyat, zaten kilitliyken mevcut ödenen
+    fiyat kalır). Zaten kilitliyken `fiyat` ile çağrı ödenen fiyatı düzeltir,
+    alım tarihi (`kilit_ts`) yerinde kalır. Kural `guncelle`de, burada yok.
+    """
+    w = izleme_getir(db, kullanici, izleme_id)
+    if fiyat is None:
+        sabit = w.kilitli_fiyat if w.kilitli else None
+        guncel = w.product.guncel_fiyat if w.product else None
+        if sabit is None and guncel is None:
+            raise IzlemeHatasi(
+                "Ürünün güncel fiyatı bilinmiyor; ödediğin fiyatı yaz")
+        return guncelle(db, kullanici, izleme_id, kilitli=True)
+    return guncelle(db, kullanici, izleme_id, kilitli=True, kilitli_fiyat=fiyat)
+
+
+def vazgec(db: Session, kullanici: User, izleme_id: int) -> Watch:
+    """"Aldım"ı geri alır: kilit, ödenen fiyat ve alım tarihi `guncelle`nin
+    kilit açma kuralıyla silinir; hedef ve öbür ayarlar korunur. Kilitli
+    olmayan izlemede hata yok, değişiklik yok."""
+    return guncelle(db, kullanici, izleme_id, kilitli=False)
 
 
 def sil(db: Session, kullanici: User, izleme_id: int) -> None:

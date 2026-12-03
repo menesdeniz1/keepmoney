@@ -7,6 +7,8 @@
     python -m keepmoney.cli tara --set 2
     python -m keepmoney.cli duraklat 3 4
     python -m keepmoney.cli surdur 3
+    python -m keepmoney.cli aldim 3 42.500
+    python -m keepmoney.cli vazgec 3
 
 Her komut `--json` ile TEK bir JSON belgesi basar (kodlama asistanı ya da
 betik okusun diye); `--json` yoksa okunaklı Türkçe düz metin.
@@ -57,7 +59,8 @@ EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
 # Veri yazan komutlar: çalışmadan ÖNCE günün yedeği alınır (keepmoney/yedek.py).
 # Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
 YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
-                            "set-cikar", "set-sil", "tara", "duraklat", "surdur"})
+                            "set-cikar", "set-sil", "tara", "duraklat", "surdur",
+                            "aldim", "vazgec"})
 
 
 class CliHatasi(Exception):
@@ -118,10 +121,19 @@ def _fiyat_yasi(u: dict, tarihli: bool = False) -> str:
     return f" ({n} gün önceki fiyat{tarih})"
 
 
+def _alindi_metni(d: dict) -> str:
+    """"alındı: 42.500,00 TL (03.12.2026)" — kilitli izlemede; tarih yalnızca
+    `kilit_ts` biliniyorsa (E1 göçünden önce kilitlenenlerde boş)."""
+    tarih = f" ({_gun(_dt(d['kilit_ts']))})" if d.get("kilit_ts") else ""
+    return f"alındı: {tl(d['kilitli_fiyat'])}{tarih}"
+
+
 def _izleme_satiri(d: dict) -> str:
     u = d["urun"]
     ucuz = d.get("en_ucuz_kaynak")
     durum = "" if d.get("aktif", True) else "  (duraklatıldı)"
+    if d.get("kilitli"):
+        durum += f"  ({_alindi_metni(d)})"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
             f"    fiyat {tl(u['guncel_fiyat'])}{_fiyat_yasi(u)}"
             f" · hedef {tl(d['hedef_fiyat'])}"
@@ -134,9 +146,18 @@ def _dt(iso: str | None) -> datetime | None:
     return datetime.fromisoformat(iso) if iso else None
 
 
+def _kilit_ts(w: Watch) -> str | None:
+    # `semalar` henüz `kilit_ts` taşımıyor (E1'in API yarısı ayrı iş): alan
+    # şema dökümüne burada eklenir, biçim Pydantic'in JSON tarihiyle aynı.
+    return w.kilit_ts.isoformat() if w.kilit_ts else None
+
+
 def _izleme_yaniti(w: Watch) -> dict:
-    """Tek izlemenin API gösterimi (`hedef`, `duraklat`, `surdur` aynı alanlar)."""
-    return _sema(semalar.IzlemeYaniti, w)
+    """Tek izlemenin API gösterimi (`hedef`, `duraklat`, `surdur` aynı alanlar)
+    + `kilit_ts`."""
+    d = _sema(semalar.IzlemeYaniti, w)
+    d["kilit_ts"] = _kilit_ts(w)
+    return d
 
 
 def _izleme_ozeti(w: Watch) -> dict:
@@ -169,6 +190,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "son_bildirim_ts": w.son_bildirim_ts,
         "urun": urun_svc.detay(db, w.product),
     })
+    veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]
     satirlar = [
         f"#{veri['id']}  {u['ad']}",
@@ -180,8 +202,10 @@ def k_detay(db: Session, a) -> tuple[object, str]:
          f"{veri['yeniden_kur_gun'] if veri['yeniden_kur_gun'] is not None else '—'} gün"),
         (f"Aktif: {'evet' if veri['aktif'] else 'hayır'} · "
          f"susturma bitişi: {_zaman(_dt(veri['sustur_bitis']))}"),
-        "Kaynaklar:",
     ]
+    if veri["kilitli"]:
+        satirlar.append(f"Kilit: {_alindi_metni(veri)} · fiyat uyarısı gitmez")
+    satirlar.append("Kaynaklar:")
     satirlar += [f"  - {kn['host']}: {kn['durum']} · {tl(kn['son_fiyat'])} · "
                  f"{_zaman(_dt(kn['son_kontrol']))}" for kn in u["kaynaklar"]]
     if b:
@@ -208,20 +232,45 @@ def k_ekle(db: Session, a) -> tuple[object, str]:
                   f"(hedef {tl(veri['hedef_fiyat'])}). Fiyat ilk taramada okunur.")
 
 
+def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50") -> float:
+    """Komut argümanındaki fiyat (`hedef`, `aldim`); anlaşılmazsa çıkış 1."""
+    fiyat = parse_tl(metin)
+    if fiyat is None:
+        raise CliHatasi(f"Fiyat anlaşılamadı: {metin!r} (örnek: {ornek})")
+    return fiyat
+
+
 def k_hedef(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
     if a.fiyat.strip().lower() == "yok":
         hedef = None
     else:
-        hedef = parse_tl(a.fiyat)
-        if hedef is None:
-            raise CliHatasi(f"Fiyat anlaşılamadı: {a.fiyat!r} (örnek: 45000, 45.000,50 ya da 'yok')")
+        hedef = _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da 'yok'")
     istek = semalar.IzlemeGuncelleIstegi(hedef_fiyat=hedef)
     w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
     veri = _izleme_yaniti(w)
     return veri, (f"#{veri['id']} hedef: {tl(veri['hedef_fiyat'])}"
                   if veri["hedef_fiyat"] is not None
                   else f"#{veri['id']} hedef temizlendi.")
+
+
+def k_aldim(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    fiyat = _fiyat_coz(a.fiyat) if a.fiyat is not None else None
+    w = izleme_svc.aldim(db, k, a.izleme_id, fiyat)
+    veri = _izleme_yaniti(w)
+    return veri, "\n".join([
+        f"#{veri['id']} {veri['urun']['ad']}: {_alindi_metni(veri)}",
+        ("Not: bu izlemeye artık fiyat uyarısı gitmez; set toplamına ödenen "
+         f"fiyatla girer. Geri almak için: vazgec {veri['id']}")])
+
+
+def k_vazgec(db: Session, a) -> tuple[object, str]:
+    k = _kullanici(db, a.eposta)
+    w = izleme_svc.vazgec(db, k, a.izleme_id)
+    veri = _izleme_yaniti(w)
+    return veri, (f"#{veri['id']} {veri['urun']['ad']}: alındı işareti "
+                  f"kaldırıldı (hedef {tl(veri['hedef_fiyat'])}).")
 
 
 def _aktiflik_ayarla(db: Session, a, aktif: bool) -> list[dict]:
@@ -654,6 +703,13 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
     sp = ekle("surdur", k_surdur, "duraklatılmış izlemeleri sürdür")
     sp.add_argument("izleme_idler", type=int, nargs="+", metavar="IZLEME_ID")
+    sp = ekle("aldim", k_aldim, "'aldım' işaretle: fiyat uyarısı durur, set "
+              "toplamına ödenen fiyatla girer (fiyat verilmezse güncel fiyat)")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("fiyat", nargs="?", metavar="FIYAT")
+    sp = ekle("vazgec", k_vazgec, "'aldım' işaretini kaldır (hedef ve ayarlar "
+              "kalır)")
+    sp.add_argument("izleme_id", type=int)
     sp = ekle("sil", k_sil, "takipten çıkar")
     sp.add_argument("izleme_id", type=int)
     sp.add_argument("--evet", action="store_true", help="onay sorma")

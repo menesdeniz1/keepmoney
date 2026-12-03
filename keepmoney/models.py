@@ -384,6 +384,10 @@ class Watch(Base):
     # hesabında bu değer kullanılır, tarama sonucu üzerine yazmaz.
     kilitli = Column(Boolean, default=False)
     kilitli_fiyat = Column(Para, nullable=True)
+    # Kilitlendiği ("aldım" dendiği) an. Kural `servisler/izleme.guncelle`de:
+    # kilitlenirken yazılır, kilit açılınca silinir, yeniden kilitlemede
+    # değişmez. Bu sütundan önce kilitlenmiş izlemelerde boş (bilinmiyor).
+    kilit_ts = Column(DateTime, nullable=True)
 
     sustur_bitis = Column(DateTime, nullable=True)
     son_bildirim_ts = Column(DateTime, nullable=True)
