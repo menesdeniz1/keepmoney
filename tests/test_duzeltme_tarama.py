@@ -199,6 +199,66 @@ def test_acil_yeniden_kur_gun_sifir_degilse_uc_saat_freniyle_gider(db):
     assert "ACİL" in db.query(Alert).one().baslik
 
 
+def _acil_basliklari(db):
+    return ["ACİL" in a.baslik for a in db.query(Alert).order_by(Alert.id)]
+
+
+def test_hic_iken_hedef_sonrasi_acil_esigine_inince_acil_bir_kez_gider(db):
+    """`yeniden_kur_gun=0`: ACİL eşiği ayrı ve bilerek konmuş; ilk geçişi
+    önceki HEDEF'ten ayrı bir olay (hedef 1000, acil 750, 900'de HEDEF,
+    700'de ACİL)."""
+    _, p, s, w, t = kur(db, fiyat="900", hedef=1000)
+    w.acil_fiyat = 750
+    w.yeniden_kur_gun = 0
+    db.commit()
+
+    t.urun_tara(p)
+    assert _acil_basliklari(db) == [False]            # yalnız HEDEF
+
+    t.cekici.sayfalar[s.url] = urun_sayfasi("700")
+    t.urun_tara(p)
+
+    assert _turler(db) == ["HEDEF", "HEDEF"]
+    assert _acil_basliklari(db) == [False, True]
+
+
+def test_hic_iken_acil_bir_kez_gittiyse_sonraki_turlarda_tekrar_gitmez(db):
+    _, p, s, w, t = kur(db, fiyat="900", hedef=1000)
+    w.acil_fiyat = 750
+    w.yeniden_kur_gun = 0
+    db.commit()
+    t.urun_tara(p)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("700")
+    t.urun_tara(p)
+    assert _acil_basliklari(db) == [False, True]
+
+    # 3 saat sonra, aynı fiyatta ve ek düşüşle (%3'ten fazla) hâlâ yok
+    for fiyat in ("700", "650", "600"):
+        w.son_bildirim_ts = utc_simdi() - timedelta(hours=5)
+        db.commit()
+        t.cekici.sayfalar[s.url] = urun_sayfasi(fiyat)
+        t.urun_tara(p)
+        t.urun_tara(p)
+
+    assert _acil_basliklari(db) == [False, True]
+
+
+def test_hic_iken_acil_karari_etkin_fiyatla_karsilastirilir(db):
+    """`son_bildirim_fiyat` ham yazılır: ham 660 + ek maliyet 100 = etkin 760
+    acil eşiğinin (750) ÜSTÜNDE, yani önceki bildirim ACİL düzeyinde değil."""
+    _, p, _s, w, t = kur(db, fiyat="640", hedef=1000)
+    w.acil_fiyat = 750
+    w.ek_maliyet = 100
+    w.yeniden_kur_gun = 0
+    w.son_bildirim_ts = utc_simdi() - timedelta(hours=1)
+    w.son_bildirim_fiyat = 660
+    db.commit()
+
+    t.urun_tara(p)
+
+    assert _acil_basliklari(db) == [True]
+
+
 # ── 4. Tur sırasında silinen ürün turu düşürüyordu ───────────────
 
 def _uc_urunlu_tur(db, motor):

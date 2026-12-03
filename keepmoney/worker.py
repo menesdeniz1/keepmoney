@@ -1077,14 +1077,26 @@ class Tarayici:
 
         BACKLOG E4: normal (HEDEF/YÜZDE) bekleme artık `w.yeniden_kur_gun`e
         (gün) göre — kullanıcı hiç seçmediyse `YENIDEN_KUR_VARSAYILAN_GUN`.
-        `0` ("hiç") MUTLAK dur demektir: bir kez bildirildikten sonra bir
-        daha ASLA — ek düşüş istisnası ve ACİL de dahil, kullanıcı açıkça
-        "rahatsız etme" dedi.
+        `0` ("hiç") HEDEF/YUZDE için MUTLAK dur demektir: bir kez bildirildikten
+        sonra bir daha ASLA — ek düşüş istisnası dahil, kullanıcı açıkça
+        "rahatsız etme" dedi. ACİL eşiği ayrıca ve bilerek konmuş ikinci bir
+        eşiktir: "hiç" iken ACİL, önceki bildirim ACİL düzeyinde DEĞİLSE (ör.
+        900'de HEDEF, sonra 700'de ACİL) BİR kez gider; ACİL düzeyinde bir
+        bildirimden sonra bir daha gitmez (3 saatlik tekrar ve ek düşüş
+        istisnası yok).
         """
         if w.son_bildirim_ts is None:
             return True
         if w.yeniden_kur_gun == 0:
-            return False                  # ACİL dahil: "bir daha rahatsız etme"
+            if not acil:
+                return False
+            # `son_bildirim_fiyat` HAM yazılır; ACİL kararı ETKİN fiyatla
+            # (`ek_maliyetle`) verilir — aynı terimle karşılaştırılır.
+            onceki_acil = bool(
+                w.son_bildirim_fiyat and w.acil_fiyat
+                and ek_maliyetle(w.son_bildirim_fiyat, w.ek_maliyet)
+                <= w.acil_fiyat)
+            return not onceki_acil
         gecen = simdi - w.son_bildirim_ts
         if acil:
             # ACİL freni kullanıcıya HENÜZ ULAŞMAMIŞ bildirimi saymaz: gece
