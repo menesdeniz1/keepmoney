@@ -418,6 +418,14 @@ gösteriyor. Ürünün pratik cevabı zaten var. Bu bir *merak*, blokaj değil.
 > sepet fiyatı (`finalPrice`, 2.543,80) okunmaz — kutuda hangisinin
 > göründüğü kaydedilen sayfadan kanıtlanamadı. Kategori sayfası
 > ("Soğutucu & Fan") eşleşmez, fiyat okunmaz.
+> İsteğe bağlı `gomulu_fiyat.tukendi` ({alan: değer}): ana ürün nesnesi
+> (yol eşleşmesini geçmiş olan) tükendi diyorsa gömülü fiyat OKUNMAZ ve
+> ürün `stok_yok` sayılır — sayfada metin sinyali olmasa da. n11'de
+> `outOfStock: true` YA DA `availableToBuy: false`; 2 gerçek (stokta)
+> sayfada `outOfStock: false`, `availableToBuy: true`, `stock: 43`
+> ölçüldü. Tükenmiş gerçek n11 sayfası henüz YOK. Bozuk girdi
+> (dengesiz `[` taşıyan URL, aşırı derin iç içe betik/JSON-LD) okumayı
+> çökertmez: kanıt/blok yok sayılır.
 
 `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon`, `sinerji` — kural
 dosyaları var ama **hiç gerçek linkle sınanmadı**. Seçiciler tracker'dan
@@ -443,10 +451,16 @@ dokunma.
 > `static.hepsiburada.net/security/HBBlockandCaptcha.html` iframe'i.
 > **Bu duvar hiçbir engel imzasına uymuyor ve "fiyat-yok" sınıflanıyor**
 > — yani throttle cezası ve "bot duvarı" teşhisi devreye girmiyor.
-> **Uygulandı:** `ayikla.ENGEL_YAPISAL`'a `"hbblockandcaptcha"`; 10/10
-> sayfa artık `engelli` (host cezası, "bot duvarı" teşhisi). Korpusta başka
-> hiçbir sayfanın sınıfı değişmedi. Örnek:
+> **Uygulandı:** yapısal güçlü imza `ayikla.ENGEL_IFRAME`
+> (`_iframe_duvari_mi`): `src`'sinde `hbblockandcaptcha` taşıyan bir
+> iframe VAR **ve** sayfanın görünür metni (betik/stil hariç) 500
+> karakterden kısa. 10/10 sayfa `engelli` (host cezası, "bot duvarı"
+> teşhisi). Korpusta başka hiçbir sayfanın sınıfı değişmedi. Örnek:
 > `tests/sayfalar/hepsiburada_bot_duvari.html`.
+> Neden ham alt dize değil: adı bir betikte anan sağlam ürün sayfası
+> fiyatı okunsa da `engelli` olurdu. Neden zayıf imza (`g-recaptcha`
+> yolu) değil: zayıf iz `cekici._engel_goruldu`'da sayılmaz, duvara
+> karşı Playwright'a tırmanılırdı (M2/S1: duvarda dur).
 
 ---
 

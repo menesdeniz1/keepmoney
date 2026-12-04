@@ -23,3 +23,9 @@ gomulu_fiyat:
   yol: "product"
   url: "skuUrl"
   fiyat: "displayPrice"
+  # Ana ürün nesnesinin kendi stok beyanı. Gerçek 2 sayfada (stokta)
+  # `outOfStock: false`, `availableToBuy: true`, `stock: 43`. Herhangi biri
+  # tükendi diyorsa gömülü fiyat OKUNMAZ ve ürün "stokta yok" sayılır.
+  tukendi:
+    outOfStock: true
+    availableToBuy: false

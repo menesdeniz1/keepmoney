@@ -194,3 +194,127 @@ def test_n11_fiyat_kutusu_doluysa_secici_kazanir():
         '<div class="newPrice"><ins></ins></div>',
         '<div class="newPrice"><ins>2.799,00 TL</ins></div>')
     assert ayikla.fiyat_ayikla(html, N11) == (2799.0, "secici")
+
+
+# ── Sağlamlık: bozuk girdi okumayı çökertmez ──────────────────────────────
+
+def test_n11_kanonikte_dengesiz_koseli_parantez_fiyatsiz_doner():
+    """`urlparse` dengesiz `[` için ValueError ("Invalid IPv6 URL") atar;
+    kanıt yok sayılır, fiyat okunmaz, istisna sızmaz."""
+    html = _oku("n11_gomulu_fiyat.html").replace(
+        'href="https://www.n11.com/urun/', 'href="http://[bozuk/urun/')
+    assert ayikla.fiyat_ayikla(html, N11) == (None, "yok")
+    assert ayikla.cikar(html, N11).fiyat is None
+
+
+def test_n11_gomulu_urlde_dengesiz_koseli_parantez_fiyatsiz_doner():
+    html = _oku("n11_gomulu_fiyat.html").replace(
+        '"skuUrl": "/urun/', '"skuUrl": "http://[bozuk/urun/')
+    assert ayikla.fiyat_ayikla(html, N11) == (None, "yok")
+    assert ayikla.cikar(html, N11).fiyat is None
+
+
+DERIN = "[" * 200_000
+
+
+def test_n11_asiri_derin_gomulu_betik_fiyatsiz_doner():
+    html = _oku("n11_gomulu_fiyat.html").replace(
+        '<script>window.model = {"product"',
+        '<script>window.model = {"a": ' + DERIN + '</script>'
+        '<script>window.yok = {"product"')
+    assert ayikla.fiyat_ayikla(html, N11) == (None, "yok")
+    assert ayikla.cikar(html, N11).fiyat is None
+
+
+def _ld_sayfa(blok: str) -> str:
+    return ('<html><head><script type="application/ld+json">' + blok
+            + '</script></head><body><p>Ürün</p></body></html>')
+
+
+LD_URUN = ('{"@type": "Product", "name": "X", "offers": {"@type": "Offer",'
+           ' "price": "1299.90", "priceCurrency": "TRY"}}')
+
+
+def test_asiri_derin_json_ld_blogu_duser():
+    """`json.loads` yolu: RecursionError yakalanır, blok düşer."""
+    html = _ld_sayfa('{"a": ' + DERIN)
+    assert ayikla.fiyat_ayikla(html) == (None, "yok")
+    assert ayikla.cikar(html).fiyat is None
+
+
+def test_ardisik_degerlerde_asiri_derin_deger_duser_oncekiler_kalir():
+    """`_ld_ardisik_degerler` yolu (bozuk blok → değer değer çözme): derin
+    değer düşer, ondan önce çözülen ürün kalır."""
+    assert len(ayikla._ld_ardisik_degerler(LD_URUN + ";" + DERIN)) == 1
+    html = _ld_sayfa(LD_URUN + ";" + '{"a": ' + DERIN)
+    assert ayikla.fiyat_ayikla(html) == (1299.9, "json-ld")
+
+
+# ── n11: ana ürün nesnesinin kendi stok beyanı ────────────────────────────
+
+def _n11_beyanli(beyan: str, baska_urun: bool = False) -> str:
+    html = _oku("n11_gomulu_fiyat.html")
+    if baska_urun:
+        html = html.replace('"skuUrl": "/urun/', '"skuUrl": "/urun/baska-urun-')
+    return html.replace('"displayPriceNumber": 2765,',
+                        '"displayPriceNumber": 2765, ' + beyan + ",")
+
+
+@pytest.mark.parametrize("beyan", [
+    '"outOfStock": true, "availableToBuy": true',
+    '"outOfStock": false, "availableToBuy": false',
+])
+def test_n11_tukenmis_nesne_fiyat_okunmaz_stok_yok(beyan):
+    """Sayfada metin sinyali YOK; nesnenin kendi beyanı yeter."""
+    html = _n11_beyanli(beyan)
+    c = ayikla.cikar(html, N11)
+    assert c.fiyat is None and c.stok_yok and not c.teklif_yok
+    assert ayikla.stok_yok_mu(html, N11)
+
+
+def test_n11_stoktaki_nesne_etkilenmez():
+    """Gerçek sayfalardaki değerler: `outOfStock: false`,
+    `availableToBuy: true`, `stock: 43`."""
+    html = _n11_beyanli('"outOfStock": false, "availableToBuy": true, "stock": 43')
+    c = ayikla.cikar(html, N11)
+    assert (c.fiyat, c.guven, c.stok_yok) == (2765.0, "meta", False)
+
+
+def test_n11_tukendi_kuralda_tanimsizsa_davranis_degismez():
+    kural = {**N11, "gomulu_fiyat": {
+        k: v for k, v in N11["gomulu_fiyat"].items() if k != "tukendi"}}
+    html = _n11_beyanli('"outOfStock": true, "availableToBuy": false')
+    c = ayikla.cikar(html, kural)
+    assert (c.fiyat, c.guven, c.stok_yok) == (2765.0, "meta", False)
+
+
+def test_n11_baska_urunun_tukendi_beyani_stok_yok_saymaz():
+    """Yol eşleşmesini geçemeyen nesnenin beyanı ana ürüne ait değildir."""
+    html = _n11_beyanli('"outOfStock": true', baska_urun=True)
+    c = ayikla.cikar(html, N11)
+    assert c.fiyat is None and not c.stok_yok
+
+
+# ── Hepsiburada: imza yapısal (iframe + içeriksiz sayfa) ──────────────────
+
+def test_hb_imzasini_betikte_anan_fiyatli_sayfa_engelli_degil():
+    html = ('<html><head><title>X Fiyatı</title>'
+            '<script type="application/ld+json">' + LD_URUN + '</script>'
+            '<script>var duvar = "https://static.hepsiburada.net/security/'
+            'HBBlockandCaptcha.html";</script></head>'
+            '<body><h1>X</h1></body></html>')
+    assert not ayikla.guclu_engel_mi(html)
+    c = ayikla.cikar(html)
+    assert not c.engelli and (c.fiyat, c.guven) == (1299.9, "json-ld")
+
+
+def test_hb_iframe_olsa_da_icerikli_sayfa_guclu_engel_degil():
+    html = ('<html><head><title>X</title></head><body>'
+            '<iframe src="https://static.hepsiburada.net/security/'
+            'HBBlockandCaptcha.html"></iframe>'
+            '<p>' + "Ürün açıklaması uzun metin. " * 40 + '</p></body></html>')
+    assert not ayikla.guclu_engel_mi(html)
+
+
+def test_hb_gercek_duvar_ornegi_hala_guclu_engel():
+    assert ayikla.guclu_engel_mi(_oku("hepsiburada_bot_duvari.html"))
