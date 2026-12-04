@@ -181,9 +181,11 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > - **V1 bitti** (`v1-cok-kaynakli-gecmis` dalı, MIMARI K82): günlük seri
 >   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
 >   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
->   yaratmaz. Tek kaynaklı üründe sonuç aynı. Açık: izleme kıvılcımı
->   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) okumaları kaynak
->   kimliği olmadan kurduğu için eski davranışta.
+>   yaratmaz. Tek kaynaklı üründe sonuç aynı. İzleme kıvılcımı
+>   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) da aynı kurala
+>   bağlandı (V1b, `v1b-kivilcim-set-gecmisi` dalı): üç yüz aynı gün için
+>   aynı değeri verir, sorgu sayıları değişmedi. Worker'ın satır dönüşümü
+>   henüz `analiz.okuma_satiri`'ya bağlı değil (aynı kural, ayrı kopya).
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
 >   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
 >   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca

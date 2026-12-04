@@ -199,6 +199,33 @@ def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
     }
 
 
+def okuma_satiri(ts: datetime, fiyat: float | None, source_id: int | None,
+                 stokta_var: bool) -> Okuma | None:
+    """`price_readings` satırından analiz girdisi (K82) — servislerin tek
+    dönüşümü. Fiyatlı satır fiyatıyla, stokta-yok satırı `fiyat=None` ile
+    (taşımayı keser) gelir; ikisi de değilse (fiyatsız, stokta) None."""
+    if fiyat:
+        return Okuma(ts=ts, fiyat=fiyat, source_id=source_id)
+    if not stokta_var:
+        return Okuma(ts=ts, fiyat=None, source_id=source_id)
+    return None
+
+
+def pencere_gunluk_minimumlari(okumalar: list[Okuma],
+                               sinir: datetime) -> dict[date, float]:
+    """`sinir`den (naive UTC) bu yana `gunluk_minimumlar` — kıvılcım ve set
+    geçmişi gibi pencereli seriler için.
+
+    `okumalar` `sinir`in gününden önceki Türkiye gününü de içermeli: K82
+    taşıması pencerenin ilk gününe oradan gelir. O gün ve öncesi sonuçta
+    yer almaz; `sinir`in kendi gününde `sinir`den eski okumalar sayılmaz
+    (pencere ilk gün yarımsa yarım kalır, eski davranış). Tek kaynakta
+    sonuç, yalnızca `ts >= sinir` okumalarının `gunluk_minimumlar`'ıdır."""
+    ilk_gun = tr_gun(sinir)
+    secili = [o for o in okumalar if o.ts >= sinir or tr_gun(o.ts) < ilk_gun]
+    return {g: v for g, v in gunluk_minimumlar(secili).items() if g >= ilk_gun}
+
+
 def medyan_farki_yuzde(fiyat: float | None, medyan: float | None) -> float | None:
     """Güncel fiyatın medyana göre yüzde farkı ("medyana göre ↓%10,0").
 

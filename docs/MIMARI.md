@@ -1627,9 +1627,16 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 - Şema değişmedi: `price_readings.source_id` ve `stokta_var` zaten vardı.
   Worker'ın sınırlı geçmişi (`_okuma_gecmisi`) pencere dışını artık
   (gün, kaynak) başına tek satıra indirir; sonuç tam geçmişle yine aynı.
-- Tek kaynaklı üründe (ve `source_id` doldurmayan çağıranlarda: izleme
-  kıvılcımı, set geçmişi) sonuç önceki tanımla aynıdır: taşınacak başka
-  kaynak yok.
+- Tek kaynaklı üründe (ve `source_id` doldurmayan çağıranlarda) sonuç
+  önceki tanımla aynıdır: taşınacak başka kaynak yok.
+- Kuralı dört yüz kullanır: detay grafiği ve bağlam (`urun.okumalar`),
+  worker (`_okuma_gecmisi`), izleme kıvılcımı (`izleme.kivilcimlar`) ve set
+  geçmişi (`setler.gecmis`) (V1b). Servislerdeki satır → okuma dönüşümü tek
+  yerde: `analiz.okuma_satiri`. Pencereli iki seri (kıvılcım, set) sorguyu
+  bir Türkiye günü önceden başlatır ve `analiz.pencere_gunluk_minimumlari`
+  ile kurar: ilk günün taşıması pencere dışındaki dünden gelir, o gün
+  çıktıda yoktur. Worker `worker.py`'deki kendi dönüşümünü koruyor (aynı
+  kural; yardımcıya bağlanması ayrı iş).
 
 **Neden:**
 
@@ -1658,7 +1665,11 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   bu yüzden kart fiyatının altında kalabilir.
 - Mağaza başına çizgiler (`kaynak_serileri`) değişmedi; taşıma yalnızca
   birleşik seride.
-- `servisler/izleme.py::kivilcimlar` ve `servisler/setler.py::gecmis`
-  okumaları kaynak kimliği olmadan kurduğu için eski davranıştadır
-  (DEVIR §4).
-- Testler: `tests/test_v1_cok_kaynakli_gecmis.py`.
+- Çok kaynaklı üründe kıvılcım, set geçmişi ve detay grafiği aynı gün
+  için aynı değeri verir. Kıvılcımın ilk günü (sınır "şu andan N gün
+  önce", gün başına yuvarlanmaz) yarım kalabilir; bu eski davranış.
+- Sorgu sayıları değişmedi: kaynak kimliği ve stok bilgisi mevcut JOIN'e
+  sütun olarak eklendi (kıvılcım 1 sorgu + kimlik; set geçmişi ölçüldü, 6
+  SELECT).
+- Testler: `tests/test_v1_cok_kaynakli_gecmis.py`,
+  `tests/test_v1b_kivilcim_set_gecmisi.py`.
