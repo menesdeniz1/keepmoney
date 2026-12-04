@@ -65,6 +65,10 @@ export function urunOzet(ek: Partial<UrunOzet> = {}): UrunOzet {
     fiyat_eski: false,
     fiyat_durumu: null,
     fiyat_durumu_metni: null,
+    medyan_farki_yuzde: null,
+    yuzde_uyarisi_kullanilabilir: false,
+    yuzde_uyarisi_kalan_gun: null,
+    firsat_icin_kalan_gun: null,
     ...ek,
   }
 }
@@ -128,6 +132,7 @@ export function kaynak(ek: Partial<Kaynak> = {}): Kaynak {
     ikinci_fiyat: null,
     ikinci_fark_yuzde: null,
     tek_satici_notu: false,
+    tek_satici_belirgin_ucuz: false,
     guven: null,
     guven_metni: null,
     guven_zayif: false,
@@ -147,7 +152,7 @@ export function kaynakOnerisi(ek: Partial<KaynakOnerisi> = {}): KaynakOnerisi {
 }
 
 export function fiyatNoktasi(ek: Partial<FiyatNoktasi> = {}): FiyatNoktasi {
-  return { gun: '2026-01-01', fiyat: null, stokta: true, ...ek }
+  return { gun: '2026-01-01', fiyat: null, stokta: true, medyan_farki_yuzde: null, ...ek }
 }
 
 export function kaynakSerisi(ek: Partial<KaynakSerisi> = {}): KaynakSerisi {

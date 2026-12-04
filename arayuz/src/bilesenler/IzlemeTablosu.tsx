@@ -101,10 +101,8 @@ export default function IzlemeTablosu({
             const { urun } = izleme
             const durum = hedefRozeti(izleme)
             const ekSatiri = ekMaliyetSatiri(izleme)
-            const medyanFarki =
-              urun.medyan90 != null && urun.guncel_fiyat != null
-                ? ((urun.guncel_fiyat - urun.medyan90) / urun.medyan90) * 100
-                : null
+            // T4 — hesap sunucuda (`medyan_farki_yuzde`).
+            const medyanFarki = urun.medyan_farki_yuzde
             const kivilcimVerisi = kivilcimlar?.[String(izleme.id)]
             return (
               <tr key={izleme.id} className="hover:bg-slate-50 dark:hover:bg-slate-900">

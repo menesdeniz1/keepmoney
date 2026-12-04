@@ -98,10 +98,8 @@ function FirsatSatiri({
   kivilcimVerisi: number[] | undefined
 }) {
   const { urun } = izleme
-  const medyanFarki =
-    urun.medyan90 != null && urun.guncel_fiyat != null
-      ? ((urun.guncel_fiyat - urun.medyan90) / urun.medyan90) * 100
-      : null
+  // T4 — hesap sunucuda (`medyan_farki_yuzde`).
+  const medyanFarki = urun.medyan_farki_yuzde
 
   return (
     <Link

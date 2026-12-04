@@ -14,11 +14,11 @@ describe('anahtar', () => {
 describe('birlesikVeri', () => {
   const seriler: KaynakSerisi[] = [
     { kaynak_id: 1, host: 'a.com', noktalar: [
-      { gun: '2026-01-01', fiyat: 1000, stokta: true },
-      { gun: '2026-01-02', fiyat: 950, stokta: true },
+      { gun: '2026-01-01', fiyat: 1000, stokta: true, medyan_farki_yuzde: null },
+      { gun: '2026-01-02', fiyat: 950, stokta: true, medyan_farki_yuzde: null },
     ] },
     { kaynak_id: 2, host: 'b.com', noktalar: [
-      { gun: '2026-01-02', fiyat: 1200, stokta: true },
+      { gun: '2026-01-02', fiyat: 1200, stokta: true, medyan_farki_yuzde: null },
     ] },
   ]
 
@@ -40,7 +40,7 @@ describe('birlesikVeri', () => {
   it('BACKLOG B4: stok-yok noktası (fiyat null) sütuna null olarak yazılır', () => {
     const stokYokluSeriler: KaynakSerisi[] = [
       { kaynak_id: 1, host: 'a.com', noktalar: [
-        { gun: '2026-01-01', fiyat: null, stokta: false },
+        { gun: '2026-01-01', fiyat: null, stokta: false, medyan_farki_yuzde: null },
       ] },
     ]
     expect(birlesikVeri(stokYokluSeriler)).toEqual([
@@ -52,12 +52,12 @@ describe('birlesikVeri', () => {
 describe('gorunurFiyatAraligi', () => {
   const seriler: KaynakSerisi[] = [
     { kaynak_id: 1, host: 'ucuz.com', noktalar: [
-      { gun: '2026-01-01', fiyat: 800, stokta: true },
-      { gun: '2026-01-02', fiyat: 850, stokta: true },
+      { gun: '2026-01-01', fiyat: 800, stokta: true, medyan_farki_yuzde: null },
+      { gun: '2026-01-02', fiyat: 850, stokta: true, medyan_farki_yuzde: null },
     ] },
     { kaynak_id: 2, host: 'pahali.com', noktalar: [
-      { gun: '2026-01-01', fiyat: 2000, stokta: true },
-      { gun: '2026-01-02', fiyat: 2100, stokta: true },
+      { gun: '2026-01-01', fiyat: 2000, stokta: true, medyan_farki_yuzde: null },
+      { gun: '2026-01-02', fiyat: 2100, stokta: true, medyan_farki_yuzde: null },
     ] },
   ]
 
@@ -80,8 +80,8 @@ describe('gorunurFiyatAraligi', () => {
   it('BACKLOG B4: stok-yok noktalarının null fiyatı aralık hesabını bozmaz', () => {
     const stokYokluSeriler: KaynakSerisi[] = [
       { kaynak_id: 1, host: 'a.com', noktalar: [
-        { gun: '2026-01-01', fiyat: 800, stokta: true },
-        { gun: '2026-01-02', fiyat: null, stokta: false },
+        { gun: '2026-01-01', fiyat: 800, stokta: true, medyan_farki_yuzde: null },
+        { gun: '2026-01-02', fiyat: null, stokta: false, medyan_farki_yuzde: null },
       ] },
     ]
     // Mutasyon süzgeci olmasa `Math.min(800, null)` `null`ı 0'a çevirip

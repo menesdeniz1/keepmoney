@@ -21,24 +21,27 @@ describe('firsatlarBosDurumu', () => {
     expect(firsatlarBosDurumu([], [])).toEqual({ tur: 'hic_urun_yok' })
   })
 
-  it("ürün var ama HİÇBİRİNİN sinyali yoksa 'gecmis_yetersiz', gerçek gün sayısından kalan hesaplanır", () => {
+  // T4 — eşik sunucuda: ürün başına `firsat_icin_kalan_gun`.
+  it("ürün var ama HİÇBİRİNİN sinyali yoksa 'gecmis_yetersiz', en ilerideki ürünün kalanı", () => {
     const izlemeler = [
-      izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: 2 }) }),
-      izleme({ urun: urun({ id: 2, ad: 'B', sinyal: null, gecmis_gun: 4 }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: 2, firsat_icin_kalan_gun: 5 }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', sinyal: null, gecmis_gun: 4, firsat_icin_kalan_gun: 3 }) }),
     ]
-    expect(firsatlarBosDurumu(izlemeler, [], 7)).toEqual({
+    expect(firsatlarBosDurumu(izlemeler, [])).toEqual({
       tur: 'gecmis_yetersiz',
       urunSayisi: 2,
-      kalanGun: 3, // 7 - en ilerideki (4)
+      kalanGun: 3,
     })
   })
 
-  it("gecmis_gun hiç yazılmamışsa (null) 0 gün birikmiş sayılır, kalanGun eşiğin tamamı", () => {
-    const izlemeler = [izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: null }) })]
-    expect(firsatlarBosDurumu(izlemeler, [], 7)).toEqual({
+  it('kalan gün gecmis_gun\'dan yeniden hesaplanmaz; alan yoksa (null) kalan yazılmaz', () => {
+    const izlemeler = [
+      izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: 2, firsat_icin_kalan_gun: null }) }),
+    ]
+    expect(firsatlarBosDurumu(izlemeler, [])).toEqual({
       tur: 'gecmis_yetersiz',
       urunSayisi: 1,
-      kalanGun: 7,
+      kalanGun: 0,
     })
   })
 
@@ -47,14 +50,15 @@ describe('firsatlarBosDurumu', () => {
       izleme({ urun: urun({ id: 1, ad: 'A', sinyal: 'pahali' }) }),
       izleme({ urun: urun({ id: 2, ad: 'B', sinyal: null }) }), // hâlâ biriktiriyor, önemsiz
     ]
-    expect(firsatlarBosDurumu(izlemeler, [], 7)).toEqual({ tur: 'iyi_fiyat_yok' })
+    expect(firsatlarBosDurumu(izlemeler, [])).toEqual({ tur: 'iyi_fiyat_yok' })
   })
 
-  it('kalanGun asla negatif olmaz', () => {
+  it('eşiğe ulaşmış ürün varsa kalanGun 0', () => {
     const izlemeler = [
-      izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: 100 }) }),
+      izleme({ urun: urun({ id: 1, ad: 'A', sinyal: null, gecmis_gun: 100, firsat_icin_kalan_gun: 0 }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', sinyal: null, gecmis_gun: 1, firsat_icin_kalan_gun: 6 }) }),
     ]
-    const durum = firsatlarBosDurumu(izlemeler, [], 7)
-    expect(durum).toEqual({ tur: 'gecmis_yetersiz', urunSayisi: 1, kalanGun: 0 })
+    const durum = firsatlarBosDurumu(izlemeler, [])
+    expect(durum).toEqual({ tur: 'gecmis_yetersiz', urunSayisi: 2, kalanGun: 0 })
   })
 })

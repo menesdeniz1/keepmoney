@@ -109,6 +109,9 @@ export interface Kaynak {
   ikinci_fark_yuzde: number | null
   /** Fark %10'u aşıyor: fiyat tek satıcıya bağlı (kural sunucuda). */
   tek_satici_notu: boolean
+  /** T4 — 2. fiyat en ucuzun 1,5 katından fazla: "tek satıcı belirgin ucuz"
+   *  (kural sunucuda, bot kartıyla aynı). Doğruyken %10 notu ayrıca yazılmaz. */
+  tek_satici_belirgin_ucuz: boolean
   // ── F7 — kural sağlığı. Kurallar ve cümleler sunucuda; arayüz yalnızca
   // gösterir. Yalnızca işaret: okuma reddedilmez.
   /** Fiyatın okunduğu yöntem (json-ld | secici | meta | regex); kaynak
@@ -149,6 +152,9 @@ export interface FiyatNoktasi {
   // gelir); grafik çizgiyi bu noktada keser.
   fiyat: number | null
   stokta: boolean
+  /** T4 — o günün fiyatının ürünün canlı bağlamındaki medyana göre farkı
+   *  (%, sunucuda hesaplanır); bağlam/fiyat yoksa null. */
+  medyan_farki_yuzde: number | null
 }
 
 /** "Bu iyi bir fiyat mı?" — ürünün kalbi. */
@@ -210,6 +216,17 @@ export interface UrunOzet {
   /** T2 — fiyat yok ya da kullanılamıyorsa nedeni; kullanılabilirse null. */
   fiyat_durumu: FiyatDurumu | null
   fiyat_durumu_metni: string | null
+  // ── T4 — kurallar sunucuda (`servisler/urun.py::ozet_alanlarini_yaz`);
+  // arayüz yalnızca gösterir, yeniden hesaplamaz.
+  /** Güncel fiyatın 90 günlük medyana göre farkı (%, yuvarlanmamış); fiyat
+   *  ya da medyan yoksa (ya da medyan 0) null. */
+  medyan_farki_yuzde: number | null
+  /** Yüzde düşüş uyarısı için yeterli okuma günü var mı. */
+  yuzde_uyarisi_kullanilabilir: boolean
+  /** Yüzde düşüş uyarısının eşiğine kalan gün; gün sayısı bilinmiyorsa null. */
+  yuzde_uyarisi_kalan_gun: number | null
+  /** Fırsatlar listesinin varsayılan eşiğine kalan gün; null: hesaplanmadı. */
+  firsat_icin_kalan_gun: number | null
 }
 
 /** BACKLOG B2 — geçmişin kaynak bazında bölünmüş hâli. Tek kaynaklı

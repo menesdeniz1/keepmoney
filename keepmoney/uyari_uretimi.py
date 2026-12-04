@@ -185,10 +185,11 @@ class UyariUretici:
         # ("%15 düşerse haber ver"). Referans 90 GÜNLÜK MEDYAN — "en son
         # gördüğüm fiyat" referans alınırsa yükselip düşen fiyat sahte
         # uyarı üretir (E1'in model yorumunda not edilen gerekçe). Medyan
-        # az veriyle güvenilmez — `gun_sayisi >= 7` şartı DIP kuralıyla
-        # AYNI eşik.
+        # az veriyle güvenilmez — `analiz.UYARI_EN_AZ_GUN` şartı DIP kuralıyla
+        # AYNI eşik (arayüzün yüzde kilidi de bu sabitten, T4).
         yuzde_esik_asildi = bool(
-            w.dusus_yuzdesi and baglam and baglam.gun_sayisi >= 7
+            w.dusus_yuzdesi and baglam
+            and baglam.gun_sayisi >= analiz.UYARI_EN_AZ_GUN
             and baglam.medyan90 > 0
             and fiyat <= baglam.medyan90 * (1 - w.dusus_yuzdesi / 100)
         )
@@ -256,7 +257,8 @@ class UyariUretici:
         # tutulan dip kırılmış olarak durur) ve bu dalın bekleme süresi
         # yoktu: fiyat hiç değişmese de her tur yeni DIP uyarısı yazılıyordu.
         # Şema değiştirmeden fren: son 24 saatte bu izlemeye DIP gittiyse yok.
-        elif (dip_kirildi and onceki_dip and baglam and baglam.gun_sayisi >= 7
+        elif (dip_kirildi and onceki_dip and baglam
+              and baglam.gun_sayisi >= analiz.UYARI_EN_AZ_GUN
               and not self._yakin_dip_uyarisi_var(w, simdi)
               and not self._ayni_fiyat_icin_bildirildi(w, fiyat, simdi)):
             sure = baglam.en_dusuk_gun

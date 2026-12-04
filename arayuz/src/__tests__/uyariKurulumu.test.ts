@@ -14,9 +14,7 @@ import {
   ozetCumlesi,
   taslakBaslangici,
   taslaktanPatchGovdesi,
-  yuzdeKullanilabilirMi,
   yuzdeOnizlemesi,
-  YUZDE_ESIGI_GUN,
   type UyariTaslagi,
 } from '../yardimcilar/uyariKurulumu'
 
@@ -41,22 +39,6 @@ describe('yuzdeOnizlemesi', () => {
 
   it('NaN girdi null döner — hata fırlatmaz', () => {
     expect(yuzdeOnizlemesi(1000, NaN)).toBeNull()
-  })
-})
-
-describe('yuzdeKullanilabilirMi', () => {
-  it(`gecmis_gun >= ${YUZDE_ESIGI_GUN} ise kullanılabilir`, () => {
-    expect(yuzdeKullanilabilirMi(YUZDE_ESIGI_GUN)).toBe(true)
-    expect(yuzdeKullanilabilirMi(YUZDE_ESIGI_GUN + 10)).toBe(true)
-  })
-
-  it(`gecmis_gun < ${YUZDE_ESIGI_GUN} ise KULLANILAMAZ`, () => {
-    expect(yuzdeKullanilabilirMi(YUZDE_ESIGI_GUN - 1)).toBe(false)
-    expect(yuzdeKullanilabilirMi(0)).toBe(false)
-  })
-
-  it('gecmis_gun null ise kullanılamaz', () => {
-    expect(yuzdeKullanilabilirMi(null)).toBe(false)
   })
 })
 

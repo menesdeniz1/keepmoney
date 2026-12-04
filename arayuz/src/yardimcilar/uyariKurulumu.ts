@@ -15,15 +15,6 @@
 import type { Izleme } from '../api/tipler'
 import { tl } from './bicim'
 
-/**
- * `/api/firsatlar`'daki `FIRSAT_ESIGI_GUN` ile AYNI durum, FARKLI eşik:
- * worker.py'nin yüzde kuralı `baglam.gun_sayisi >= 7` şartına tabi (DIP
- * kuralıyla aynı eşik, BACKLOG E2) — hiçbir API alanında dışa açılmıyor,
- * burada elle eşleniyor. `worker.py`deki sayı değişirse burası da
- * güncellenmeli.
- */
-export const YUZDE_ESIGI_GUN = 7
-
 export const YENIDEN_KUR_SECENEKLERI: { deger: number; etiket: string }[] = [
   { deger: 3, etiket: '3 gün' },
   { deger: 7, etiket: '7 gün' },
@@ -47,11 +38,6 @@ export function yuzdeOnizlemesi(
     return null
   }
   return medyan90 * (1 - yuzde / 100)
-}
-
-/** Kabul ölçütü: "Geçmiş yetersizken yüzde seçeneği pasif". */
-export function yuzdeKullanilabilirMi(gecmisGun: number | null): boolean {
-  return gecmisGun != null && gecmisGun >= YUZDE_ESIGI_GUN
 }
 
 export interface UyariTaslagi {
@@ -170,7 +156,8 @@ export const EK_MALIYET_GECERSIZ_MESAJI =
  * yolu kutunun işaretini kaldırmak.
  *
  * YÜZDE: kutu kapalı ya da boş → null (kullanıcı açıkça temizledi). Geçmiş
- * 7 günden kısaysa (`yuzdeMumkunMu` false) kural worker'da ÇALIŞMAZ ve alan
+ * yetersizse (`yuzdeMumkunMu` false — sunucunun `yuzde_uyarisi_kullanilabilir`
+ * alanı, T4) kural worker'da ÇALIŞMAZ ve alan
  * arayüzde kilitli (kullanıcı değiştiremez): `taslak.yuzde` bu yüzden null
  * (özet/önizleme kuralı etkin göstermez) ama `kaydedilecek.yuzde` formdaki
  * KAYITLI değeri taşır. Kaydet'e `kaydedilecek` gider; aksi hâlde yeni

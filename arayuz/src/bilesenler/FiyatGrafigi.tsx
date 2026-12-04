@@ -281,7 +281,6 @@ export default function FiyatGrafigi({
           if (!nokta) return null
           const kaynakBilgisi = kaynaklar.find((k) => k.id === s.kaynak_id)
           return tooltipVerisiOlustur(nokta, {
-            medyan90: baglam?.medyan90,
             tumZamanlarDibiTarih: baglam?.tum_zamanlar_dibi_tarih,
             magaza: kaynakBilgisi ? magazaAdi(kaynakBilgisi) : s.host,
           })
@@ -291,7 +290,6 @@ export default function FiyatGrafigi({
     const nokta = veri.find((n) => n.gun === gun)
     if (!nokta) return []
     return [tooltipVerisiOlustur(nokta, {
-      medyan90: baglam?.medyan90,
       tumZamanlarDibiTarih: baglam?.tum_zamanlar_dibi_tarih,
       magaza: kaynaklar.length === 1 ? magazaAdi(kaynaklar[0]!) : null,
     })]
