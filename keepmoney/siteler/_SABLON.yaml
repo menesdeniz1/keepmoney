@@ -25,7 +25,7 @@ fiyat_secici: ".product-price"
 # tukendi_secici: ".urun-eylemleri .stok-alarmi"
 
 # Sayfa sağlam ama ürünün öne çıkan teklifi yok (amazon.com.tr: yalnızca
-# "Satın Alma Seçeneklerini Gör" düğmesi; MIMARI K84). Fiyat OKUNAMADIYSA ve
+# "Satın Alma Seçeneklerini Gör" düğmesi; MIMARI K83). Fiyat OKUNAMADIYSA ve
 # bu seçici sayfadaysa okuma "teklif-yok" sayılır: arıza değil, stokta yok
 # gibi işlenir. Fiyat okunan sayfada etkisi yoktur.
 # teklifsiz_secici: "#tum-satin-alma-secenekleri"

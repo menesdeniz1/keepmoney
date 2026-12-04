@@ -506,7 +506,7 @@ def test_ayiklayici_cokunce_coktu_satiri_yazilir_ve_basarisiz_sayilir(
 
 
 def test_saglik_ozeti_teklif_yok_basarili_sayilir(db_uretim):
-    """K84 — `teklif-yok` (sayfa sağlam, öne çıkan teklif yok) worker'da
+    """K83 — `teklif-yok` (sayfa sağlam, öne çıkan teklif yok) worker'da
     başarılı okumadır; sağlık özeti de hata saymaz."""
     db = db_uretim
     _, (a,), _ = _urun(db, "A", [_k("a.com")])

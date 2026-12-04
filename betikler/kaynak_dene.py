@@ -313,7 +313,7 @@ def _dene(cekici: HttpCekici, robots: RobotsKapisi, throttle: HostThrottle,
         # asla tutmayacak bir seçici yazmaya gönderiyoruz.
         s.sorun = "stokta yok (sayfa sağlam, ürünün fiyatı yok)"
     elif c.teklif_yok:
-        # O da ARIZA DEĞİL (MIMARI K84): ürünün öne çıkan teklifi yok,
+        # O da ARIZA DEĞİL (MIMARI K83): ürünün öne çıkan teklifi yok,
         # kendi fiyatı sayfada hiç yok. Seçici yazılacak bir şey yok.
         s.sorun = "öne çıkan teklif yok (sayfa sağlam, ürünün fiyatı sayfada yok)"
     elif c.fiyat is None:
@@ -654,7 +654,7 @@ def incele(yol: pathlib.Path, domain: str | None = None) -> int:
         print("   ÖNE ÇIKAN TEKLİF YOK — sayfa sağlam, ürünün kendi fiyatı")
         print("   sayfada yok (kural: `teklifsiz_secici`). Seçici yazma:")
         print("   sponsorlu/diğer satıcı fiyatı ürün fiyatı DEĞİLDİR. Sistem")
-        print("   bunu stokta yok gibi işliyor (MIMARI K84).")
+        print("   bunu stokta yok gibi işliyor (MIMARI K83).")
         return 1
     if c.fiyat is None:
         print("   Fiyat OKUNAMADI.")

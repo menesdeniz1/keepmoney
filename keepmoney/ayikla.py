@@ -152,7 +152,7 @@ class Cikarim:
     # Sayfa sağlam, ürün satışta görünüyor AMA öne çıkan bir teklifi (Amazon
     # buybox) yok: ürünün kendi fiyatı sayfada HİÇ yok. Yalnızca fiyat
     # okunamadıysa ve kural dosyasının `teklifsiz_secici` kanıtı sayfadaysa
-    # True (bkz. `cikar`, MIMARI K84). Fiyat okunan sayfada asla True olmaz.
+    # True (bkz. `cikar`, MIMARI K83). Fiyat okunan sayfada asla True olmaz.
     teklif_yok: bool = False
     # Toplayıcı sayfalarında pazar derinliği (bkz. pazar_ayikla).
     satici_adi: str | None = None

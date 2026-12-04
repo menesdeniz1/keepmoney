@@ -1,5 +1,5 @@
 """V5 devamı — Hepsiburada bot duvarı, Amazon "öne çıkan teklif yok"
-(MIMARI K84) ve n11'in gömülü sayfa verisi. Örnekler `tests/sayfalar/`
+(MIMARI K83) ve n11'in gömülü sayfa verisi. Örnekler `tests/sayfalar/`
 altında, gerçek sayfalardan küçültülmüş (bkz. test_v5_kayitli_sayfalar)."""
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def _kur(db, html: str, **kaynak_alanlari):
 
 
 def test_worker_teklifsiz_sayfa_stok_yok_yolundan_isler(db):
-    """K84: kaynak STOKTA_YOK, fiyat yazılmaz, hata serisi sıfırlanır,
+    """K83: kaynak STOKTA_YOK, fiyat yazılmaz, hata serisi sıfırlanır,
     KAYNAK_BOZUK/uyarı yok, host cezası yok; deneme sebebi `teklif-yok`."""
     p, s, t = _kur(db, _oku("amazon_teklifsiz.html"),
                    hata_serisi=7, bozuk_uyarildi=True)

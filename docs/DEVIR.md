@@ -181,9 +181,11 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > - **V1 bitti** (`v1-cok-kaynakli-gecmis` dalı, MIMARI K82): günlük seri
 >   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
 >   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
->   yaratmaz. Tek kaynaklı üründe sonuç aynı. Açık: izleme kıvılcımı
->   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) okumaları kaynak
->   kimliği olmadan kurduğu için eski davranışta.
+>   yaratmaz. Tek kaynaklı üründe sonuç aynı. İzleme kıvılcımı
+>   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) da aynı kurala
+>   bağlandı (V1b, `v1b-kivilcim-set-gecmisi` dalı): üç yüz aynı gün için
+>   aynı değeri verir, sorgu sayıları değişmedi. Worker'ın satır dönüşümü
+>   henüz `analiz.okuma_satiri`'ya bağlı değil (aynı kural, ayrı kopya).
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
 >   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
 >   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
@@ -213,7 +215,7 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   · ölü 4 · stokta yok 4.
 > - **V5 devamı — `v5b-engel-teklif-yok` dalı:** HB Akamai duvarı engel
 >   imzası oldu; Amazon "öne çıkan teklif yok" ayrı sebep (`teklif-yok`,
->   MIMARI K84); n11'in gömülü sayfa verisinden fiyat (kural anahtarı
+>   MIMARI K83); n11'in gömülü sayfa verisinden fiyat (kural anahtarı
 >   `gomulu_fiyat`). Aynı 71 sayfa: **okuma 22/71 — engelli 22 · teklif-yok
 >   18 · stokta yok 4 · ölü 4 · fiyat-yok 1** (n11 kategori sayfası).
 >   `cli durum` sağlık özeti `teklif-yok` denemesini başarılı sayar
@@ -365,7 +367,7 @@ yine de kaldı: yavaş sayfalara karşı doğru bir koruma ve testi var.)
 > eklenmedi (karusel/diğer satıcı fiyatı okumak yasak). Çapraz doğrulama
 > yapılamadı: korpusta fiyatı okunan tek Amazon sayfası yok.
 >
-> **Sınıflama UYGULANDI (MIMARI K84):** kural anahtarı
+> **Sınıflama UYGULANDI (MIMARI K83):** kural anahtarı
 > `teklifsiz_secici: "#buybox-see-all-buying-choices"`, `Cikarim.teklif_yok`.
 > Worker bu sayfaları stokta yok yolundan işler (kaynak `STOKTA_YOK`, fiyat
 > yazılmaz, hata serisi sıfırlanır, KAYNAK_BOZUK yok); deneme ve `tara`

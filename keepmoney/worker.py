@@ -96,7 +96,7 @@ TETIKLER = ("tur", "izleme", "set", "gunluk")
 # arızasını (fiyat-yok) teyit beklemesinden ayırmıyor. Domain sağlığı ve
 # Prometheus "reddedildi" görmeye devam eder. `coktu` `_sonucu_kaydet`ten
 # gelmez: `kaynak_oku` istisna fırlattığında `_kaynaklari_oku` yazar.
-# `teklif-yok` (MIMARI K84): öne çıkan teklifi olmayan sayfa; stok_yok yolundan
+# `teklif-yok` (MIMARI K83): öne çıkan teklifi olmayan sayfa; stok_yok yolundan
 # işlenir (kaynak STOKTA_YOK), yalnızca sebep ayırt eder.
 OKUMA_SEBEPLERI = ("ok", "stok_yok", "beklemede", "fiyat-yok", "bozuk",
                    "engelli", "robots", "hata", "sunucu-hatasi", "olu", "coktu",
@@ -656,7 +656,7 @@ class Tarayici(UyariUretici):
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host, olu=True)
 
         if c.stok_yok or c.teklif_yok:
-            # MIMARI K84 — öne çıkan teklifi olmayan sayfa (`teklif_yok`)
+            # MIMARI K83 — öne çıkan teklifi olmayan sayfa (`teklif_yok`)
             # AYNI yoldan işlenir: ayrı durum kodu yok, kaynak STOKTA_YOK
             # olur; yalnızca deneme/ürün satırı SEBEBİ ayırt eder.
             sebep = "stok_yok" if c.stok_yok else "teklif-yok"
@@ -1123,7 +1123,7 @@ class Tarayici(UyariUretici):
             durum = "teyit_bekliyor"
             gosterilen = ilk(lambda k: k["sebep"] == "beklemede")
         elif ilk(lambda k: k["sebep"] in ("stok_yok", "teklif-yok")) is not None:
-            # `teklif-yok` (K84) ürün düzeyinde de stok_yok; sebep ayırt eder.
+            # `teklif-yok` (K83) ürün düzeyinde de stok_yok; sebep ayırt eder.
             durum = "stok_yok"
             gosterilen = ilk(lambda k: k["sebep"] in ("stok_yok", "teklif-yok"))
         elif kaynaklar and all(k["sebep"] in ATLAMA_SEBEPLERI for k in kaynaklar):

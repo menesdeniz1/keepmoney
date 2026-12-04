@@ -44,7 +44,7 @@ baslik_secici: "#productTitle"
 kanonik_yol_kalibi: "/(?:dp|gp/product)/([A-Z0-9]{10})"
 kanonik_yol_bicimi: "/dp/\\1"
 
-# Öne çıkan teklif (buybox) OLMAYAN sayfanın kanıtı (V5, MIMARI K84).
+# Öne çıkan teklif (buybox) OLMAYAN sayfanın kanıtı (V5, MIMARI K83).
 # ÖLÇÜLDÜ: `hata_html/`'deki 31 Amazon sayfasının 18'inde buybox'ta yalnızca
 # bu düğme ("Satın Alma Seçeneklerini Gör") var, fiyat kutuları boş ve ürünün
 # kendi fiyatı HTML'in hiçbir yerinde yok (gömülü JSON'daki fiyatlar
