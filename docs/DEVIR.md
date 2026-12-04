@@ -168,8 +168,14 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   devam edildi (ayrıntı #89'da).
 > - **Aşama 5:** V2 bitti (#95, karar kaydı MIMARI K80: düşük kapsamada DIP
 >   ve SAHTE_INDIRIM yazılmaz; SAHTE_INDIRIM'e gün şartı ve 24 saatlik tür
->   freni). **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V1, V3,
+>   freni). **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V3,
 >   V4, V5, V6 (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
+> - **V1 bitti** (`v1-cok-kaynakli-gecmis` dalı, MIMARI K82): günlük seri
+>   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
+>   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
+>   yaratmaz. Tek kaynaklı üründe sonuç aynı. Açık: izleme kıvılcımı
+>   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) okumaları kaynak
+>   kimliği olmadan kurduğu için eski davranışta.
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
 >   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
 >   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca

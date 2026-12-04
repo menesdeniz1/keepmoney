@@ -1308,14 +1308,21 @@ class Tarayici(UyariUretici):
         "son N gündür en düşük", seyrek veride trendin son 7 günü — yalnızca GÜNLÜK MİNİMUMLARA bakıyor
         (`analiz.gunluk_minimumlar`); eski kısım veritabanında güne göre
         gruplanıp gün başına tek satır gelir. Sonuç tam geçmişle birebir aynı.
+
+        V1 (MIMARI K82): okumalar kaynak kimliği taşır ve stokta-yok satırları
+        `fiyat=None` okuma olarak gelir — `gunluk_minimumlar` o gün okunmayan
+        ucuz kaynağı bir gün taşır, stokta yok okunanı taşımaz. Eski kısım da
+        bu yüzden (gün, kaynak) başına tek satıra iner.
         """
         sinir = self._gecmis_penceresi_baslangici()
-        pencere = (self.db.query(PriceReading.ts, PriceReading.fiyat)
+        pencere = (self.db.query(PriceReading.ts, PriceReading.fiyat,
+                                 PriceReading.source_id, PriceReading.stokta_var)
                    .filter(PriceReading.product_id == product_id,
                            PriceReading.ts >= sinir)
                    .order_by(PriceReading.ts).all())
         return (self._eski_gunluk_minimumlar(product_id, sinir)
-                + [analiz.Okuma(ts=ts, fiyat=f) for ts, f in pencere if f])
+                + [analiz.Okuma(ts=ts, fiyat=f or None, source_id=s)
+                   for ts, f, s, stokta in pencere if f or not stokta])
 
     @staticmethod
     def _gecmis_penceresi_baslangici() -> datetime:
@@ -1348,25 +1355,32 @@ class Tarayici(UyariUretici):
 
     def _eski_gunluk_minimumlar(self, product_id: int,
                                 sinir: datetime) -> list[analiz.Okuma]:
-        """Pencereden eski okumalar, Türkiye günü başına (en erken zaman
-        damgası, günün en düşük fiyatı) — `gunluk_minimumlar`'ın göreceği
-        değerin aynısı. `fiyat > 0`: o süzgeç `gunluk_minimumlar`'da da var."""
+        """Pencereden eski okumalar, (Türkiye günü, kaynak) başına (en erken
+        zaman damgası, o kaynağın o günkü en düşük fiyatı) —
+        `gunluk_minimumlar`'ın göreceği değerin aynısı. `fiyat > 0`: o süzgeç
+        `gunluk_minimumlar`'da da var. O gün yalnızca stokta-yok okunan
+        kaynak `fiyat=None` satırı olarak gelir (V1, K82: taşımayı keser)."""
         gun = self._tr_gun_ifadesi()
         if gun is None:
-            satirlar = (self.db.query(PriceReading.ts, PriceReading.fiyat)
+            satirlar = (self.db.query(PriceReading.ts, PriceReading.fiyat,
+                                      PriceReading.source_id,
+                                      PriceReading.stokta_var)
                         .filter(PriceReading.product_id == product_id,
                                 PriceReading.ts < sinir)
                         .order_by(PriceReading.ts).all())
-            return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar if f]
+            return [analiz.Okuma(ts=ts, fiyat=f or None, source_id=s)
+                    for ts, f, s, stokta in satirlar if f or not stokta]
         ilk_ts = func.min(PriceReading.ts)
-        satirlar = (self.db.query(ilk_ts, func.min(PriceReading.fiyat))
+        en_dusuk = func.min(case((PriceReading.fiyat > 0, PriceReading.fiyat)))
+        satirlar = (self.db.query(ilk_ts, en_dusuk, PriceReading.source_id)
                     .filter(PriceReading.product_id == product_id,
                             PriceReading.ts < sinir,
-                            PriceReading.fiyat > 0)
-                    .group_by(gun)
+                            (PriceReading.fiyat > 0)
+                            | PriceReading.stokta_var.is_(False))
+                    .group_by(gun, PriceReading.source_id)
                     .order_by(ilk_ts)
                     .all())
-        return [analiz.Okuma(ts=ts, fiyat=f) for ts, f in satirlar]
+        return [analiz.Okuma(ts=ts, fiyat=f, source_id=s) for ts, f, s in satirlar]
 
     def _sonraki_aralik(self, urun: Product,
                         gecmis: list[analiz.Okuma] | None = None) -> int:

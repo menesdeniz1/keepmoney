@@ -396,12 +396,17 @@ def okumalar(db: Session, urun_id: int) -> list[analiz.Okuma]:
     # `source_id` de çekilir (BACKLOG B2): `kaynak_serileri` bunu aynı
     # sonuçtan türetir, ikinci bir sorgu açmaz — "sorgu sayısı artmamış"
     # kabul ölçütü budur.
-    satirlar = (db.query(PriceReading.source_id, PriceReading.ts, PriceReading.fiyat)
+    #
+    # V1 (K82) — stokta-yok satırları da `fiyat=None` okuma olarak gelir:
+    # `analiz.gunluk_minimumlar` o gün o kaynağın dünkü fiyatını TAŞIMAZ.
+    # Fiyat hesaplarının hiçbiri bu satırları görmez (süzgeç analizde).
+    satirlar = (db.query(PriceReading.source_id, PriceReading.ts,
+                         PriceReading.fiyat, PriceReading.stokta_var)
                 .filter(PriceReading.product_id == urun_id)
                 .order_by(PriceReading.ts)
                 .all())
-    return [analiz.Okuma(ts=ts, fiyat=f, source_id=source_id)
-            for source_id, ts, f in satirlar if f]
+    return [analiz.Okuma(ts=ts, fiyat=f or None, source_id=source_id)
+            for source_id, ts, f, stokta in satirlar if f or not stokta]
 
 
 def stok_yok_gunleri(db: Session, urun_id: int) -> dict[int, set[date]]:
@@ -430,6 +435,10 @@ def gunluk_seri(db: Session, urun_id: int,
 
     Ham okumaları göndermek grafiği de bozar: sık taranan ürün 48 nokta,
     seyrek taranan 2 nokta üretir ve çizgi yanıltıcı biçimde 'yoğun' görünür.
+
+    V1 (K82) — çok kaynaklı üründe o gün okunamayan ucuz kaynak seriyi
+    pahalı kaynağa kaydırmaz: değer `analiz.gunluk_minimumlar`'dan (kaynak
+    başına günlük en düşük, okunmayan kaynak bir gün taşınır).
 
     BACKLOG B4 — bir gün yalnızca HİÇBİR kaynaktan fiyat gelmediyse VE en az
     bir kaynak o gün açıkça "stokta yok" dediyse boşluk sayılır
@@ -490,9 +499,13 @@ def kaynak_serileri(urun: Product, gecmis: list[analiz.Okuma],
     "başka bir kaynaktan fiyat geldi mi" diye bakılmaz, HER ÇİZGİ KENDİ
     mağazasının o gün stokta olup olmadığını gösterir.
     """
+    # Stokta-yok satırları (fiyat=None, V1) buraya girmez: o günler zaten
+    # `stok_yok`tan gelir ve yalnızca stokta-yok okunan kaynak ayrı çizgi
+    # (ve "mağazalara ayır" düğmesi) doğurmamalı.
     ham: dict[int, list[analiz.Okuma]] = {}
     for o in gecmis:
-        ham.setdefault(o.source_id, []).append(o)
+        if o.fiyat:
+            ham.setdefault(o.source_id, []).append(o)
 
     if len(ham) < 2:
         return []
@@ -716,7 +729,8 @@ def detay(db: Session, urun: Product) -> dict:
     gecmis = okumalar(db, urun.id)
     stok_yok = stok_yok_gunleri(db, urun.id)
     # Fiyat yaşı ZATEN okunan geçmişten: ek sorgu yok.
-    fiyat_ts = max((o.ts for o in gecmis), default=None)
+    # Stokta-yok satırı (fiyat=None, V1) fiyat yaşını tazelemez.
+    fiyat_ts = max((o.ts for o in gecmis if o.fiyat), default=None)
     _fiyat_yasini_yaz(urun, fiyat_ts)
     b = baglam(db, urun, gecmis)
     medyan = b["medyan90"] if b else None
