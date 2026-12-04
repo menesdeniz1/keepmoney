@@ -408,6 +408,10 @@ class IzlemeYaniti(BaseModel):
     # "fiyat eski" diyorsa None, aksi hâlde `urun.fiyat_durumu_metni`. Web,
     # CLI ve bot bunu aynen yazar. VARSAYILANI YOK (`hedefte` gibi).
     fiyat_durumu_gosterim: str | None
+    # Kontrol noktası 2 — "fiyat eski" rozetinin açıklaması, eşik sayısıyla
+    # (`servisler/izleme.py::eski_fiyat_aciklamasi`); hedef satırı "fiyat
+    # eski" demiyorsa None. Arayüz eşiği kendisi yazmaz. VARSAYILANI YOK.
+    eski_fiyat_aciklamasi: str | None
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 
@@ -664,3 +668,6 @@ class SistemOzeti(BaseModel):
     bayat_urun: int
     # T1 — panel kutusu: izleme sayıları ve liste toplamı (yeni alan sonda).
     hesap: HesapOzeti
+    # Kontrol noktası 2 — "fiyatı eski" eşiği (`urun.FIYAT_ESKI_GUN`): arayüz
+    # "N günden eski" metnindeki N'yi buradan alır.
+    fiyat_eski_gun: int

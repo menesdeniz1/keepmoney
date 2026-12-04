@@ -81,10 +81,6 @@ export function yuzde(deger: number): string {
   return `${ok}%${Math.abs(deger).toFixed(1).replace('.', ',')}`
 }
 
-/** "fiyat eski" rozetinin açıklaması (title) — sunucudaki 7 günlük eşik. */
-export const ESKI_FIYAT_ACIKLAMASI =
-  'Fiyat 7 günden eski: hedefin altında görünse de hedefte sayılmadı'
-
 export type HedefRozeti =
   | { tur: 'hedefte' }
   | { tur: 'eski' }
@@ -92,7 +88,9 @@ export type HedefRozeti =
 
 /**
  * F3 — kart/tablodaki hedef rozeti. "Hedefte" kararı SUNUCUNUN
- * (`izleme.hedefte`; fiyat 7 günden eskiyse hedefin altında olsa da yanlış).
+ * (`izleme.hedefte`; fiyat eskiyse hedefin altında olsa da yanlış). "Fiyat
+ * eski" rozetinin açıklaması (eşik sayısıyla) da sunucudan:
+ * `izleme.eski_fiyat_aciklamasi`.
  * Burada yalnızca okunur: `hedefte` → 🎯, `eski_fiyatla_hedef_alti` → "fiyat
  * eski", ikisi de değilse ve hedef/fiyat varsa kalan mesafe; yoksa null.
  *

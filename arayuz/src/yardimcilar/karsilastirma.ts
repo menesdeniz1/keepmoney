@@ -36,7 +36,7 @@ export const ESKI_FIYAT_HEDEF_METNI = 'fiyat eski (hedefte sayılmadı)'
  *  değilse (fiyat ya da hedef yok) null.
  *
  *  F3 — "hedefte" kararı SUNUCUNUN (`hedefte` / `eski_fiyatla_hedef_alti`):
- *  fiyatı 7 günden eski kilitsiz üye hedefin altında olsa da hedefte
+ *  fiyatı eski (`FIYAT_ESKI_GUN`) kilitsiz üye hedefin altında olsa da hedefte
  *  değildir. Uzaklık yalnızca hedefin üstündeki mesafe için okunur — CLI ile
  *  aynı sıra ve aynı cümleler. */
 export function hedefeUzaklikMetni(

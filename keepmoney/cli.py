@@ -244,6 +244,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "ek_maliyet": w.ek_maliyet,
         "etkin_fiyat": izleme_svc.etkin_fiyat(w),
         "fiyat_durumu_gosterim": izleme_svc.fiyat_durumu_gosterim(w, hedef_durumu),
+        "eski_fiyat_aciklamasi": izleme_svc.eski_fiyat_aciklamasi(hedef_durumu),
     })
     veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]

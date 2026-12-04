@@ -20,7 +20,9 @@ function izleme(
   id: number,
   guncel: number | null,
   hedef: number | null,
-  durum: Partial<Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti'>> = {},
+  durum: Partial<
+    Pick<Izleme, 'hedefte' | 'eski_fiyatla_hedef_alti' | 'eski_fiyat_aciklamasi'>
+  > = {},
 ): Izleme {
   return izlemeFabrika({
     id,
@@ -38,7 +40,12 @@ function izleme(
 }
 
 const HEDEFTE = izleme(1, 900, 1000, { hedefte: true })
-const ESKI = izleme(2, 800, 1000, { eski_fiyatla_hedef_alti: true })
+// Kontrol noktası 2 — açıklama (eşik sayısıyla) sunucudan; arayüz 7 yazmaz.
+// Sunucu 9 derse title 9 der.
+const ESKI = izleme(2, 800, 1000, {
+  eski_fiyatla_hedef_alti: true,
+  eski_fiyat_aciklamasi: 'Fiyat 9 günden eski: hedefin altında görünse de hedefte sayılmadı',
+})
 const UZAK = izleme(3, 1200, 1000)
 
 function sar(ogeler: React.ReactNode) {
@@ -77,7 +84,7 @@ describe('IzlemeKarti / IzlemeTablosu — hedef rozeti', () => {
     )
     expect(screen.getAllByText('🎯 hedefte')).toHaveLength(1)
     const eski = screen.getByText('🕰 fiyat eski — hedefte sayılmadı')
-    expect(eski.getAttribute('title')).toContain('7 günden eski')
+    expect(eski.getAttribute('title')).toContain('9 günden eski')
   })
 
   it('tablo: eski fiyatlı satırda 🎯 yok', () => {
@@ -90,7 +97,7 @@ describe('IzlemeKarti / IzlemeTablosu — hedef rozeti', () => {
       />,
     )
     expect(screen.getAllByText('🎯 hedefte')).toHaveLength(1)
-    expect(screen.getByText('🕰 fiyat eski')).toBeTruthy()
+    expect(screen.getByText('🕰 fiyat eski').getAttribute('title')).toContain('9 günden eski')
   })
 })
 

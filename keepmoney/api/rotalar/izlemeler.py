@@ -90,6 +90,7 @@ def detay(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
         "ek_maliyet": w.ek_maliyet,
         "etkin_fiyat": svc.etkin_fiyat(w),
         "fiyat_durumu_gosterim": svc.fiyat_durumu_gosterim(w, hedef_durumu),
+        "eski_fiyat_aciklamasi": svc.eski_fiyat_aciklamasi(hedef_durumu),
     }
 
 

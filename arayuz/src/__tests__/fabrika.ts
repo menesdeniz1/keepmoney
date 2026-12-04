@@ -105,6 +105,7 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     ek_maliyet: null,
     etkin_fiyat: urun.guncel_fiyat,
     fiyat_durumu_gosterim: null,
+    eski_fiyat_aciklamasi: null,
   }
 }
 
@@ -307,6 +308,8 @@ export function sistemOzeti(ek: Partial<SistemOzeti> = {}): SistemOzeti {
     son_basarili_okuma: null,
     fiyati_eski_urun: 0,
     hesap: hesapOzeti(),
+    // Sunucunun bugünkü eşiği; metindeki sayıya bakan test kendisi ezer.
+    fiyat_eski_gun: 7,
     ...ek,
   }
 }

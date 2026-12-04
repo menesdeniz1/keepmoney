@@ -38,6 +38,7 @@ function detayCiz(
     hedefte?: boolean
     eski_fiyatla_hedef_alti?: boolean
     fiyat_durumu_gosterim?: string | null
+    eski_fiyat_aciklamasi?: string | null
   } = {},
   urunEk: Partial<UrunDetay> = {},
 ) {
@@ -65,10 +66,14 @@ describe('İzleme detayı — hedef durumu (F3)', () => {
   })
 
   it('fiyat eskiyse hedefin altında olsa da hedefte demez, açıklama title\'da', () => {
-    detayCiz(800, 1000, { eski_fiyatla_hedef_alti: true })
+    // Kontrol noktası 2 — açıklama sunucudan: sunucu 9 derse title 9 der.
+    detayCiz(800, 1000, {
+      eski_fiyatla_hedef_alti: true,
+      eski_fiyat_aciklamasi: 'Fiyat 9 günden eski: hedefin altında görünse de hedefte sayılmadı',
+    })
     const el = screen.getByTestId('hedef-durumu')
     expect(el.textContent).toBe('🕰 fiyat eski — hedefte sayılmadı')
-    expect(el.getAttribute('title')).toContain('7 günden eski')
+    expect(el.getAttribute('title')).toContain('9 günden eski')
     expect(screen.queryByText('🎯 hedefte')).toBeNull()
   })
 

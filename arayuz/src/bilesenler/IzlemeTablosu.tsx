@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 
 import type { Izleme } from '../api/tipler'
 import {
-  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl,
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, goreliZaman, hedefRozeti, kisaTl,
   tl, yuzde,
 } from '../yardimcilar/bicim'
 import type { SiralamaSecenegi } from '../yardimcilar/siralama'
@@ -162,7 +162,7 @@ export default function IzlemeTablosu({
                     : durum.tur === 'hedefte'
                       ? '🎯 hedefte'
                       : durum.tur === 'eski'
-                        ? <span title={ESKI_FIYAT_ACIKLAMASI}>🕰 fiyat eski</span>
+                        ? <span title={izleme.eski_fiyat_aciklamasi ?? undefined}>🕰 fiyat eski</span>
                         : kisaTl(durum.fark)}
                 </td>
                 <td className="px-3 py-2 text-right text-xs text-slate-500 dark:text-slate-400">
