@@ -24,7 +24,8 @@ kaynaklara istek atmazdı; ama ürün "taranmış" sayılır, `--sure` listesind
 yer tutar ve aynı gün her `--gunluk`ta yeniden gelirdi.
 
 Y2 — TARAYICI DURUMU: "ilk fiyat birkaç dakika içinde okunacak" sözü yalnızca
-zamanlayıcı yakın zamanda tur attıysa verilir (`tarayici_durumu`). Bugün tek
+zamanlayıcı yakın zamanda nabız bıraktıysa verilir (`tarayici_durumu`,
+`nabiz_birak`). Bugün tek
 tüketicisi bot ekleme onayıdır (süre sözü veren başka metin yok); söz veren
 yeni bir yüz de buradan almalı, kendisi hesaplamamalı.
 """
@@ -151,50 +152,71 @@ def bugun_okunmamis_urunler(db: Session, simdi: datetime | None = None) -> Gunlu
     return secim
 
 
-# ── Y2: tarayıcı son ne zaman tur attı? ───────────────────────────
+# ── Y2: tarayıcı çalışıyor mu? ────────────────────────────────────
 #
-# Kaynak: `tarama_turlari` (M1) — kurulum geneli, hesaba göre süzülmez.
+# KARAR NABIZDAN. Zamanlayıcı (`zamanlayici.Zamanlayici`, sürekli çalışan
+# worker döngüsü) her tikinde — ürün tarasa da taramasa da — `nabiz_birak`
+# çağırır: tik başında, turda her ürünün ardından (`Tarayici.nabiz`) ve tik
+# sonunda. Tek seferlik CLI `tara` (çıplak, `--izleme`, `--set`, `--gunluk`)
+# nabız BIRAKMAZ: `Tarayici.nabiz`i yalnızca zamanlayıcı atar. Böylece
+#   - yeni kurulumda açık worker ilk ürün eklenmeden de "çalışıyor" görünür
+#     (boş tur `tarama_turlari`na tur satırı yazmaz, nabız yazar);
+#   - bütün ürünleri seyrek aralıkta olan açık worker da öyle görünür;
+#   - kapalı worker'la bir kez elle `tara` çalıştırmak söz verdirmez.
 #
-# YALNIZCA `tetik == "tur"` sayılır. Yeni eklenen ürünü (`sonraki_kontrol`
-# NULL) alan tek yol sırası gelenleri tarayan turdur; `tara --izleme/--set/
-# --gunluk` yalnızca istenen/seçilen ürünleri okur, ardından süreç biter.
-# Onlar "tarayıcı çalışıyor" demek değildir. Bilinen sınır: çıplak CLI
-# `tara` da `tur` yazar (`worker.tur_calistir`), zamanlayıcıdan ayırt
-# edilemez; o tek seferlik turdan sonra eşik boyunca söz verilir.
+# SATIR BİÇİMİ (şemasız): `tarama_turlari`nda `tetik == NABIZ_TETIGI` olan
+# TEK satır, yerinde güncellenir (her tikte yeni satır yazılmaz).
+# `baslangic` = `bitis` = son nabız anı (naive UTC); sayı sütunları 0 kalır.
+# `baslangic` her nabızda tazelendiği için budama (`baslangic < 90 gün
+# önce`, `worker._eski_kayitlari_buda`) canlı worker'ın nabız satırını
+# silmez; 90 gündür nabız yoksa siler — zararsız: karar zaten "çalışmıyor",
+# satır sonraki nabızda yeniden kurulur. Nabız satırına hiçbir okuma
+# denemesi bağlanmaz (`OkumaDenemesi.tur_id` yalnızca gerçek tur satırı).
+# `worker.TETIKLER` (tur kaydı açan tetikler) nabzı İÇERMEZ.
 #
-# Turun BİLİNEN SON ANI = `bitis`, yoksa `baslangic` (`bitis` NULL: tur
-# yarıda öldü ya da şu an sürüyor; ikisinde de bilinen son an başlangıç).
+# ÇOKLU WORKER: güncelleme `UPDATE ... WHERE tetik = 'nabiz'`, satır yoksa
+# INSERT. İki süreç ilk nabzı aynı anda yazarsa iki satır oluşabilir;
+# zararsız: sonraki her UPDATE hepsini birlikte tazeler, okuma `max` alır.
+# Lehçeye özgü upsert (ON CONFLICT) gerekmez, SQLite ve PostgreSQL'de aynı.
 #
-# EŞİK — 3 saat + 5 dakika pay. Zamanlayıcı her dakika bakar (`zamanlayici.TUR_ARALIGI_SN`)
-# ama satırı YALNIZCA ürün tarayan tur yazar (boş tur yazılmaz). Açık
-# bir worker'ın iki satırı arasındaki boşluk, sırası en yakın ürünün
-# aralığıdır: fiyatsız/hedefe yakın 30 dk (`worker.ARALIK_MIN_DK`),
-# olağan 3 saat (`worker._sonraki_aralik` varsayılanı 180 dk), bir haftadır
-# kıpırdamayan 24 saat (`worker.ARALIK_MAKS_DK`). 3 saat, olağan aralıktaki
-# ürünün yeniden sıraya girdiği andır; yeni satır ancak sonraki dakikalık
-# tikte, tur ilk ürünü alınca yazılır. Pay bu arayı örter: tam 3 saat olsaydı
-# açık worker o birkaç saniyede/dakikada "çalışmıyor" görünürdü.
-# 24 saat seçilseydi bir gün önce kapanmış worker için de "birkaç dakika"
-# denirdi. Bedeli: bütün ürünleri seyrek (24 saat) aralıkta olan ya da hiç
-# ürünü olmayan açık worker "çalışıyor" görünmez — o durumda metin söz
-# vermez ama "kapalı" da demez, yalnızca son turun yaşını söyler.
-# Değer worker'dan içe aktarılmaz (modül ağ/tarayıcı bağımlılığı taşır;
+# EŞİK — 10 dakika. İki nabız arasındaki en uzun olağan boşluk şunlardan
+# biridir: (1) tik sonu → `TUR_ARALIGI_SN` (60 sn) uyku → sonraki tik başı;
+# (2) turda TEK ürünün taranması: kaynak başına host aralığı (en çok
+# ~40 sn, `throttle.VARSAYILAN_ARALIK` × 1,6) + 25 sn zaman aşımı
+# (`cekici.VARSAYILAN_ZAMAN_ASIMI`) + render beklemesi; birkaç kaynaklı
+# üründe en kötü birkaç dakika; (3) son ürün → uyarı iletimi → tik sonu.
+# Nabız tur içinde ürün başına atıldığı için eşiğin turun TAMAMINI (50 ürün,
+# dakikalarca) örtmesi gerekmez. 10 dakika bu boşlukları payla örter;
+# bedeli: kapanan worker için en çok 10 dakika daha söz verilir.
+# Değerler worker'dan içe aktarılmaz (modül ağ/tarayıcı bağımlılığı taşır;
 # `TEYIT_ARASI` ile aynı gerekçe).
-TARAYICI_CALISIYOR_ESIGI = timedelta(hours=3, minutes=5)
+#
+# GERİYE UYUM / BİLGİ: nabız satırı hiç yoksa (eski veritabanı, worker yeni
+# sürümle hiç açılmamış) karar "çalışmıyor" — söz verilmez. Metin "kapalı"
+# demez; yalnızca bilineni söyler: son `tur` tetikli turun yaşı (`son_tur`,
+# eski davranışla aynı bilgi; `tara --izleme/--set/--gunluk` satırları
+# sayılmaz). Turun BİLİNEN SON ANI = `bitis`, yoksa `baslangic` (`bitis`
+# NULL: tur yarıda öldü ya da şu an sürüyor).
+NABIZ_TETIGI = "nabiz"
+TARAYICI_CALISIYOR_ESIGI = timedelta(minutes=10)
 
 ILK_FIYAT_SOZU = "İlk fiyat birkaç dakika içinde okunacak"
-_ILK_FIYAT_BEKLER = "İlk fiyat tarayıcı çalışınca okunacak"
+# Söz VERMEYEN cümle; tarayıcı durumu okunamadığında yüzler bunu tek başına
+# kullanır (ör. bot ekleme onayı, `bot.uygulama.link_ekle`).
+ILK_FIYAT_BEKLER = "İlk fiyat tarayıcı çalışınca okunacak"
 
 
 @dataclass(frozen=True)
 class TarayiciDurumu:
     """`son_tur`: `tur` tetikli son turun bilinen son anı (naive UTC), hiç
-    yoksa None. `calisiyor`: o an `TARAYICI_CALISIYOR_ESIGI`nden yeni mi.
-    `ilk_fiyat_metni`: yeni eklenen ürün için yüzlerin göstereceği cümle
-    (noktasız; yüz kendi devamını ekler)."""
+    yoksa None — yalnızca BİLGİ. `calisiyor`: son nabız (`son_nabiz`)
+    `TARAYICI_CALISIYOR_ESIGI`nden yeni mi. `ilk_fiyat_metni`: yeni eklenen
+    ürün için yüzlerin göstereceği cümle (noktasız; yüz kendi devamını
+    ekler). `son_nabiz`: zamanlayıcının son nabzı (naive UTC), hiç yoksa None."""
     son_tur: datetime | None
     calisiyor: bool
     ilk_fiyat_metni: str
+    son_nabiz: datetime | None = None
 
 
 def goreli_zaman(an: datetime, simdi: datetime) -> str:
@@ -211,19 +233,39 @@ def goreli_zaman(an: datetime, simdi: datetime) -> str:
     return f"{int(dakika / 1440 + 0.5)} gün önce"
 
 
-def tarayici_durumu(db: Session, simdi: datetime | None = None) -> TarayiciDurumu:
-    """Tarayıcı (zamanlayıcı) son ne zaman tur attı, şu an çalışıyor sayılır
-    mı ve yeni ürünün ilk fiyatı için ne söz verilebilir? Kurallar yukarıda."""
+def nabiz_birak(db: Session, simdi: datetime | None = None) -> None:
+    """Zamanlayıcının nabzı: tek nabız satırını `simdi`ye tazeler, yoksa
+    kurar ve commit eder. Kurallar yukarıda. YALNIZCA zamanlayıcı çağırır;
+    hata dışarı sızar, çağıran yakalayıp loglar (nabız taramayı düşürmez)."""
     simdi = simdi or utc_simdi()
-    son_tur = (db.query(func.max(func.coalesce(TaramaTuru.bitis,
-                                                TaramaTuru.baslangic)))
+    guncellenen = (db.query(TaramaTuru)
+                   .filter(TaramaTuru.tetik == NABIZ_TETIGI)
+                   .update({TaramaTuru.baslangic: simdi, TaramaTuru.bitis: simdi},
+                           synchronize_session=False))
+    if not guncellenen:
+        db.add(TaramaTuru(tetik=NABIZ_TETIGI, baslangic=simdi, bitis=simdi))
+    db.commit()
+
+
+def tarayici_durumu(db: Session, simdi: datetime | None = None) -> TarayiciDurumu:
+    """Tarayıcı (zamanlayıcı) şu an çalışıyor sayılır mı, son ne zaman tur
+    attı ve yeni ürünün ilk fiyatı için ne söz verilebilir? Kurallar yukarıda:
+    karar nabızdan, parantez içi bilgi `tur` satırlarından."""
+    simdi = simdi or utc_simdi()
+    son_an = func.max(func.coalesce(TaramaTuru.bitis, TaramaTuru.baslangic))
+    son_nabiz = (db.query(son_an)
+                 .filter(TaramaTuru.tetik == NABIZ_TETIGI)
+                 .scalar())
+    son_tur = (db.query(son_an)
                .filter(TaramaTuru.tetik == "tur")
                .scalar())
+    if son_nabiz is not None and simdi - son_nabiz <= TARAYICI_CALISIYOR_ESIGI:
+        return TarayiciDurumu(son_tur, True, ILK_FIYAT_SOZU, son_nabiz)
     if son_tur is None:
         return TarayiciDurumu(None, False,
-                              f"{_ILK_FIYAT_BEKLER} (henüz hiç tarama turu yapılmadı)")
-    if simdi - son_tur <= TARAYICI_CALISIYOR_ESIGI:
-        return TarayiciDurumu(son_tur, True, ILK_FIYAT_SOZU)
+                              f"{ILK_FIYAT_BEKLER} (henüz hiç tarama turu yapılmadı)",
+                              son_nabiz)
     return TarayiciDurumu(
         son_tur, False,
-        f"{_ILK_FIYAT_BEKLER} (son tarama turu: {goreli_zaman(son_tur, simdi)})")
+        f"{ILK_FIYAT_BEKLER} (son tarama turu: {goreli_zaman(son_tur, simdi)})",
+        son_nabiz)
