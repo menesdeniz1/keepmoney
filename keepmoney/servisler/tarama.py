@@ -24,8 +24,9 @@ kaynaklara istek atmazdı; ama ürün "taranmış" sayılır, `--sure` listesind
 yer tutar ve aynı gün her `--gunluk`ta yeniden gelirdi.
 
 Y2 — TARAYICI DURUMU: "ilk fiyat birkaç dakika içinde okunacak" sözü yalnızca
-zamanlayıcı yakın zamanda tur attıysa verilir (`tarayici_durumu`). Bot, CLI ve
-web sözü buradan alır, kendileri hesaplamaz.
+zamanlayıcı yakın zamanda tur attıysa verilir (`tarayici_durumu`). Bugün tek
+tüketicisi bot ekleme onayıdır (süre sözü veren başka metin yok); söz veren
+yeni bir yüz de buradan almalı, kendisi hesaplamamalı.
 """
 from __future__ import annotations
 
@@ -164,20 +165,22 @@ def bugun_okunmamis_urunler(db: Session, simdi: datetime | None = None) -> Gunlu
 # Turun BİLİNEN SON ANI = `bitis`, yoksa `baslangic` (`bitis` NULL: tur
 # yarıda öldü ya da şu an sürüyor; ikisinde de bilinen son an başlangıç).
 #
-# EŞİK — 3 saat. Zamanlayıcı her dakika bakar (`zamanlayici.TUR_ARALIGI_SN`)
+# EŞİK — 3 saat + 5 dakika pay. Zamanlayıcı her dakika bakar (`zamanlayici.TUR_ARALIGI_SN`)
 # ama satırı YALNIZCA ürün tarayan tur yazar (boş tur yazılmaz). Açık
 # bir worker'ın iki satırı arasındaki boşluk, sırası en yakın ürünün
 # aralığıdır: fiyatsız/hedefe yakın 30 dk (`worker.ARALIK_MIN_DK`),
 # olağan 3 saat (`worker._sonraki_aralik` varsayılanı 180 dk), bir haftadır
-# kıpırdamayan 24 saat (`worker.ARALIK_MAKS_DK`). 3 saat, olağan aralıkta en
-# az bir ürünü olan açık worker'ın her zaman içinde kaldığı en kısa süredir;
+# kıpırdamayan 24 saat (`worker.ARALIK_MAKS_DK`). 3 saat, olağan aralıktaki
+# ürünün yeniden sıraya girdiği andır; yeni satır ancak sonraki dakikalık
+# tikte, tur ilk ürünü alınca yazılır. Pay bu arayı örter: tam 3 saat olsaydı
+# açık worker o birkaç saniyede/dakikada "çalışmıyor" görünürdü.
 # 24 saat seçilseydi bir gün önce kapanmış worker için de "birkaç dakika"
 # denirdi. Bedeli: bütün ürünleri seyrek (24 saat) aralıkta olan ya da hiç
 # ürünü olmayan açık worker "çalışıyor" görünmez — o durumda metin söz
 # vermez ama "kapalı" da demez, yalnızca son turun yaşını söyler.
 # Değer worker'dan içe aktarılmaz (modül ağ/tarayıcı bağımlılığı taşır;
 # `TEYIT_ARASI` ile aynı gerekçe).
-TARAYICI_CALISIYOR_ESIGI = timedelta(hours=3)
+TARAYICI_CALISIYOR_ESIGI = timedelta(hours=3, minutes=5)
 
 ILK_FIYAT_SOZU = "İlk fiyat birkaç dakika içinde okunacak"
 _ILK_FIYAT_BEKLER = "İlk fiyat tarayıcı çalışınca okunacak"

@@ -94,6 +94,16 @@ def test_esik_siniri_dahil(db):
         db, simdi=SIMDI + timedelta(seconds=1)).calisiyor is False
 
 
+def test_olagan_araliktaki_acik_worker_iki_satir_arasinda_calisiyor_gorunur(db):
+    """Açık worker, tek ürünü olağan 180 dk aralıkta: ürün son turdan tam
+    3 saat sonra sıraya girer, yeni satır ancak sonraki dakikalık tikte
+    yazılır. O arada da söz verilmeli (eşikteki pay bunun için)."""
+    _tur(db, SIMDI - timedelta(hours=3, minutes=1))
+    d = tarama_svc.tarayici_durumu(db, simdi=SIMDI)
+    assert d.calisiyor is True
+    assert d.ilk_fiyat_metni == tarama_svc.ILK_FIYAT_SOZU
+
+
 def test_elle_izleme_ve_set_taramasi_zamanlayici_sayilmaz(db):
     """`tara --izleme/--set/--gunluk` yalnızca istenen ürünleri okur; yeni
     eklenen ürünü kimse almaz. Söz yalnızca `tur` tetikli satırla verilir."""
