@@ -963,10 +963,16 @@ def test_geri_cekilmedeki_host_bekletilmez(db):
     slotu dakikalarca işgal edilir ve tüm tarama kilitlenir."""
     _, p, _s, _, t = kur(db)
     t.throttle.cezalandir("magaza.com")
+    # Kanıt uykunun YOKLUĞU: `bekle` hiç çağrılmaz. Eskiden "1 sn'den kısa
+    # sürdü" diye ölçülüyordu; yavaş CI koşucusunda 1,44 sn sürüp düştü.
+    # Süre sınırı yalnızca kaba bir emniyet (ceza tabanı dakikalar).
+    beklenenler = []
+    t.throttle.bekle = lambda h: beklenenler.append(h)
 
     basla = time.monotonic()
     t.urun_tara(p)
-    assert time.monotonic() - basla < 1.0
+    assert beklenenler == []
+    assert time.monotonic() - basla < 30
     assert t.cekici.cagrilar == []
 
 
