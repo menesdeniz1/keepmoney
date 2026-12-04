@@ -2,11 +2,15 @@
 // (vite'ınki tanımadığı için tip hatası veriyordu).
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   plugins: [
     react(),
+    // Tailwind 4 Vite eklentisi: PostCSS zinciri (postcss.config.js,
+    // autoprefixer) yok; önekleri Tailwind'in kendi Lightning CSS adımı ekler.
+    tailwindcss(),
     // PWA: telefona ikon olarak eklenebilsin, çevrimdışı açılsın.
     // Elle service worker yazmak yerine plugin: önbellek geçersizleştirme
     // (bayat uygulama kabuğu) elle yazılan SW'lerin en yaygın hatasıdır.
