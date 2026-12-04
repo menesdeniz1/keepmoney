@@ -14,6 +14,7 @@ import type { Izleme, UrunOzet } from '../api/tipler'
 import FiyatDurumuNotu from '../bilesenler/FiyatDurumuNotu'
 import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
+import Firsatlar from '../sayfalar/Firsatlar'
 import { izleme as izlemeFabrika, urunOzet } from './fabrika'
 
 // Bu dosyanın ürünü: fiyatlı, bugün kontrol edilmiş bir kulaklık.
@@ -143,5 +144,30 @@ describe('FiyatDurumuNotu', () => {
       />,
     )
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
+  })
+})
+
+describe('Fırsatlar — fiyat yaşı ve durumu', () => {
+  it('fırsat satırı da sunucunun yaş ve durum metnini gösterir', async () => {
+    const stoksuz = izleme({
+      ...BAYAT, sinyal: 'dip', fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok',
+    })
+    vi.spyOn(api, 'firsatlar').mockResolvedValue([stoksuz])
+    vi.spyOn(api, 'izlemeler').mockResolvedValue([stoksuz])
+    vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
+    sar(<Firsatlar />)
+    expect(await screen.findByText('102 gün önceki fiyat')).toBeTruthy()
+    expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
+  })
+
+  it('fiyat kullanılabilir ve bugün okunmuşsa ek metin yok', async () => {
+    const taze = izleme({ sinyal: 'dip' })
+    vi.spyOn(api, 'firsatlar').mockResolvedValue([taze])
+    vi.spyOn(api, 'izlemeler').mockResolvedValue([taze])
+    vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
+    sar(<Firsatlar />)
+    expect(await screen.findByText('Kulaklık')).toBeTruthy()
+    expect(screen.queryByText(/gün önceki fiyat/)).toBeNull()
+    expect(screen.queryByTestId('fiyat-durumu')).toBeNull()
   })
 })
