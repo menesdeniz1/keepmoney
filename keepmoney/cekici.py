@@ -99,6 +99,14 @@ class Cekim:
     def engellendi(self) -> bool:
         return self.http_kodu in (403, 429)
 
+    @property
+    def sunucu_hatasi(self) -> bool:
+        """5xx: sunucu yanıt verdi ama sayfayı vermedi. Gövdesi olsa bile
+        OKUMA DEĞİLDİR (worker ayıklayıcıya göndermez, bkz. M3) ve ENGEL
+        DEĞİLDİR. `basarili`/`_kullanilabilir` bilerek değiştirilmedi: zincirin
+        5xx'te tırmanıp tırmanmayacağı ayrı bir karar (M2)."""
+        return self.http_kodu is not None and 500 <= self.http_kodu <= 599
+
 
 class Cekici(Protocol):
     """Worker'ın bağımlı olduğu tek arayüz. Test sahte bir uygulama verir."""

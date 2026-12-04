@@ -315,11 +315,25 @@ class Tarayici(UyariUretici):
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
                                        engelli=True)
 
-        if not cekim.html:
+        # M3 — 5xx OKUMA DEĞİLDİR: gövdesi ayıklayıcıya giderse "fiyat yok"
+        # diye kaydediliyor, hata sayfasının başlığı da F7 başlık serisini
+        # besliyordu. Sayfa hiç alınamamış gibi ("çekim başarısız" yolu)
+        # işlenir, yalnızca sebep ayrıdır. Engel değildir: host cezası yok.
+        # İSTİSNA: bot duvarı 503 ile de gelebilir (Cloudflare meydan
+        # okuması); gövde engelse aşağıdaki engel yolu eskisi gibi işler.
+        sunucu_hatasi = cekim.sunucu_hatasi and not (
+            cekim.html and ayikla.engel_mi(cekim.html, site_cfg=kural or None))
+        if sunucu_hatasi or not cekim.html:
+            sebep = "sunucu-hatasi" if sunucu_hatasi else "hata"
             kaynak.durum = "HATA"
             self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "hata")
+            self._sonucu_kaydet(kaynak.host, sebep)
+            if sunucu_hatasi:
+                log.info("%s sunucu hatası (HTTP %s): %s",
+                         kaynak.host, cekim.http_kodu, kaynak.url)
+                return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
+                                           ekstra={"sebep": sebep})
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host)
 
         c = ayikla.cikar(cekim.html, kural, cekim.http_kodu)
@@ -414,7 +428,12 @@ class Tarayici(UyariUretici):
             kaynak.guven_referans, kaynak.son_guven, c.guven,
             kaynak.guven_dusuk_seri or 0)
         kaynak.son_guven = c.guven
-        self._baslik_isle(kaynak, c.baslik)
+        # M3 — başlık yalnızca fiyat ya da stok sinyali olan sayfada izlenir
+        # (stokta-yok dalı yukarıda). Fiyatsız sayfa (hata/kategori/boş
+        # şablon) ürünün sayfası olduğunu kanıtlamaz; başlığı "ürün değişmiş
+        # olabilir" serisini beslememeli.
+        if c.fiyat is not None:
+            self._baslik_isle(kaynak, c.baslik)
         # Pazar derinliği okuma REDDEDİLSE BİLE saklanır: kullanıcıya "neden
         # bu fiyata güvenmedik" sorusunun cevabını veren şey tam da bu tablo.
         if c.satici_sayisi is not None:
@@ -509,7 +528,8 @@ class Tarayici(UyariUretici):
     @staticmethod
     def _baslik_isle(kaynak: Source, baslik: str | None) -> None:
         """F7 — başlık referansı ve "farklı başlık" serisi (kural
-        `karar.baslik_izle`); yalnızca işaret, uyarı üretilmez."""
+        `karar.baslik_izle`); yalnızca işaret, uyarı üretilmez. Yalnızca
+        fiyat ya da stok sinyali olan sayfada çağrılır (M3)."""
         kaynak.baslik_referans, kaynak.baslik_farkli_seri = karar.baslik_izle(
             kaynak.baslik_referans, baslik, kaynak.baslik_farkli_seri or 0)
         if baslik:
