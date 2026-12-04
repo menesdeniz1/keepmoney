@@ -136,8 +136,7 @@ export default function IzlemeTablosu({
                   {tl(urun.guncel_fiyat)}
                   <FiyatYasi urun={urun} className="block font-sans" />
                   <FiyatDurumuNotu
-                    urun={urun}
-                    eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
+                    metin={izleme.fiyat_durumu_gosterim}
                     className="block font-sans"
                   />
                   {ekSatiri && (

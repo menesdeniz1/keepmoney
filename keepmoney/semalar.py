@@ -403,6 +403,11 @@ class IzlemeYaniti(BaseModel):
     # bununla. VARSAYILANI YOK (F3'ün `hedefte`si gibi): servis doldurmadan
     # doğrulanan yanıt hata versin, sessizce None demesin.
     etkin_fiyat: float | None
+    # Bulgu 6 — izleme düzeyinde GÖSTERİLECEK fiyat durumu metni
+    # (`servisler/izleme.py::fiyat_durumu_gosterim`): hedef satırı zaten
+    # "fiyat eski" diyorsa None, aksi hâlde `urun.fiyat_durumu_metni`. Web,
+    # CLI ve bot bunu aynen yazar. VARSAYILANI YOK (`hedefte` gibi).
+    fiyat_durumu_gosterim: str | None
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 

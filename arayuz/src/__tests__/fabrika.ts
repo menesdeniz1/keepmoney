@@ -104,6 +104,7 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     kilit_ts: null,
     ek_maliyet: null,
     etkin_fiyat: urun.guncel_fiyat,
+    fiyat_durumu_gosterim: null,
   }
 }
 

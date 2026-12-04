@@ -83,11 +83,7 @@ export default function IzlemeDetay() {
         <div className="text-right">
           <div className="font-mono text-2xl font-bold">{tl(urun.guncel_fiyat)}</div>
           <FiyatYasi urun={urun} className="block" />
-          <FiyatDurumuNotu
-            urun={urun}
-            eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
-            className="block"
-          />
+          <FiyatDurumuNotu metin={izleme.fiyat_durumu_gosterim} className="block" />
           {/* F7 — fiyatı veren kaynağın sağlık cümlesi (sunucuda). */}
           {urun.saglik_notu && (
             <p

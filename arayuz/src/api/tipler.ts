@@ -280,6 +280,11 @@ export interface Izleme {
   // Ürün fiyatı + ek maliyet (sunucu, `izleme.etkin_fiyat`) — hedef/acil
   // kararı ve "hedefe kalan" bununla. Fiyat yoksa null.
   etkin_fiyat: number | null
+  /** Bulgu 6 — gösterilecek fiyat durumu metni (sunucu,
+   *  `servisler/izleme.py::fiyat_durumu_gosterim`): hedef satırı zaten
+   *  "fiyat eski" diyorsa null, aksi hâlde `urun.fiyat_durumu_metni`.
+   *  Arayüz aynen gösterir, kendisi bastırmaz. */
+  fiyat_durumu_gosterim: string | null
   urun: UrunOzet
 }
 

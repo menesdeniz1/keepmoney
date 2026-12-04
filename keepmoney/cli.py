@@ -136,17 +136,18 @@ def _hata_metni(e: Exception) -> str:
     return str(e)
 
 
-def _fiyat_yasi(u: dict, tarihli: bool = False, durumlu: bool = True) -> str:
+def _fiyat_yasi(u: dict, tarihli: bool = False,
+                durum_metni: str | None = None) -> str:
     """" (N gün önceki fiyat; fiyat eski)" — metinler serviste
-    (`fiyat_yasi_metni`, `fiyat_durumu_metni`; T2), burada yalnızca yan
-    yana yazılır. `tarihli`: fiyatın okunduğu günü de yaz (detay).
-    `durumlu`: fiyat durumunu da yaz. Yazılmadığı yerler: karşılaştırma
-    (kaynağı ayrıca yazar) ve hedef eki zaten "fiyat eski" diyorsa (bot
-    `/liste` satırıyla aynı: aynı söz iki kez yazılmaz)."""
+    (`fiyat_yasi_metni`; izlemenin `fiyat_durumu_gosterim`i, bulgu 6),
+    burada yalnızca yan yana yazılır. `tarihli`: fiyatın okunduğu günü de
+    yaz (detay). `durum_metni`: yazılacak fiyat durumu — izlemenin
+    `fiyat_durumu_gosterim`i aynen (hedef eki zaten "fiyat eski" diyorsa
+    servis None verir); karşılaştırma vermez (kaynağı ayrıca yazar)."""
     yas = u.get("fiyat_yasi_metni")
     if yas and tarihli and u.get("fiyat_ts"):
         yas += f", {_gun(_dt(u['fiyat_ts']))}"
-    parcalar = [yas, u.get("fiyat_durumu_metni") if durumlu else None]
+    parcalar = [yas, durum_metni]
     ic = "; ".join(p for p in parcalar if p)
     return f" ({ic})" if ic else ""
 
@@ -176,7 +177,7 @@ def _izleme_satiri(d: dict) -> str:
         durum += f"  ({_alindi_metni(d)})"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
             f"    fiyat {ek_dahil_metni(u['guncel_fiyat'], d.get('ek_maliyet'))}"
-            f"{_fiyat_yasi(u, durumlu=not d.get('eski_fiyatla_hedef_alti'))}"
+            f"{_fiyat_yasi(u, durum_metni=d.get('fiyat_durumu_gosterim'))}"
             f" · hedef {tl(d['hedef_fiyat'])}{_hedef_eki(d)}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
@@ -242,13 +243,14 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "eski_fiyatla_hedef_alti": hedef_durumu == "eski",
         "ek_maliyet": w.ek_maliyet,
         "etkin_fiyat": izleme_svc.etkin_fiyat(w),
+        "fiyat_durumu_gosterim": izleme_svc.fiyat_durumu_gosterim(w, hedef_durumu),
     })
     veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]
     satirlar = [
         f"#{veri['id']}  {u['ad']}",
         (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'})"
-         f"{_fiyat_yasi(u, tarihli=True, durumlu=not veri['eski_fiyatla_hedef_alti'])}"
+         f"{_fiyat_yasi(u, tarihli=True, durum_metni=veri['fiyat_durumu_gosterim'])}"
          " · "
          f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
         *_ek_maliyet_satiri(veri),
@@ -546,7 +548,7 @@ def _karsilastirma_satiri(r: dict) -> str:
 
     if r["fiyat"] is not None:
         parcalar = [ek_dahil_metni(r["fiyat"], r.get("ek_maliyet"))
-                    + _fiyat_yasi(r, durumlu=False)]
+                    + _fiyat_yasi(r)]
     else:
         # T2 — neden metni serviste (`fiyat_durumu_metni`).
         parcalar = [r["fiyat_durumu_metni"]]

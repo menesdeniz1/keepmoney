@@ -584,17 +584,34 @@ def hedefte_mi(w: Watch) -> bool:
     return hedef_durumu(w) == "hedefte"
 
 
+def fiyat_durumu_gosterim(w: Watch, durum: str | None = None) -> str | None:
+    """İzleme düzeyinde GÖSTERİLECEK fiyat durumu metni — TEK kural.
+
+    Hedef satırı zaten "fiyat eski" diyorsa (`hedef_durumu` == "eski") aynı
+    söz ikinci kez yazılmaz: None. Aksi hâlde ürünün `fiyat_durumu_metni`
+    (fiyat kullanılabilirse None). Web, CLI ve bot bu değeri aynen yazar;
+    yüzlerde ayrı bastırma koşulu yoktur. `durum`: çağıran `hedef_durumu`nu
+    zaten hesapladıysa yeniden hesaplanmasın diye. Ürünün fiyat yaşı
+    işlenmiş olmalı (`hedef_durumu` gibi)."""
+    if durum is None:
+        durum = hedef_durumu(w)
+    if durum == "eski":
+        return None
+    return getattr(w.product, "fiyat_durumu_metni", None) if w.product else None
+
+
 def izlemeleri_isle(db: Session, izlemeler: list[Watch]) -> None:
     """Yanıt öncesi hazırlık: ürünlere fiyat yaşı (`urun.fiyat_yasini_isle`,
     en çok bir sorgu), izlemelere `hedefte` / `eski_fiyatla_hedef_alti` /
-    `etkin_fiyat` (`IzlemeYaniti` alanları — istek ömürlü düz nitelik,
-    sütun değil)."""
+    `etkin_fiyat` / `fiyat_durumu_gosterim` (`IzlemeYaniti` alanları —
+    istek ömürlü düz nitelik, sütun değil)."""
     urun_svc.fiyat_yasini_isle(db, (w.product for w in izlemeler))
     for w in izlemeler:
         durum = hedef_durumu(w)
         w.hedefte = durum == "hedefte"
         w.eski_fiyatla_hedef_alti = durum == "eski"
         w.etkin_fiyat = etkin_fiyat(w)
+        w.fiyat_durumu_gosterim = fiyat_durumu_gosterim(w, durum)
 
 
 # BACKLOG D1: Keepa'nın Deals'ının uyarlanmışı — "iyi fiyatta" olanlar.

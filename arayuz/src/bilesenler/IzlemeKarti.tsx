@@ -91,11 +91,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
             {tl(urun.guncel_fiyat)}
           </div>
           <FiyatYasi urun={urun} className="block" />
-          <FiyatDurumuNotu
-            urun={urun}
-            eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
-            className="block"
-          />
+          <FiyatDurumuNotu metin={izleme.fiyat_durumu_gosterim} className="block" />
           {ekSatiri && (
             <div
               data-testid="ek-maliyet-satiri"

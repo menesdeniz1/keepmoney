@@ -143,22 +143,21 @@ def liste_metni(izlemeler: list) -> str:
             durum = f"→ {kisa_tl(etkin - h)}"
         else:
             durum = ""
-        durum = _fiyat_notu(w.product, durum, hedef_durumu)
+        durum = _fiyat_notu(w, durum, hedef_durumu)
         satirlar.append(
             f"• #{w.id} {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}*{ek_eki} {durum}")
     return "\n".join(satirlar)
 
 
-def _fiyat_notu(u, durum: str, hedef_durumu: str | None) -> str:
+def _fiyat_notu(w, durum: str, hedef_durumu: str | None) -> str:
     """`/liste` satırının durum kısmına fiyatın yaşı ve fiyat durumu (T2).
 
-    Metinler serviste (`fiyat_yasi_metni`, `fiyat_durumu_metni`), burada
-    yalnızca eklenir. Hedef kısmı zaten "fiyat eski" diyorsa durum
-    tekrarlanmaz (kart ve CLI ile aynı). Yalnızca sabit metin ve sayı:
-    kaçış gerekmez."""
-    parcalar = [durum, getattr(u, "fiyat_yasi_metni", None)]
-    if hedef_durumu != "eski":
-        parcalar.append(getattr(u, "fiyat_durumu_metni", None))
+    Metinler serviste (`urun.fiyat_yasi_metni`; izleme düzeyinde
+    `izleme.fiyat_durumu_gosterim` — hedef "fiyat eski" diyorsa durum
+    tekrarlanmaz kuralı orada, bulgu 6), burada yalnızca eklenir. Yalnızca
+    sabit metin ve sayı: kaçış gerekmez."""
+    parcalar = [durum, getattr(w.product, "fiyat_yasi_metni", None),
+                izleme_svc.fiyat_durumu_gosterim(w, hedef_durumu)]
     return " · ".join(p for p in parcalar if p)
 
 
@@ -227,13 +226,14 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     # B1/T2 — fiyatın gerçek yaşı ve fiyat durumu. Kural ve metin serviste
     # (`urun.fiyat_yasi_metni`, `urun.fiyat_durumu_metni`); değeri kartı
     # besleyen yol `urun_svc.fiyat_yasini_isle` ile yazar (`izleme.
-    # izlemeler()` bunu yapar). Yazılmamışsa satır yok. Hedef satırı zaten
-    # "fiyat eski" diyorsa durum tekrarlanmaz (`/liste` ile aynı). Metin
-    # yalnızca sayı + sabit kelime: kaçış gerekmez.
-    hedef_durumu = izleme_svc.hedef_durumu(izleme) if izleme.hedef_fiyat else None
+    # izlemeler()` bunu yapar). Yazılmamışsa satır yok. Fiyat durumu
+    # izleme düzeyinde servisten (`izleme.fiyat_durumu_gosterim`, bulgu 6):
+    # hedef satırı zaten "fiyat eski" diyorsa orada None. Metin yalnızca
+    # sayı + sabit kelime: kaçış gerekmez.
+    hedef_durumu = izleme_svc.hedef_durumu(izleme)
     if yas := getattr(u, "fiyat_yasi_metni", None):
         satirlar.append(f"🕰 {yas}")
-    if hedef_durumu != "eski" and (neden := getattr(u, "fiyat_durumu_metni", None)):
+    if neden := izleme_svc.fiyat_durumu_gosterim(izleme, hedef_durumu):
         satirlar.append(f"ℹ️ {neden}")
     # F7 — fiyatı veren kaynağın sağlığı; kural ve cümle serviste. İşaret
     # varsa yalnızca uyarı notu, yoksa okuma yöntemi. Cümle kazınmış başlık

@@ -34,7 +34,11 @@ vi.mock('../bilesenler/AlimBolumu', () => ({ default: () => null }))
 function detayCiz(
   guncel: number | null,
   hedef: number | null,
-  durum: { hedefte?: boolean; eski_fiyatla_hedef_alti?: boolean } = {},
+  durum: {
+    hedefte?: boolean
+    eski_fiyatla_hedef_alti?: boolean
+    fiyat_durumu_gosterim?: string | null
+  } = {},
   urunEk: Partial<UrunDetay> = {},
 ) {
   izlemeVerisi.deger = izlemeDetay({
@@ -81,12 +85,13 @@ describe('İzleme detayı — hedef durumu (F3)', () => {
 
 describe('İzleme detayı — fiyat yaşı ve durumu (T2)', () => {
   it('fiyat yokken nedeni sunucunun metniyle gösterir', () => {
-    detayCiz(null, 1000, {}, { fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok' })
+    detayCiz(null, 1000, { fiyat_durumu_gosterim: 'stokta yok' },
+      { fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok' })
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
   })
 
-  it('yaş metni sunucudan; hedef "fiyat eski" dediyse durum notu tekrarlanmaz', () => {
-    detayCiz(800, 1000, { eski_fiyatla_hedef_alti: true }, {
+  it('yaş metni sunucudan; hedef "fiyat eski" dediyse sunucu durum notu vermez', () => {
+    detayCiz(800, 1000, { eski_fiyatla_hedef_alti: true, fiyat_durumu_gosterim: null }, {
       fiyat_bayat_gun: 9, fiyat_yasi_metni: '9 gün önceki fiyat',
       fiyat_ts: '2026-11-25T09:00:00', fiyat_eski: true,
       fiyat_durumu: 'eski', fiyat_durumu_metni: 'fiyat eski',
