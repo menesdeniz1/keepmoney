@@ -155,8 +155,40 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 
 > **Güncel plan [`YOL_HARITASI.md`](YOL_HARITASI.md)'dedir: Yol Haritası 2
 > (sistem ve uygulama), sahibi 4 Aralık 2026'da S1–S7 kararlarıyla birlikte
-> onayladı.** Sıradaki iş Aşama 1 (G1–G8). Bu bölümün geri kalanı o belgeden
-> önce yazıldı; çeliştiği yerde yol haritası geçerlidir.
+> onayladı.** Bu bölümün geri kalanı o belgeden önce yazıldı; çeliştiği yerde
+> yol haritası geçerlidir.
+>
+> **Yol Haritası 2 durumu (4 Aralık 2026, `main`):**
+>
+> - **Bitti ve `main`'de:** Aşama 1'in tamamı (G1–G8) · Aşama 2: M1, M2, M3,
+>   M4, M5, M7, M8 · Aşama 3: T1, T5 · Aşama 4: Y1, Y3, Y4.
+> - **Yarım:** T2. `t2-fiyat-durumu` dalında "YARIM" başlıklı tek commit var:
+>   worker yarıda durduruldu, kod doğrulanmadı, review edilmedi, testi
+>   yazılmadı. Dal, T1'in birleşmeden önceki hâline dayanıyor; önce `main`'i içine
+>   birleştir. Devralan işi baştan okumalı; beğenmezse dalı bırakıp T2'yi
+>   `main`'den yeniden başlatabilir.
+> - **Başlanmadı:** T3, T4, Y2. T2–T4 aynı dosyalara dokunur (`semalar.py`,
+>   `servisler/`, `arayuz/src`); paralel değil sırayla yapılmalı. Aşama 5
+>   tetikleyiciye bağlıdır.
+> - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
+>   arındırılmış örnek sayfalar (S4) konmadı.
+> - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
+>   `okuma_denemeleri`). Sahibinin gerçek veritabanına (`data/keepmoney.sqlite`)
+>   HENÜZ UYGULANMADI. Uygulamadan önce yedek al; `main`'deki tarama göç
+>   uygulanmadan o veritabanıyla çalışmaz.
+> - **Yolda öğrenilenler:** (1) `postgres` işi PR'da koşmaz; M2'nin testleri
+>   açtığı oturumu kapatmadığı için `main`'de 15 dakikada zaman aşımına
+>   düşüyordu. `conftest.py`'deki `motor` fikstürü artık şemayı yıkmadan önce
+>   `close_all_sessions()` çağırıyor (#80). Göç ya da oturum kullanan test
+>   ekleyen PR'da birleştirmeden önce `gh workflow run CI --ref <dal>`.
+>   (2) Windows'ta `time.monotonic` ~15,6 ms adımlarla ilerler; süre ölçen
+>   testte kısa `sleep` kararsızdır (#85).
+> - **Görünür davranış değişiklikleri** (ayrıntı ilgili PR'da): `tara` (CLI)
+>   sonunda bekleyen uyarıları Telegram'a iletir (M5) · `tara` okunamayan
+>   sayfayı `hata_html/<host>/` altına saklar (M8) · bot "Takipten çıkar" onay
+>   ister, `/liste` id gösterir (Y1) · bot `/durum` toplamı duraklatılmış,
+>   alınmış ve fiyatı eski izlemeleri katmaz; web paneline hesap özeti kutusu
+>   geldi (T1).
 >
 > **İlk yol haritası tamamlandı ve arşivlendi**
 > ([`YOL_HARITASI.2026-12-03-tamamlandi.md`](YOL_HARITASI.2026-12-03-tamamlandi.md)).
