@@ -726,17 +726,20 @@ class Tarayici(UyariUretici):
     # ── ürün tarama ──────────────────────────────────────────────
 
     def _kaynaklari_oku(self, urun: Product, sonuc: TaramaSonucu
-                        ) -> tuple[list[karar.KaynakOkumasi], int]:
-        """Ürünün kaynaklarını okur.
+                        ) -> tuple[list[karar.KaynakOkumasi], int, int]:
+        """Ürünün kaynaklarını okur. Her kaynak turda EN ÇOK BİR KEZ çekilir.
 
         Dönüş: (fiyatı kabul edilen okumalar, sayfası gerçekten okunan kaynak
-        sayısı). İkincisi fiyatı kabul edilenlerle birlikte stokta-yok ve
-        teyit bekleyen (`beklemede`) okumaları da sayar — site yanıt verdi,
-        ürün "kontrol edildi". Ertelenen, engellenen, inemeyen, fiyatı
-        bulunamayan ve çöken kaynaklar sayılmaz.
+        sayısı, bu tur teyit bekleyen kaynak sayısı). İkincisi fiyatı kabul
+        edilenlerle birlikte stokta-yok ve teyit bekleyen (`beklemede`)
+        okumaları da sayar — site yanıt verdi, ürün "kontrol edildi".
+        Ertelenen, engellenen, inemeyen, fiyatı bulunamayan ve çöken kaynaklar
+        sayılmaz. Üçüncüsü (M4) yalnızca BU TUR `karar.dogrula`nın "beklemede"
+        dediği okumaları sayar; kayıtlı `durum == "BEKLEMEDE"` sayılmaz.
         """
         okumalar: list[karar.KaynakOkumasi] = []
         yanit_alinan = 0
+        teyit_bekleyen = 0
 
         # Toplayıcı kaynaklar önce: tek sayfada N satıcının en ucuzu var,
         # bütçe biterse en değerli okuma elde kalmış olur.
@@ -771,6 +774,8 @@ class Tarayici(UyariUretici):
             if ((okuma.fiyat is not None and not reddedildi)
                     or reddedildi == "beklemede" or okuma.ekstra.get("stok_yok")):
                 yanit_alinan += 1
+            if reddedildi == "beklemede":
+                teyit_bekleyen += 1
             # Puan/yorum hangi kaynaktan gelirse gelsin ürüne işlenir
             if okuma.ekstra.get("puan") is not None:
                 urun.puan = okuma.ekstra["puan"]
@@ -783,7 +788,7 @@ class Tarayici(UyariUretici):
             if urun.ad_gecici and okuma.ekstra.get("baslik"):
                 urun.ad = okuma.ekstra["baslik"]
                 urun.ad_gecici = False
-        return okumalar, yanit_alinan
+        return okumalar, yanit_alinan, teyit_bekleyen
 
     def _taze_onceki_okumalar(self, urun: Product, haric: set[str]
                               ) -> list[karar.KaynakOkumasi]:
@@ -821,7 +826,8 @@ class Tarayici(UyariUretici):
 
         self._hedef_onbellegi = {urun.id: self._en_dusuk_hedef(urun.id)}
         try:
-            okumalar, yanit_alinan = self._kaynaklari_oku(urun, sonuc)
+            okumalar, yanit_alinan, teyit_bekleyen = self._kaynaklari_oku(
+                urun, sonuc)
         finally:
             self._hedef_onbellegi = {}
 
@@ -902,6 +908,12 @@ class Tarayici(UyariUretici):
         # M2 — İSTİSNA: bütün kaynaklar engel beklemesindeyse 30 dakikada bir
         # denemek anlamsız (kaynak okunmayacak); ürün en erken biten
         # beklemeye kurulur.
+        # M4 — bu tur bir kaynak teyit bekliyorsa ("beklemede") ikinci okuma
+        # olağan aralığa (3 saat / 24 saat) kalmaz: ürün `ARALIK_MIN_DK`
+        # sonraya kurulur. Teyit AYNI turda yapılmaz — aynı sayfa saniyeler
+        # sonra aynı ayıklayıcıdan geçerse yanlış okuma kendini teyit eder
+        # (bkz. `karar.asiri_supheli`); ayrışmayı süre sağlar. Teyit bekleyen
+        # okuma `yanit_alinan`a sayıldığından M2 dalıyla çakışmaz.
         simdi = utc_simdi()
         bitisler = [self._engel_beklemesi_bitisi(k, simdi) for k in urun.sources]
         if not yanit_alinan and bitisler and all(b is not None for b in bitisler):
@@ -911,7 +923,8 @@ class Tarayici(UyariUretici):
             urun.sonraki_kontrol = en_erken
         else:
             urun.kontrol_araligi_dk = (self._sonraki_aralik(urun, gecmis)
-                                       if yanit_alinan else ARALIK_MIN_DK)
+                                       if yanit_alinan and not teyit_bekleyen
+                                       else ARALIK_MIN_DK)
             urun.sonraki_kontrol = simdi + timedelta(
                 minutes=urun.kontrol_araligi_dk)
         self.db.commit()
