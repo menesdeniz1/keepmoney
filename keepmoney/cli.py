@@ -721,6 +721,7 @@ def _iletim_satiri(t: dict) -> str:
 
 
 def k_tara(db: Session, a) -> tuple[object, str]:
+    from . import hata_sayfalari
     from .worker import TaramaSonucu, Tarayici
 
     urunler: list[Product] = []
@@ -776,7 +777,9 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         # S5 — engelli kaynağın beklemesini YALNIZCA tek `--izleme <id>` aşar;
         # tur, `--set`, `--gunluk` ve çoklu istek aşmaz (kural worker'da).
         tek_izleme = a.set is None and len(a.izleme or []) == 1
-        tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme)
+        # M8 — okunamayan sayfaların HTML'i `hata_html/` altına saklanır.
+        tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme,
+                            sayfa_deposu=hata_sayfalari.varsayilan_depo())
         if gunluk is not None:
             # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
             # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış

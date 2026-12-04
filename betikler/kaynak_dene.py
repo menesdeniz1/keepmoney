@@ -18,6 +18,7 @@ KULLANIM
     python betikler/kaynak_dene.py <url> [<url> ...]
     python betikler/kaynak_dene.py --dosya linkler.txt
     python betikler/kaynak_dene.py --dosya linkler.txt --html-kaydet hata_html/
+    python betikler/kaynak_dene.py --incele hata_html/      (ağsız, klasör)
 
 `linkler.txt`: her satırda bir URL; `#` ile başlayan satırlar ve boş satırlar
 atlanır.
@@ -116,7 +117,7 @@ def _bagimlilik_uyarisi(hata: ImportError, windows: bool | None = None,
 
 
 try:
-    from keepmoney import siteler
+    from keepmoney import hata_sayfalari, siteler
     from keepmoney.ayikla import (
         _corba,
         _ld_bloklari,
@@ -669,6 +670,45 @@ def incele(yol: pathlib.Path, domain: str | None = None) -> int:
     return 0
 
 
+def klasoru_incele(klasor: pathlib.Path) -> int:
+    """M8 — klasördeki (alt klasörler dahil) bütün sayfaları AĞA ÇIKMADAN
+    çıkarım hattından geçirir; sayfa başına tek satır + özet.
+
+    Site: `<host>/<sha1>.html` düzeninde klasör adı, `--html-kaydet`in
+    `<domain>-<hash>.html` adında dosya adı. Kural bulunamayan sayfa
+    atlanmaz: varsayılan zincirle koşar ve "kural bulunamadı" diye yazılır.
+    Ayrıntı için tek dosyayla `--incele` çalıştır.
+    """
+    sonuclar = hata_sayfalari.klasoru_incele(klasor)
+    print(f"Klasör: {klasor}  ({len(sonuclar)} sayfa)")
+    if not sonuclar:
+        print("   (.html sayfası yok)")
+        return 0
+    for s in sonuclar:
+        if s.fiyat is not None:
+            isaret = "!" if s.guven in ZAYIF_GUVEN else "+"
+            deger = f"{tl(s.fiyat)}  [{s.guven}]"
+        else:
+            isaret, deger = "-", s.sonuc
+        kural = "" if s.kural_var else "  (kural bulunamadı)"
+        print(f" {isaret} {s.host:<24} {deger:<28} {(s.baslik or '')[:40]}"
+              f"{kural}")
+        print(f"     {s.dosya}")
+
+    print("\n" + "─" * 78)
+    okunan = sum(1 for s in sonuclar if s.fiyat is not None)
+    print(f"OKUMA: {okunan}/{len(sonuclar)}  ·  "
+          + ", ".join(f"{k}={v}" for k, v in
+                      sorted(Counter(s.sonuc for s in sonuclar).items())))
+    print("\nSite başına:")
+    for host in sorted({s.host for s in sonuclar}):
+        grup = [s for s in sonuclar if s.host == host]
+        ok = sum(1 for s in grup if s.fiyat is not None)
+        print(f"  {host:<26} {ok}/{len(grup)}"
+              + ("" if grup[0].kural_var else "   (kural bulunamadı)"))
+    return 0 if okunan == len(sonuclar) else 1
+
+
 def main() -> int:
     ayristirici = argparse.ArgumentParser(
         description="Gerçek ürün linklerine karşı çekme + fiyat çıkarımı dener.")
@@ -679,16 +719,21 @@ def main() -> int:
         help="fiyat okunamayan sayfaların HTML'ini buraya yazar — seçici "
              "yazarken sayfayı elde tutmak gerekir")
     ayristirici.add_argument(
-        "--incele", metavar="DOSYA",
+        "--incele", metavar="DOSYA|KLASOR",
         help="kaydedilmiş bir HTML'i AĞA ÇIKMADAN çözümler: çıkarım "
-             "zincirinin hangi adımı neden tuttu/tutmadı")
+             "zincirinin hangi adımı neden tuttu/tutmadı. Klasör verilirse "
+             "içindeki bütün sayfalar (alt klasörler dahil, ör. hata_html/) "
+             "sayfa başına tek satırla")
     ayristirici.add_argument(
         "--site", help="--incele ile: kural dosyası hangi site (dosya adından "
                        "bulunamazsa)")
     args = ayristirici.parse_args()
 
     if args.incele:
-        return incele(pathlib.Path(args.incele), args.site)
+        yol = pathlib.Path(args.incele)
+        if yol.is_dir():
+            return klasoru_incele(yol)
+        return incele(yol, args.site)
 
     linkler = _linkleri_oku(args)
     if not linkler:
