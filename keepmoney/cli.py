@@ -34,11 +34,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
 import re
 import sys
+import typing
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -51,7 +53,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import semalar
-from .fiyat import ek_dahil_metni, parse_tl, tl
+from .fiyat import ek_dahil_metni, eksi_tutar_mi, parse_tl, tl
 from .models import Product, User, Watch
 from .servisler import iletim as iletim_svc
 from .servisler import izleme as izleme_svc
@@ -72,7 +74,9 @@ EPOSTA_ORTAM = "KEEPMONEY_CLI_EPOSTA"
 # Salt-okur komutlar yedek almaz — bakmak veriyi riske atmaz.
 YAZAN_KOMUTLAR = frozenset({"ekle", "hedef", "sil", "set-olustur", "set-ekle",
                             "set-cikar", "set-sil", "tara", "duraklat", "surdur",
-                            "aldim", "vazgec", "kaynak-onayla", "ek-maliyet"})
+                            "aldim", "vazgec", "kaynak-onayla", "ek-maliyet",
+                            # Y4
+                            "uyari-okundu", "set-guncelle", "sustur", "kaynak-ekle"})
 
 
 class CliHatasi(Exception):
@@ -302,8 +306,8 @@ def k_ekle(db: Session, a) -> tuple[object, str]:
 
 
 # `parse_tl` işareti yutar ("-500" → 500) ve 0'ı None'a düşürür; ikisi de
-# kullanıcıya yanlış bir mesajla (ya da hiç hatasız) dönerdi.
-_EKSI_ISARETLERI = ("-", "−", "–", "—")
+# kullanıcıya yanlış bir mesajla (ya da hiç hatasız) dönerdi. Eksi işareti
+# `eksi_tutar_mi` ile sorulur (Unicode eksi ve "₺-500" gibi önekli yazım dahil).
 
 
 def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50", *,
@@ -314,7 +318,7 @@ def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50", *,
     konumsal argümanda çıkış 1 (eskisi gibi); `secenek=True` (`--hedef`,
     `--butce`) ise argparse'ın eski davranışı gibi çıkış 2."""
     temiz = metin.strip()
-    if temiz.startswith(_EKSI_ISARETLERI):
+    if eksi_tutar_mi(temiz):
         raise KullanimHatasi(
             f"{ad} sıfırdan büyük olmalı, eksi tutar olmaz: {metin!r} "
             f"(örnek: {ornek})")
@@ -351,8 +355,8 @@ def k_ek_maliyet(db: Session, a) -> tuple[object, str]:
         ek = None
     else:
         # parse_tl işareti yutar ("-500" → 500); eksi tutar sessizce artıya
-        # dönmesin.
-        if a.tutar.strip().startswith("-"):
+        # dönmesin (Unicode eksi ve "₺-500" dahil, bkz. `eksi_tutar_mi`).
+        if eksi_tutar_mi(a.tutar):
             raise CliHatasi("Ek maliyet sıfırdan büyük olmalı; kaldırmak için 'yok'")
         ek = parse_tl(a.tutar)          # 0 da burada None'a düşer
         if ek is None:
@@ -664,12 +668,123 @@ def k_set_sil(db: Session, a) -> tuple[object, str]:
 
 def k_uyarilar(db: Session, a) -> tuple[object, str]:
     k = _kullanici(db, a.eposta)
+    # Y4 — `--izleme`/`--tur` süzgeçleri servis sorgusunda (API'deki
+    # `watch_id`/`tur` ile aynı); başka hesabın izlemesi boş liste verir.
     veri = [_sema(semalar.UyariYaniti, u)
-            for u in uyari_svc.listele(db, k, a.okunmamis, a.limit)]
+            for u in uyari_svc.listele(db, k, a.okunmamis, a.limit,
+                                       tur=a.tur, watch_id=a.izleme_id)]
     metin = "\n".join(
         f"{'•' if not u['okundu'] else ' '} {_zaman(_dt(u['created_at']))} "
         f"[{u['tur']}] {u['baslik']} — {u['mesaj']}" for u in veri)
     return veri, metin or "Uyarı yok."
+
+
+def k_uyari_okundu(db: Session, a) -> tuple[object, str]:
+    """Y4 — uyarıları okundu işaretler (web: `POST /api/uyarilar/{id}/okundu`
+    ve `/hepsi-okundu`). Sahiplik süzgeci serviste: başka hesabın uyarısı
+    "bulunamadı" sayılır."""
+    k = _kullanici(db, a.eposta)
+    if a.hepsi:
+        n = uyari_svc.hepsini_okundu_isaretle(db, k)
+        return {"isaretlenen": n}, f"{n} uyarı okundu işaretlendi."
+    idler = list(dict.fromkeys(a.uyari_idler))      # tekrarları at, sırayı koru
+    isaretlenen = [i for i in idler if uyari_svc.okundu_isaretle(db, k, i)]
+    bulunamadi = [i for i in idler if i not in isaretlenen]
+    if not isaretlenen:
+        raise CliHatasi("Uyarı bulunamadı: " + ", ".join(f"#{i}" for i in bulunamadi))
+    satirlar = ["Okundu: " + ", ".join(f"#{i}" for i in isaretlenen)]
+    if bulunamadi:
+        satirlar.append("Bulunamadı: " + ", ".join(f"#{i}" for i in bulunamadi))
+    return {"isaretlenen": isaretlenen, "bulunamadi": bulunamadi}, "\n".join(satirlar)
+
+
+def k_set_guncelle(db: Session, a) -> tuple[object, str]:
+    """Y4 — set adı ve/veya bütçesi (web: `PATCH /api/setler/{id}`).
+    Doğrulama API ile aynı şemadan, kural `set_svc.guncelle`de; `--butce
+    yok` bütçeyi kaldırır."""
+    k = _kullanici(db, a.eposta)
+    alanlar = {}
+    if a.ad is not None:
+        alanlar["ad"] = a.ad
+    if a.butce is not None:
+        alanlar["hedef_butce"] = None if a.butce == "yok" else a.butce
+    istek = semalar.SetGuncelleIstegi(**alanlar)
+    s = set_svc.guncelle(db, k, a.set_id, **istek.model_dump(exclude_unset=True))
+    veri = _sema(semalar.SetYaniti, set_svc.ozet(db, s))
+    return veri, "Set güncellendi: " + _set_satiri(veri)
+
+
+def k_sustur(db: Session, a) -> tuple[object, str]:
+    """Y4 — izlemeyi N gün susturur ya da susturmayı kaldırır ('yok').
+    Web'deki "7 gün sustur" ve bottaki "1 hafta sustur" düğmesiyle aynı
+    alan (`sustur_gun`) ve aynı servis (`izleme_svc.guncelle`)."""
+    k = _kullanici(db, a.eposta)
+    istek = semalar.IzlemeGuncelleIstegi(sustur_gun=a.gun)
+    w = izleme_svc.guncelle(db, k, a.izleme_id, **istek.model_dump(exclude_unset=True))
+    veri = _izleme_yaniti(w)
+    bas = f"#{veri['id']} {veri['urun']['ad']}"
+    if veri["sustur_bitis"] is None:
+        return veri, f"{bas}: susturma kaldırıldı."
+    return veri, (f"{bas}: {a.gun} gün susturuldu (bitiş "
+                  f"{_zaman(_dt(veri['sustur_bitis']))}). Bu sürede bu izleme "
+                  "için fiyat, set ve alım sonrası uyarısı üretilmez; tarama "
+                  "sürer. Kaldırmak için: sustur "
+                  f"{veri['id']} yok")
+
+
+def k_kaynak_ara(db: Session, a) -> tuple[object, str]:
+    """Y4 — ürünü toplayıcıda (akakçe) arar, adayları listeler. AĞA ÇIKAR,
+    HİÇBİR ŞEY YAZMAZ: bağlamak kullanıcının seçimiyle `kaynak-ekle`dir
+    (otomatik eşleştirme yok, bkz. `toplayici.py`). Sorgu seçimi serviste
+    (`izleme_svc.urun_arama_sorgusu`), akış API'deki `kaynak-onerileri`
+    ucuyla aynı."""
+    from . import toplayici
+
+    k = _kullanici(db, a.eposta)
+    w = izleme_svc.izleme_getir(db, k, a.izleme_id)
+    sorgu = izleme_svc.urun_arama_sorgusu(w.product, a.sorgu)
+    if sorgu is None:
+        raise CliHatasi("Ürün adı henüz okunmadı ve linkten arama metni "
+                        "çıkarılamadı — ne arayacağını --sorgu ile yaz "
+                        "(ör. marka ve model).")
+    cekici = a.cekici_fabrikasi()
+    try:
+        # Toplayıcı ve çekici structlog'la günlük yazar; CLI günlüğü
+        # yapılandırmadığı için structlog varsayılanı STDOUT'a basar ve
+        # `--json` çıktısı tek geçerli belge olmaktan çıkardı. Günlük stderr'e.
+        with contextlib.redirect_stdout(sys.stderr):
+            oneriler = toplayici.ara(cekici, sorgu)
+    except (toplayici.ErisimHatasi, toplayici.MesgulHata) as e:
+        raise CliHatasi(str(e)) from e
+    finally:
+        kapat = getattr(cekici, "kapat", None)
+        if kapat is not None:
+            kapat()
+    adaylar = [_sema(semalar.KaynakOnerisi, dataclasses.asdict(o)) for o in oneriler]
+    veri = {"izleme_id": w.id, "sorgu": sorgu, "adaylar": adaylar}
+    if not adaylar:
+        return veri, f"#{w.id} için toplayıcıda eşleşme yok (arama: {sorgu!r})."
+    satirlar = [(f"#{w.id} için adaylar (arama: {sorgu!r}) — aynı ürün olduğunu "
+                 "kontrol et, otomatik bağlanmaz:")]
+    satirlar += [f"  {n}. {o['ad']}\n     {o['url']}" for n, o in enumerate(adaylar, 1)]
+    satirlar.append(f"Bağlamak için: kaynak-ekle {w.id} <url>")
+    return veri, "\n".join(satirlar)
+
+
+def k_kaynak_ekle(db: Session, a) -> tuple[object, str]:
+    """Y4 — kullanıcının SEÇTİĞİ adresi izlenen ürüne kaynak olarak bağlar
+    (web: `POST /api/izlemeler/{id}/kaynaklar`). Sahiplik, kanonik URL,
+    SSRF kapısı ve "başka ürüne bağlı" kuralı `izleme_svc.kaynak_ekle`de."""
+    k = _kullanici(db, a.eposta)
+    istek = semalar.KaynakEkleIstegi(url=a.url)
+    onceki = {kn.id for kn in izleme_svc.izleme_getir(db, k, a.izleme_id).product.sources}
+    kaynak = izleme_svc.kaynak_ekle(db, k, a.izleme_id, str(istek.url))
+    db.commit()                 # servis yalnızca flush eder; rota da burada commit eder
+    veri = _sema(semalar.KaynakYaniti, urun_svc._kaynak(kaynak))
+    if veri["id"] in onceki:
+        return veri, f"#{a.izleme_id}: bu adres zaten ürünün kaynağı ({veri['host']})."
+    return veri, (f"#{a.izleme_id}: kaynak eklendi — {veri['host']} "
+                  f"(kaynak {veri['id']}). İlk taramada okunur.")
 
 
 def _tara_sonrasi_ilet(db: Session) -> dict:
@@ -770,8 +885,10 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         # tur, `--set`, `--gunluk` ve çoklu istek aşmaz (kural worker'da).
         tek_izleme = a.set is None and len(a.izleme or []) == 1
         # M8 — okunamayan sayfaların HTML'i `hata_html/` altına saklanır.
+        # T5 — ürün başına sonuç yalnızca burada açılır (zamanlayıcı açmaz).
         tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme,
-                            sayfa_deposu=hata_sayfalari.varsayilan_depo())
+                            sayfa_deposu=hata_sayfalari.varsayilan_depo(),
+                            urun_sonuclari=True)
         if gunluk is not None:
             # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
             # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış
@@ -792,6 +909,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                     except ObjectDeletedError:
                         silinen.append({"urun_id": b["urun_id"],
                                         "izleme_idler": b["izleme_idler"]})
+                        tarayici.urun_atlandi(sonuc, b["urun_id"], b["ad"], "silinen")
                         continue
                     if tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
                         gunluk["taranan"].append(b)
@@ -816,6 +934,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                         urun_id = kimlik[0] if kimlik else None
                         silinen.append({"urun_id": urun_id,
                                         "izleme_idler": izleme_idleri.get(urun_id, [])})
+                        tarayici.urun_atlandi(sonuc, urun_id, None, "silinen")
                         continue
                     if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
                         kirada.append({"urun_id": urun_id, "ad": urun_ad,
@@ -824,10 +943,21 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         kapat = getattr(cekici, "kapat", None)
         if kapat is not None:
             kapat()
+    if gunluk is not None:
+        # Seçimde bütün kaynakları engel beklemesinde bulunan ürünler
+        # taranmadı; satırları yine görünür (ad ve zaman seçimde yok).
+        for uid in gunluk["engel_beklemesinde"]:
+            tarayici.urun_atlandi(sonuc, uid, None, "ertelendi",
+                                  sebep="engel-beklemesi")
 
     telegram = _tara_sonrasi_ilet(db)
 
     veri = dataclasses.asdict(sonuc)
+    # T5 — satırlar worker'ın tur sırasında tuttuğu sonuçlardır; burada
+    # yalnızca izleme kimlikleri eklenir (tur kipinde bilinmez: None) ve
+    # zamanlar JSON'a çevrilir.
+    bilinen = izleme_idleri if (acik_istek or gunluk is not None) else None
+    veri["urunler"] = [_urun_satiri_json(u, bilinen) for u in veri["urunler"]]
     veri["kirada"] = kirada
     veri["silinen"] = silinen
     veri["telegram"] = telegram
@@ -837,6 +967,8 @@ def k_tara(db: Session, a) -> tuple[object, str]:
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
              f"Fiyatı değişen: {sonuc.fiyat_degisen} · üretilen uyarı: {sonuc.uretilen_uyari}")
+    if veri["urunler"]:
+        metin += "\n" + _urun_satirlari_metni(veri["urunler"])
     if kirada:
         metin += ("\nŞu an başka bir tarayıcıda taranıyor, atlandı "
                   "(birkaç dakika sonra yeniden dene):\n"
@@ -854,6 +986,73 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
     metin += "\n" + _iletim_satiri(telegram)
     return veri, metin
+
+
+def _urun_satiri_json(u: dict, izleme_idleri: dict[int, list[int]] | None) -> dict:
+    """T5 — worker'ın ürün satırını JSON'a hazırlar: `izleme_idler` (tur
+    kipinde None: tur bütün kullanıcıların ürünlerini tarar) ve ISO zamanlar."""
+    u["izleme_idler"] = (izleme_idleri.get(u["urun_id"], [])
+                         if izleme_idleri is not None else None)
+    if u["sonraki_kontrol"] is not None:
+        u["sonraki_kontrol"] = u["sonraki_kontrol"].isoformat()
+    for k in u["kaynaklar"]:
+        if k["bekleme_bitisi"] is not None:
+            k["bekleme_bitisi"] = k["bekleme_bitisi"].isoformat()
+    return u
+
+
+def _urun_durumu_metni(u: dict) -> str:
+    d, sebep = u["durum"], u["sebep"]
+    if d == "okundu":
+        eski = (f" (önceki {tl(u['eski_fiyat'])})"
+                if u["fiyat_degisti"] and u["eski_fiyat"] is not None else "")
+        return f"{tl(u['fiyat'])} okundu{eski}"
+    if d == "onceki_fiyat":
+        return (f"{tl(u['fiyat'])} (bu tur okunmadı, önceki taze okuma; "
+                f"bu tur: {sebep})")
+    if d == "teyit_bekliyor":
+        return "teyit bekliyor (ikinci okuma sonraki denemede)"
+    if d == "stok_yok":
+        return "stokta yok"
+    if d == "kirada":
+        return "atlandı: başka bir tarayıcıda taranıyor"
+    if d == "silinen":
+        return "atlandı: tarama sırasında silindi"
+    if d == "tarama_hatasi":
+        return f"tarama hatası: {sebep}"
+    return f"{'ertelendi' if d == 'ertelendi' else 'okunamadı'}: {sebep or '—'}"
+
+
+def _urun_satirlari_metni(urunler: list[dict]) -> str:
+    """T5 — `tara` düz metninde ürün başına satır: sonuç, gösterilen
+    kaynak ve okuma yöntemi, sonraki deneme. Birden çok kaynağı olan
+    üründe her kaynağın bu turki sonucu alt satırda; geri alınan üründe
+    (tarama hatası / tarama sırasında silindi) tek kaynak da olsa alt satır
+    yazılır ve "geri alındı" der."""
+    satirlar = ["Ürünler:"]
+    for u in urunler:
+        kim = f"ürün {u['urun_id']}"
+        if u["izleme_idler"]:
+            kim += f", izleme {', '.join(map(str, u['izleme_idler']))}"
+        ek = [x for x in (u["host"], u["yontem"] if u["yontem"] != "yok" else None)
+              if x]
+        if u["sonraki_kontrol"]:
+            ek.append(f"sonraki deneme {_zaman(_dt(u['sonraki_kontrol']))}")
+        satirlar.append(f"  - {u['ad'] or 'ad bilinmiyor'} ({kim}): "
+                        + " · ".join([_urun_durumu_metni(u), *ek]))
+        if len(u["kaynaklar"]) > 1 or any(k["geri_alindi"] for k in u["kaynaklar"]):
+            for k in u["kaynaklar"]:
+                parca = [f"{k['host']}: {k['sebep']}"]
+                if k["fiyat"] is not None:
+                    parca.append(tl(k["fiyat"]))
+                if k["yontem"] and k["yontem"] != "yok":
+                    parca.append(k["yontem"])
+                if k["bekleme_bitisi"]:
+                    parca.append(f"bekleme {_zaman(_dt(k['bekleme_bitisi']))} bitişli")
+                if k["geri_alindi"]:
+                    parca.append("geri alındı (kaydedilmedi)")
+                satirlar.append("      " + " · ".join(parca))
+    return "\n".join(satirlar)
 
 
 def _gunluk_metni(g: dict) -> str:
@@ -1006,13 +1205,30 @@ def _uyari_limiti(s: str) -> int:
 # Kimlik taşıyan argümanlar (`dest` adları). Tek tek `type=` ile değil burada
 # doğrulanır ki `--json` ile hata JSON dönebilsin ve veritabanına dokunulmasın.
 _KIMLIK_ALANLARI = ("izleme_id", "set_id", "kaynak", "set")
-_KIMLIK_LISTELERI = ("izleme_idler", "izleme")
+_KIMLIK_LISTELERI = ("izleme_idler", "izleme", "uyari_idler")
 
 
 def _kimlik_dogrula(deger) -> None:
     if not 1 <= deger <= EN_BUYUK_KIMLIK:
         raise KullanimHatasi(
             f"Kimlik 1 ile {EN_BUYUK_KIMLIK} arasında olmalı: {deger}")
+
+
+def _sustur_gunu(metin: str) -> int:
+    """`sustur` gün argümanı: 'yok' (ya da 0) susturmayı kaldırır. Sınırlar
+    servisteki `TAMSAYI_SINIRLARI` (şemayla aynı); dışı kullanım hatası."""
+    temiz = metin.strip().lower()
+    if temiz == "yok":
+        return 0
+    alt, ust = izleme_svc.TAMSAYI_SINIRLARI["sustur_gun"]
+    try:
+        gun = int(temiz)
+    except ValueError:
+        gun = None
+    if gun is None or not alt <= gun <= ust:
+        raise KullanimHatasi(f"Gün {alt + 1} ile {ust} arasında tam sayı olmalı "
+                             f"(kaldırmak için 'yok'): {metin!r}")
+    return gun
 
 
 def _argumanlari_dogrula(a) -> None:
@@ -1034,6 +1250,18 @@ def _argumanlari_dogrula(a) -> None:
         _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da kaldırmak için 'yok'")
     elif a.komut == "aldim" and a.fiyat is not None:
         _fiyat_coz(a.fiyat)
+    elif a.komut == "uyari-okundu":
+        if a.hepsi == bool(a.uyari_idler):
+            raise KullanimHatasi("Uyarı kimliği ya da --hepsi ver (ikisi birlikte olmaz)")
+    elif a.komut == "set-guncelle":
+        if a.ad is None and a.butce is None:
+            raise KullanimHatasi("Değiştirilecek bir şey yok: --ad ya da --butce ver")
+        if a.butce is not None:
+            a.butce = ("yok" if a.butce.strip().lower() == "yok" else _fiyat_coz(
+                a.butce, "45000, 45.000,50 ya da kaldırmak için 'yok'",
+                ad="--butce", secenek=True))
+    elif a.komut == "sustur":
+        a.gun = _sustur_gunu(a.gun)
     elif a.komut == "tara":
         if a.gunluk and (a.izleme or a.set is not None):
             raise KullanimHatasi("--gunluk, --izleme ya da --set ile birlikte verilmez")
@@ -1134,6 +1362,34 @@ def ayristirici() -> argparse.ArgumentParser:
     sp = ekle("uyarilar", k_uyarilar, "son uyarılar")
     sp.add_argument("--okunmamis", action="store_true")
     sp.add_argument("--limit", type=_uyari_limiti, default=uyari_svc.VARSAYILAN_LIMIT)
+    sp.add_argument("--izleme", dest="izleme_id", type=int, metavar="ID",
+                    help="yalnızca bu izlemenin uyarıları")
+    sp.add_argument("--tur", nargs="+", choices=typing.get_args(semalar.UyariTuru),
+                    metavar="TUR", help="yalnızca bu tür(ler): "
+                    + ", ".join(typing.get_args(semalar.UyariTuru)))
+    sp = ekle("uyari-okundu", k_uyari_okundu, "uyarıları okundu işaretle "
+              "(--hepsi: okunmamışların hepsi)")
+    sp.add_argument("uyari_idler", type=int, nargs="*", metavar="UYARI_ID")
+    sp.add_argument("--hepsi", action="store_true")
+    sp = ekle("set-guncelle", k_set_guncelle, "set adını ve/veya bütçesini "
+              "değiştir (--butce yok: bütçeyi kaldır)")
+    sp.add_argument("set_id", type=int)
+    sp.add_argument("--ad")
+    sp.add_argument("--butce", metavar="FIYAT|yok")
+    sp = ekle("sustur", k_sustur, "izlemeyi GUN gün sustur (fiyat, set ve alım "
+              "sonrası uyarısı üretilmez; tarama sürer) ya da susturmayı "
+              "kaldır ('yok'); hedef değişirse susturma da kalkar")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("gun", metavar="GUN|yok")
+    sp = ekle("kaynak-ara", k_kaynak_ara, "ürünü toplayıcıda (akakçe) ara, "
+              "aday kaynakları listele; AĞA ÇIKAR, hiçbir şey yazmaz")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("--sorgu", metavar="METIN",
+                    help="ürün adı yerine bununla ara (2-120 karakter)")
+    sp = ekle("kaynak-ekle", k_kaynak_ekle, "seçilen adresi ürüne ikinci "
+              "kaynak olarak bağla (otomatik eşleştirme yok)")
+    sp.add_argument("izleme_id", type=int)
+    sp.add_argument("url")
     sp = ekle("tara", k_tara, "tek tarama turu çalıştır, sonunda bekleyen uyarıları Telegram'a "
               "ilet (sessiz saatte ertelenenler bekler, bot token yoksa atlanır); "
               "--izleme/--set verilmezse TÜM hesapların sırası gelen ve en az bir "

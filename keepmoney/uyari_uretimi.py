@@ -546,8 +546,12 @@ class UyariUretici:
         if all(k.bozuk_uyarildi for k in bozuklar):
             return 0                      # bu arıza için zaten haber verildi
 
-        izleyenler = self.db.query(Watch).filter(
+        # Kilitli ("aldım" denmiş) izleme bu uyarıyı almaz: fiyat uyarılarında
+        # olduğu gibi (`_watch_uyarilari`) kullanıcı artık bu ürünün fiyatını
+        # beklemiyor; set toplamına sabit `kilitli_fiyat` ile girer.
+        izleyenler = [w for w in self.db.query(Watch).filter(
             Watch.product_id == urun.id, Watch.aktif.is_(True)).all()
+            if not w.kilitli]
 
         sebepler = ", ".join(sorted({self._bozuk_sebebi(k) for k in bozuklar}))
         for w in izleyenler:

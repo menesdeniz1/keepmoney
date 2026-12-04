@@ -20,6 +20,9 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli setler --json
 .venv\Scripts\python.exe -m keepmoney.cli karsilastir <set_id> --json
 .venv\Scripts\python.exe -m keepmoney.cli uyarilar --okunmamis --json
+.venv\Scripts\python.exe -m keepmoney.cli uyarilar --izleme <id> --tur <TUR> <TUR> --json
+.venv\Scripts\python.exe -m keepmoney.cli uyari-okundu <uyari_id> <uyari_id>
+.venv\Scripts\python.exe -m keepmoney.cli uyari-okundu --hepsi
 .venv\Scripts\python.exe -m keepmoney.cli ekle <url> --hedef <fiyat>
 .venv\Scripts\python.exe -m keepmoney.cli hedef <id> <fiyat|yok>
 .venv\Scripts\python.exe -m keepmoney.cli sil <id>
@@ -27,12 +30,16 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 .venv\Scripts\python.exe -m keepmoney.cli vazgec <id>
 .venv\Scripts\python.exe -m keepmoney.cli ek-maliyet <id> <tutar|yok>
 .venv\Scripts\python.exe -m keepmoney.cli kaynak-onayla <id> [--kaynak <kaynak_id>]
+.venv\Scripts\python.exe -m keepmoney.cli kaynak-ara <id> [--sorgu "<metin>"] --json
+.venv\Scripts\python.exe -m keepmoney.cli kaynak-ekle <id> <url>
+.venv\Scripts\python.exe -m keepmoney.cli sustur <id> <gun|yok>
 .venv\Scripts\python.exe -m keepmoney.cli tara --izleme <id>
 .venv\Scripts\python.exe -m keepmoney.cli tara --set <set_id>
 .venv\Scripts\python.exe -m keepmoney.cli tara --gunluk [--sure <dk>]
 .venv\Scripts\python.exe -m keepmoney.cli duraklat <id> <id>
 .venv\Scripts\python.exe -m keepmoney.cli surdur <id> <id>
 .venv\Scripts\python.exe -m keepmoney.cli set-olustur "<ad>" --butce <fiyat> --izleme <id> <id>
+.venv\Scripts\python.exe -m keepmoney.cli set-guncelle <set_id> --ad "<ad>" --butce <fiyat|yok>
 .venv\Scripts\python.exe -m keepmoney.cli set-ekle <set_id> <id> <id>
 .venv\Scripts\python.exe -m keepmoney.cli set-cikar <set_id> <id>
 .venv\Scripts\python.exe -m keepmoney.cli set-sil <set_id>
@@ -41,17 +48,24 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
 - Birden fazla hesap varsa komutlar `--eposta` ister. Hangi hesap olduğunu
   kullanıcıya sor; e-postaları veritabanından listeleme.
 - `ekle`, `hedef`, `sil`, `aldim`, `vazgec`, `ek-maliyet`, `kaynak-onayla`,
-  `duraklat`, `surdur` ve `set-*` veriyi değiştirir: kullanıcı açıkça
+  `duraklat`, `surdur`, `uyari-okundu`, `sustur`, `kaynak-ekle` ve `set-*`
+  (`set-guncelle` dahil) veriyi değiştirir: kullanıcı açıkça
   istediğinde çalıştır. `sil` ve `set-sil` her zaman onay ister (`--evet`
   yalnızca kullanıcı onayladıysa). `set-cikar`/`set-sil` izlemeleri silmez.
   `kaynak-onayla` "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı"
   işaretini kaldırır; yalnızca kullanıcı linki kontrol edip işaretin yanlış
   olduğunu söylediyse çalıştır.
+- `kaynak-ara` toplayıcıya (akakçe) istek atar, ağa çıkar: yalnızca
+  istendiğinde çalıştır. Hiçbir şey yazmaz; adayı kullanıcıya göster,
+  `kaynak-ekle` yalnızca kullanıcının seçtiği URL ile (otomatik bağlama yok).
 - `tara` gerçek mağaza sitelerine istek atar ve dakikalar sürebilir; yalnızca
   istendiğinde ve dar kapsamla (`--izleme` ya da `--set`) çalıştır;
   `--gunluk` (bugün okunmamış ürünler) istenince çalışabilir. Sonunda
   bekleyen uyarıları Telegram'a iletir (sessiz saatte ertelenenler bekler; bot
   token yoksa atlanır); sonuç çıktıda/JSON'da `telegram` alanında.
+- `tara --json` ürün başına sonucu `urunler` listesinde verir (`durum`, yeni
+  `fiyat` ya da `sebep`, `yontem`, `sonraki_kontrol`, kaynak başına
+  `kaynaklar`); kullanıcıya tarama özetini sayılardan değil bu listeden yap.
 - `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.
 
 ## Geliştirme

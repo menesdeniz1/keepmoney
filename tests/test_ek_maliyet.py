@@ -526,10 +526,10 @@ def test_cli_aldim_ek_notu(fabrika, db, capsys):
 # ─────────────────────────── bot ───────────────────────────
 
 def test_bot_liste_ek_isareti_ve_kalan(db):
-    _izleme(db, "Ekli", fiyat=17900.0, hedef=18000.0, ek_maliyet=500.0)
+    w = _izleme(db, "Ekli", fiyat=17900.0, hedef=18000.0, ek_maliyet=500.0)
     metin = kartlar.liste_metni(izleme_svc.izlemeler(db, _kullanici(db)))
     satir = next(s for s in metin.splitlines() if "Ekli" in s)
-    assert satir == "• Ekli — *17.900,00 TL* (+500₺ ek) → 400₺"
+    assert satir == f"• #{w.id} Ekli — *17.900,00 TL* (+500₺ ek) → 400₺"
     assert "-" not in satir
 
 

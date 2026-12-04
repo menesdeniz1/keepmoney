@@ -63,6 +63,13 @@ ozel.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
 # servisin reddettiği değerin kullanıcıya dönen tek cevabı.
 GECERSIZ_DEGER = "Geçersiz değer"
 
+# Y1 — "Takipten çıkar"a basıldı ama onay klavyesi karta konamadı (eski ya da
+# erişilemeyen mesaj, ağ hatası). Onaysız silme yolu yok: hiçbir şey silinmez.
+# Geri çağrı yanıtı (≤ 200 karakter), düz metin.
+SILME_ONAYI_GOSTERILEMEDI = (
+    "Onay sorusu bu karta eklenemedi; hiçbir şey silinmedi. Ürün adını yazıp "
+    "kartı yeniden aç (adı /liste'de) ve oradan tekrar dene.")
+
 
 def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
     """Saf sözlükleri aiogram nesnesine çevirir — dönüşüm TEK yerde.
@@ -75,6 +82,66 @@ def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
          for d in satir]
         for satir in satirlar
     ])
+
+
+def _mevcut_klavye(mesaj) -> list[list[dict]]:
+    """Mesajın ŞU ANKİ klavyesi, `_klavye`nin tersi: saf sözlükler.
+
+    Yalnızca bu botun kullandığı alanlar (`text`, `callback_data`, `url`)
+    taşınır. Klavyesi olmayan ya da erişilemeyen (eski) mesajda boş liste."""
+    markup = getattr(mesaj, "reply_markup", None)
+    if not isinstance(markup, InlineKeyboardMarkup):
+        return []
+    return [
+        [{alan: deger for alan, deger in (("text", d.text),
+                                          ("callback_data", d.callback_data),
+                                          ("url", d.url)) if deger is not None}
+         for d in satir]
+        for satir in markup.inline_keyboard
+    ]
+
+
+async def _klavyeyi_degistir(mesaj, satirlar: list[list[dict]], neden: str) -> bool:
+    """Kartın klavyesini değiştirir; boş liste klavyeyi kaldırır. True: kart
+    istenen klavyeyi gösteriyor.
+
+    Klavye bir YAN ETKİ: işlem (veritabanı) zaten yapıldıysa kart
+    güncellenemedi diye handler çökmesin ve ardından gelen `cb.answer`
+    atlanmasın (`dr:`/`al:`/`vz:` düzeni). Hiçbir hata dışarı çıkmaz:
+      - erişilemeyen mesaj (aiogram `InaccessibleMessage`, ~48 saatten
+        eski; `edit_reply_markup`u yok) → False;
+      - "message is not modified" (400) → True: istenen klavye zaten ekranda;
+      - başka 400 (mesaj silinmiş vb.) → False;
+      - beklenmeyen hata (ağ, 429, 5xx …) → False, uyarı olarak loglanır.
+    """
+    duzenle = getattr(mesaj, "edit_reply_markup", None)
+    if duzenle is None:
+        log.info("%s: mesaja erişilemiyor, klavye güncellenmedi", neden)
+        return False
+    try:
+        await duzenle(reply_markup=_klavye(satirlar) if satirlar else None)
+    except TelegramBadRequest as e:
+        log.info("%s: klavye güncellenemedi: %s", neden, e)
+        return "message is not modified" in str(e)
+    except Exception:
+        log.warning("%s: klavye güncellenemedi", neden, exc_info=True)
+        return False
+    return True
+
+
+async def _hedef_menusunu_kapat(mesaj, izleme_id: int) -> None:
+    """Y1 — kartın klavyesini ilk hâline döndürür: menü düğmeleri (`hs:`,
+    `he:`) çıkar, gerisi kalır. Menü düğmesi yoksa (menüsüz kart, erişilemeyen
+    mesaj) dokunulmaz.
+
+    Bilinen durum: menünün klavyenin YERİNE açıldığı eski sürümden kalmış,
+    menüsü hâlâ açık bir kartta klavye yalnızca `hs:`/`he:` düğmelerinden
+    oluşur. İlk klavye o mesajda artık yoktur; menü kapanınca kart DÜĞMESİZ
+    kalır (kart, ürün adı yazılarak yeniden açılabilir)."""
+    mevcut = _mevcut_klavye(mesaj)
+    ilk = kartlar.hedef_menusunu_kapat(mevcut)
+    if ilk != mevcut:
+        await _klavyeyi_degistir(mesaj, ilk, f"hedef menüsü (izleme={izleme_id})")
 
 
 async def _kullanici(chat_id: int | str):
@@ -216,13 +283,14 @@ async def hedef_menusu(cb: CallbackQuery) -> None:
             return
         # F5 — kısayollar hedefle karşılaştırılan tutardan (ek maliyet dahil).
         fiyat = izleme_svc.etkin_fiyat(w)
-        # Kart aynı menüyle yeniden açılırsa Telegram "message is not
-        # modified" (400) döner; menü zaten ekranda, işlem bozulmasın.
-        try:
-            await cb.message.edit_reply_markup(
-                reply_markup=_klavye(kartlar.hedef_secim_klavyesi(izleme_id, fiyat)))
-        except TelegramBadRequest as e:
-            log.info("hd: menü güncellenemedi (izleme=%s): %s", izleme_id, e)
+        # Y1 — menü kartın klavyesinin ALTINA açılır; ilk klavye ("Mağazaya
+        # git" dahil) mesajda kalır ve hedef seçilince menü kapanır
+        # (`kartlar.hedef_menusunu_kapat`). Kart aynı menüyle yeniden
+        # açılırsa "message is not modified" (400): `_klavyeyi_degistir` yutar.
+        await _klavyeyi_degistir(
+            cb.message,
+            kartlar.hedef_menusunu_ac(_mevcut_klavye(cb.message), izleme_id, fiyat),
+            f"hd (izleme={izleme_id})")
     if fiyat and not kartlar.hedef_kisayollari(fiyat):
         # Küçük fiyatta yüzdelik kısayol hedefi fiyata eşitler ya da sıfırlar;
         # düğme çıkmaz, sebebi söylenir.
@@ -249,7 +317,9 @@ async def hedef_secildi(cb: CallbackQuery) -> None:
         if hata:
             await cb.answer(hata, show_alert=True)
             return
-    await cb.answer(f"Hedef güncellendi: {yeni_hedef:,.0f} ₺", show_alert=False)
+    await _hedef_menusunu_kapat(cb.message, izleme_id)
+    # Y1 — tutar tek biçimde (`tl`): eskiden "45,000 ₺" (İngilizce binlik).
+    await cb.answer(f"Hedef güncellendi: {tl(yeni_hedef)}", show_alert=False)
 
 
 @ozel.callback_query(F.data.startswith("ss:"))
@@ -428,6 +498,8 @@ async def hedef_elle(cb: CallbackQuery) -> None:
         kartlar.hedef_iste_metni(izleme_id),
         parse_mode="Markdown",
         reply_markup=ForceReply(input_field_placeholder="örn. 45000"))
+    # Y1 — akış yeni mesajda sürüyor; kartın klavyesi ilk hâline döner.
+    await _hedef_menusunu_kapat(cb.message, izleme_id)
     await cb.answer()
 
 
@@ -468,6 +540,46 @@ async def hedef_yaniti(mesaj: Message) -> None:
 
 @ozel.callback_query(F.data.startswith("sl:"))
 async def sil(cb: CallbackQuery) -> None:
+    """"🗑 Takipten çıkar" — Y1: SİLMEZ, onay ister.
+
+    Eskiden tek dokunuşta siliyordu; telefonda yanlış düğmeye basmak
+    izlemeyi ve hedefini geri dönüşsüz götürüyordu. Kart klavyesi onay
+    sorusuna döner (`kartlar.silme_onay_klavyesi`); silme `so:` ile olur.
+
+    Onay durumu düğme verisinde (`so:<id>`), süreç belleğinde değil (bkz.
+    `hedef_elle`): bot yeniden başlasa da onay düğmesi çalışır. Sahiplik
+    burada da denetlenir: başkasının izlemesi için onay sorusu çıkmaz."""
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
+    with SessionLocal() as db:
+        k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
+        if k is None:
+            await cb.answer("Hesabın bağlı değil", show_alert=True)
+            return
+        try:
+            izleme_svc.izleme_getir(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            await cb.answer("Bu ürün listende yok", show_alert=True)
+            return
+    if not await _klavyeyi_degistir(cb.message, kartlar.silme_onay_klavyesi(izleme_id),
+                                    f"sl (izleme={izleme_id})"):
+        await cb.answer(SILME_ONAYI_GOSTERILEMEDI, show_alert=True)
+        return
+    await cb.answer(kartlar.SILME_ONAY_SORUSU)
+
+
+@ozel.callback_query(F.data.startswith("so:"))
+async def sil_onayla(cb: CallbackQuery) -> None:
+    """"🗑 Evet, çıkar" — silmenin TEK yolu. Kural `izleme_svc.sil`de:
+    sahiplik orada denetlenir (başkasının izlemesi "listende yok" döner).
+
+    İki kez basmak / eski mesajdaki onay: izleme artık yoksa servis
+    `IzlemeHatasi` verir, kullanıcı "listende yok" görür, hiçbir şey
+    silinmez. Silinen izlemenin kartında düğme kalmaz — hepsi artık boşa
+    düşerdi."""
     degerler = _cb_degerleri(cb.data, _pozitif_tam)
     if degerler is None:
         await cb.answer(GECERSIZ_DEGER, show_alert=True)
@@ -483,7 +595,33 @@ async def sil(cb: CallbackQuery) -> None:
         except izleme_svc.IzlemeHatasi:
             await cb.answer("Bu ürün listende yok", show_alert=True)
             return
+    await _klavyeyi_degistir(cb.message, [], f"so (izleme={izleme_id})")
     await cb.answer("Takipten çıkarıldı")
+
+
+@ozel.callback_query(F.data.startswith("sv:"))
+async def sil_vazgec(cb: CallbackQuery) -> None:
+    """"↩️ Vazgeç" (silme onayı): hiçbir şey silinmez, kart klavyesi ilk
+    hâline döner — durum (duraklatılmış mı, alındı mı) veritabanından."""
+    degerler = _cb_degerleri(cb.data, _pozitif_tam)
+    if degerler is None:
+        await cb.answer(GECERSIZ_DEGER, show_alert=True)
+        return
+    (izleme_id,) = degerler
+    with SessionLocal() as db:
+        k = kullanici_svc.chat_id_ile(db, str(cb.message.chat.id))
+        if k is None:
+            await cb.answer("Hesabın bağlı değil", show_alert=True)
+            return
+        try:
+            w = izleme_svc.izleme_getir(db, k, izleme_id)
+        except izleme_svc.IzlemeHatasi:
+            await cb.answer("Bu ürün listende yok", show_alert=True)
+            return
+        klavye = kartlar.urun_klavyesi(izleme_id, bool(w.aktif),
+                                       kilitli=bool(w.kilitli))
+    await _klavyeyi_degistir(cb.message, klavye, f"sv (izleme={izleme_id})")
+    await cb.answer("Vazgeçildi; takipten çıkarılmadı")
 
 
 # Filtre ile ayıklayıcı AYNI deseni kullanır (`kartlar.LINK`).

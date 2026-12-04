@@ -23,6 +23,7 @@ from datetime import UTC, datetime, time, timedelta
 from time import monotonic
 
 from sqlalchemy import case, delete, exists, func, literal_column, update
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import ObjectDeletedError
 
@@ -110,6 +111,16 @@ KAYIT_SAKLAMA_GUN = 90
 # (işaretli değilse okuma sağlam).
 SAKLANAN_SEBEPLER = frozenset({"fiyat-yok", "bozuk", "coktu", "isaretli"})
 
+# ── T5: ürün başına sonuç ────────────────────────────────────────
+# `kaynak_oku`nun None döndürdüğü (denenmeyen, deneme satırı YAZILMAYAN)
+# kaynağın sebebi. Deneme sebepleri `OKUMA_SEBEPLERI`ndedir; bunlar onlara
+# eklenmez, çünkü deneme değiller.
+ATLAMA_SEBEPLERI = ("geri-cekilme", "engel-beklemesi")
+# Ürün satırının `durum` sözlüğü (bkz. `Tarayici._urun_satiri_kur`).
+URUN_DURUMLARI = ("okundu", "onceki_fiyat", "teyit_bekliyor", "stok_yok",
+                  "okunamadi", "ertelendi", "kirada", "silinen",
+                  "tarama_hatasi")
+
 
 @dataclass
 class TaramaSonucu:
@@ -120,6 +131,10 @@ class TaramaSonucu:
     fiyat_degisen: int = 0
     uretilen_uyari: int = 0
     hatalar: list[str] = field(default_factory=list)
+    # T5 — ürün başına sonuç satırları, işleniş sırasıyla. YALNIZCA
+    # `Tarayici(urun_sonuclari=True)` doldurur (CLI `tara`); zamanlayıcının
+    # turlarında boş kalır, süreç belleğinde birikmez.
+    urunler: list[dict] = field(default_factory=list)
 
 
 class Tarayici(UyariUretici):
@@ -132,7 +147,8 @@ class Tarayici(UyariUretici):
                  robots: RobotsKapisi | None = None,
                  durdurma: threading.Event | None = None,
                  bekleme_asilsin: bool = False,
-                 sayfa_deposu: SayfaDeposu | None = None):
+                 sayfa_deposu: SayfaDeposu | None = None,
+                 urun_sonuclari: bool = False):
         self.db = db
         self.cekici = cekici
         self.throttle = throttle or HostThrottle()
@@ -164,6 +180,14 @@ class Tarayici(UyariUretici):
         # `coktu` dalı için: bu kaynağın çekimi (kaynak_oku istisnayla biterse
         # `_kaynaklari_oku` sayfayı buradan alır).
         self._son_cekim: Cekim | None = None
+        # T5 — ürün başına sonuç `TaramaSonucu.urunler`e yazılsın mı? Yalnızca
+        # CLI `tara` açar. Kapalıyken (zamanlayıcı) hiçbir liste tutulmaz.
+        self.urun_sonuclari = urun_sonuclari
+        # Taranan ürünün kaynak sonuçları (`urun_tara` süresince; kapalıyken
+        # None). `_denemeyi_yaz` ve `_kaynaklari_oku` doldurur.
+        self._kaynak_sonuclari: list[dict] | None = None
+        # `kaynak_oku` None döndürdüyse neden: (ATLAMA_SEBEPLERI, bitiş|None).
+        self._son_atlama: tuple[str, datetime | None] | None = None
 
     # ── seçim ────────────────────────────────────────────────────
 
@@ -347,12 +371,29 @@ class Tarayici(UyariUretici):
         satırın hatası (ör. tablo yok) ürünün sonraki flush'ında çıkar ve
         ürün taraması o hatayla düşer (`kirala_ve_tara` geri alır, erteler);
         ürün geri alınırsa denemesi de gider. Flush YOK: satır benzersizlik
-        taşımıyor, `autoflush=False` burada sorun çıkarmaz."""
+        taşımıyor, `autoflush=False` burada sorun çıkarmaz.
+
+        T5 — açıksa aynı değerler ürünün kaynak sonuçlarına da eklenir:
+        CLI'nın gösterdiği sebep, veritabanına yazılan sebebin ta kendisi."""
+        yontem = cekim.yontem if cekim is not None else None
         self.db.add(OkumaDenemesi(
             source_id=kaynak.id, tur_id=self._tur_id, ts=utc_simdi(),
-            yontem=cekim.yontem if cekim is not None else None,
+            yontem=yontem,
             http_kodu=cekim.http_kodu if cekim is not None else None,
             sebep=sebep, sure_ms=sure_ms))
+        self._kaynak_sonucu_ekle(kaynak, sebep, yontem=yontem)
+
+    def _kaynak_sonucu_ekle(self, kaynak: Source, sebep: str,
+                            yontem: str | None = None,
+                            bekleme_bitisi: datetime | None = None) -> None:
+        """T5 — kaynağın bu turdaki sonucunu (ürün satırı için) tutar.
+        Kapalıyken (`urun_sonuclari=False`) hiçbir şey yapmaz."""
+        if self._kaynak_sonuclari is None:
+            return
+        self._kaynak_sonuclari.append({
+            "kaynak_id": kaynak.id, "host": kaynak.host, "sebep": sebep,
+            "yontem": yontem, "fiyat": None, "guven": None,
+            "bekleme_bitisi": bekleme_bitisi, "geri_alindi": False})
 
     def _sayfayi_sakla(self, kaynak: Source, cekim: Cekim | None,
                        sebep: str) -> None:
@@ -498,6 +539,7 @@ class Tarayici(UyariUretici):
         """
         if self.throttle.ertelenmeli_mi(kaynak.host):
             log.info("%s geri çekilmede, bu tur atlandı", kaynak.host)
+            self._son_atlama = ("geri-cekilme", None)
             return None
 
         # M2 — engelli kaynağın KALICI beklemesi (bkz. `karar.engel_beklemesi`).
@@ -510,6 +552,7 @@ class Tarayici(UyariUretici):
                 log.info("%s engelli, bekleme %s'e kadar: %s",
                          kaynak.host, bitis.isoformat(timespec="minutes"),
                          kaynak.url)
+                self._son_atlama = ("engel-beklemesi", bitis)
                 return None
             log.info("%s engel beklemesi açık istekle aşıldı: %s",
                      kaynak.host, kaynak.url)
@@ -806,6 +849,7 @@ class Tarayici(UyariUretici):
 
         for kaynak in kaynaklar:
             self._son_cekim = None
+            self._son_atlama = None
             try:
                 okuma = self.kaynak_oku(kaynak)
             except Exception as e:                   # bir kaynak diğerlerini iptal etmesin
@@ -824,7 +868,16 @@ class Tarayici(UyariUretici):
                 continue
             if okuma is None:
                 sonuc.ertelenen_kaynak += 1
+                if self._son_atlama is not None:
+                    self._kaynak_sonucu_ekle(kaynak, self._son_atlama[0],
+                                             bekleme_bitisi=self._son_atlama[1])
                 continue
+            if self._kaynak_sonuclari and self._kaynak_sonuclari[-1]["kaynak_id"] == kaynak.id:
+                # T5 — okunan fiyat (kabul edilmese de: teyit bekleyen /
+                # bozuk okumanın sayısı) ve ayıklama yöntemi.
+                self._kaynak_sonuclari[-1].update(
+                    fiyat=okuma.fiyat,
+                    guven=okuma.guven if okuma.fiyat is not None else None)
             sonuc.okunan_kaynak += 1
             reddedildi = okuma.ekstra.get("reddedildi")
             if okuma.fiyat is None or reddedildi:
@@ -883,6 +936,7 @@ class Tarayici(UyariUretici):
     def urun_tara(self, urun: Product, sonuc: TaramaSonucu | None = None) -> None:
         sonuc = sonuc or TaramaSonucu()
         eski_fiyat = urun.guncel_fiyat
+        self._kaynak_sonuclari = [] if self.urun_sonuclari else None
 
         self._hedef_onbellegi = {urun.id: self._en_dusuk_hedef(urun.id)}
         try:
@@ -987,7 +1041,95 @@ class Tarayici(UyariUretici):
                                        else ARALIK_MIN_DK)
             urun.sonraki_kontrol = simdi + timedelta(
                 minutes=urun.kontrol_araligi_dk)
+        # T5 — satır commit'ten ÖNCE kurulur (commit nesneyi expire eder),
+        # commit başarılıysa eklenir; commit patlarsa `kirala_ve_tara`
+        # "tarama_hatasi" satırı yazar.
+        satir = None
+        if self._kaynak_sonuclari is not None:
+            # Satır kurma hatası taramayı ve commit'i BOZMAZ: loglanır, ürün
+            # satırsız kalır (yanlış bir durum uydurulmaz).
+            try:
+                satir = self._urun_satiri_kur(urun, eski_fiyat, en_iyi,
+                                              fiyat_okundu_bu_tur, bool(okumalar),
+                                              teyit_bekleyen)
+            except Exception:
+                log.exception("Ürün sonuç satırı kurulamadı: id=%s", urun.id)
         self.db.commit()
+        if satir is not None:
+            sonuc.urunler.append(satir)
+            self._kaynak_sonuclari = None
+
+    # ── ürün başına sonuç (T5) ───────────────────────────────────
+
+    @staticmethod
+    def _urun_satiri(urun_id: int | None, ad: str | None, durum: str,
+                     **alanlar) -> dict:
+        """Bütün ürün satırları aynı anahtarları taşır (bkz. URUN_DURUMLARI)."""
+        satir = {"urun_id": urun_id, "ad": ad, "durum": durum, "fiyat": None,
+                 "eski_fiyat": None, "fiyat_degisti": False, "sebep": None,
+                 "kaynak_id": None, "host": None, "yontem": None, "guven": None,
+                 "sonraki_kontrol": None, "kaynaklar": []}
+        satir.update(alanlar)
+        return satir
+
+    def _urun_satiri_kur(self, urun: Product, eski_fiyat: float | None,
+                         en_iyi: karar.KaynakOkumasi | None,
+                         fiyat_okundu_bu_tur: bool, fiyat_okunan_var: bool,
+                         teyit_bekleyen: int) -> dict:
+        """Taranan ürünün satırı; YALNIZCA `urun_tara`nın bu tur kullandığı
+        değerlerden kurulur — ikinci bir hesap yok.
+
+        Gösterilen kaynak (`kaynak_id`, `host`, `yontem`, `guven`, `sebep`):
+          okundu / onceki_fiyat → etkin fiyatın kaynağı (`urun.guncel_kaynak_id`):
+            `karar.en_iyi_kaynak`ın bu tur kabul edilen okumalar + taze
+            önceki okumalar arasından seçtiği EN UCUZ kaynak. `onceki_fiyat`:
+            kazanan bu tur okunmadı, fiyatı önceki taze okumasından kaldı
+            (sebep o kaynağın bu turki sonucu);
+          teyit_bekliyor → ilk "beklemede" kaynak; stok_yok → ilk "stok_yok";
+          ertelendi (hiçbir kaynak denenmedi) → ilk kaynak;
+          okunamadi → ilk DENENEN kaynak.
+        "İlk" = worker'ın okuma sırası (toplayıcı önce, sonra id). Bütün
+        kaynakların sonucu her durumda `kaynaklar`da kalır.
+        """
+        kaynaklar = self._kaynak_sonuclari or []
+
+        def ilk(kosul) -> dict | None:
+            return next((k for k in kaynaklar if kosul(k)), None)
+
+        fiyat = None
+        if fiyat_okunan_var and en_iyi is not None:
+            durum = "okundu" if fiyat_okundu_bu_tur else "onceki_fiyat"
+            fiyat = en_iyi.fiyat
+            gosterilen = ilk(lambda k: k["kaynak_id"] == urun.guncel_kaynak_id)
+        elif teyit_bekleyen:
+            durum = "teyit_bekliyor"
+            gosterilen = ilk(lambda k: k["sebep"] == "beklemede")
+        elif ilk(lambda k: k["sebep"] == "stok_yok") is not None:
+            durum = "stok_yok"
+            gosterilen = ilk(lambda k: k["sebep"] == "stok_yok")
+        elif kaynaklar and all(k["sebep"] in ATLAMA_SEBEPLERI for k in kaynaklar):
+            durum, gosterilen = "ertelendi", kaynaklar[0]
+        else:
+            durum = "okunamadi"
+            gosterilen = ilk(lambda k: k["sebep"] not in ATLAMA_SEBEPLERI)
+        g = gosterilen or {}
+        return self._urun_satiri(
+            urun.id, urun.ad, durum, fiyat=fiyat, eski_fiyat=eski_fiyat,
+            fiyat_degisti=fiyat is not None and eski_fiyat != fiyat,
+            sebep=None if durum == "okundu" else g.get("sebep"),
+            kaynak_id=g.get("kaynak_id"), host=g.get("host"),
+            yontem=g.get("yontem"), guven=g.get("guven"),
+            sonraki_kontrol=urun.sonraki_kontrol, kaynaklar=list(kaynaklar))
+
+    def urun_atlandi(self, sonuc: TaramaSonucu, urun_id: int | None,
+                     ad: str | None, durum: str, sebep: str | None = None) -> None:
+        """T5 — taranmayan ürünün satırı ("kirada" / "silinen"; sebep
+        verilmezse durumun kendisi). Kapalıyken hiçbir şey yapmaz. CLI kendi
+        yakaladığı silinmiş ürün ve `--gunluk` seçiminin engel beklemesindeki
+        ürünleri için de çağırır."""
+        if self.urun_sonuclari:
+            sonuc.urunler.append(self._urun_satiri(
+                urun_id, ad, durum, sebep=sebep or durum))
 
     def tur_calistir(self, limit: int = 100) -> TaramaSonucu:
         """Bir tarama turu. Zamanlayıcı bunu periyodik çağırır.
@@ -1020,6 +1162,7 @@ class Tarayici(UyariUretici):
                     # Liste seçildikten sonra (önceki ürünlerin taraması
                     # sürerken) başka bir süreç ürünü sildi: öğe atlanır.
                     log.info("Ürün tur sırasında silinmiş, atlandı")
+                    self.urun_atlandi(sonuc, self._silinen_kimlik(urun), None, "silinen")
                     continue
                 onceki_uyari = sonuc.uretilen_uyari
                 if not self.kirala_ve_tara(urun, sonuc):
@@ -1057,9 +1200,11 @@ class Tarayici(UyariUretici):
             urun_id, urun_ad = urun.id, urun.ad
         except ObjectDeletedError:
             log.info("Ürün taranmadan önce silinmiş, atlandı")
+            self.urun_atlandi(sonuc, self._silinen_kimlik(urun), None, "silinen")
             return False
         kira = self._kirala(urun_id, sira_sarti=sira_sarti)
         if kira is None:
+            self.urun_atlandi(sonuc, urun_id, urun_ad, "kirada")
             return False
         # M1 — açık turun satırı ilk kiralanan üründe yazılır (boş tur yok).
         if self._tur_tetik is not None and self._tur_id is None:
@@ -1070,7 +1215,22 @@ class Tarayici(UyariUretici):
             self.db.rollback()
             log.exception("Ürün taranamadı: %s", urun_ad)
             sonuc.hatalar.append(f"{urun_ad}: {type(e).__name__}: {e}")
-            self._hatali_urunu_ertele(urun_id)
+            sonraki, urun_yok = self._hatali_urunu_ertele(urun_id)
+            if self.urun_sonuclari:
+                # T5 — geri alınan taramanın kaynak sonuçları bilgi olarak
+                # kalır ama `geri_alindi` ile işaretlenir: deneme satırları ve
+                # fiyat veritabanına yazılmadı. Erteleme hiçbir satır
+                # bulamadıysa ürün tarama sırasında silinmiştir.
+                kaynaklar = [{**k, "geri_alindi": True}
+                             for k in self._kaynak_sonuclari or []]
+                if urun_yok:
+                    sonuc.urunler.append(self._urun_satiri(
+                        urun_id, urun_ad, "silinen", sebep="silinen",
+                        kaynaklar=kaynaklar))
+                else:
+                    sonuc.urunler.append(self._urun_satiri(
+                        urun_id, urun_ad, "tarama_hatasi", sebep=type(e).__name__,
+                        sonraki_kontrol=sonraki, kaynaklar=kaynaklar))
         except BaseException:
             # Ctrl+C / SystemExit: kirayı bırakan commit, yarım kalmış
             # taramanın bekleyen değişikliklerini de (ilk kaynağın okuması
@@ -1078,10 +1238,11 @@ class Tarayici(UyariUretici):
             self.db.rollback()
             raise
         finally:
+            self._kaynak_sonuclari = None
             self._kirayi_birak(urun_id, kira)
         return True
 
-    def _hatali_urunu_ertele(self, urun_id: int) -> None:
+    def _hatali_urunu_ertele(self, urun_id: int) -> tuple[datetime | None, bool]:
         """Taranırken patlayan ürünün sırasını ileri atar.
 
         Geri alma `sonraki_kontrol`'ü de eski (geçmiş) değerine döndürür; ürün
@@ -1089,16 +1250,29 @@ class Tarayici(UyariUretici):
         başını yer. AYRI bir işlemde `ARALIK_MIN_DK` sonrasına ertelenir —
         "okunamıyorsa sık dene" ile aynı süre: sorun geçiciyse kısa sürede
         tekrar denenir, kalıcıysa diğer ürünlerin önünü kesmez.
+        Dönüş: (yazılan `sonraki_kontrol` ya da None, ürün yok mu). UPDATE
+        hiçbir satır eşleştirmediyse ürün silinmiştir: (None, True).
+        Yazım hatası: (None, False) — ürünün varlığı bilinmiyor.
         """
+        sonraki = utc_simdi() + timedelta(minutes=ARALIK_MIN_DK)
         try:
-            (self.db.query(Product).filter(Product.id == urun_id)
-             .update({Product.sonraki_kontrol:
-                      utc_simdi() + timedelta(minutes=ARALIK_MIN_DK)},
-                     synchronize_session=False))
+            eslesen = (self.db.query(Product).filter(Product.id == urun_id)
+                       .update({Product.sonraki_kontrol: sonraki},
+                               synchronize_session=False))
             self.db.commit()
         except Exception:
             self.db.rollback()
             log.exception("Hatalı ürün ertelenemedi: id=%s", urun_id)
+            return None, False
+        if eslesen == 0:
+            return None, True
+        return sonraki, False
+
+    @staticmethod
+    def _silinen_kimlik(urun: Product) -> int | None:
+        """Silinmiş ürünün kimliği oturumun kimlik eşlemesinden (DB'ye gitmez)."""
+        kimlik = sa_inspect(urun).identity
+        return kimlik[0] if kimlik else None
 
     # ── yardımcılar ──────────────────────────────────────────────
 

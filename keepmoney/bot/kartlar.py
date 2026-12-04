@@ -112,7 +112,11 @@ def liste_metni(izlemeler: list) -> str:
 
     "Hedefte" kararı serviste (`izleme.hedef_durumu`, F3): fiyatı eski ürün
     hedefin altında olsa da 🎯 almaz, "fiyat eski" der. İzlemeler fiyat yaşı
-    işlenmiş gelmeli (`izleme.izlemeler()`)."""
+    işlenmiş gelmeli (`izleme.izlemeler()`).
+
+    Y1 — her satır izleme kimliğiyle (`#<id>`) başlar: CLI ve web aynı
+    kimliği kullanır (`detay <id>`, `hedef <id> …`); telefondan bakan
+    kullanıcı kimliği aramak zorunda kalmasın. Yalnızca rakam: kaçış gerekmez."""
     if not izlemeler:
         return ("Henüz takip ettiğin ürün yok. Bir ürün linkini buraya "
                 "yapıştırarak başla.")
@@ -141,7 +145,7 @@ def liste_metni(izlemeler: list) -> str:
             durum = ""
         durum = _fiyat_notu(w.product, durum, hedef_durumu)
         satirlar.append(
-            f"• {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}*{ek_eki} {durum}")
+            f"• #{w.id} {_govde(_kirp(w.product.ad, 40))} — *{tl(f)}*{ek_eki} {durum}")
     return "\n".join(satirlar)
 
 
@@ -297,6 +301,26 @@ def urun_klavyesi(izleme_id: int, aktif: bool,
     ]
 
 
+# Y1 — "Takipten çıkar" iki adımlı. İlk basış (`sl:`) silmez, kartın
+# klavyesini bu soruyla değiştirir; silme yalnızca `so:` ile olur, `sv:`
+# kartı ilk hâline döndürür. Geri çağrı yanıtı (≤ 200 karakter), düz metin.
+SILME_ONAY_SORUSU = ("Takipten çıkarılsın mı? Onaylamak için "
+                     "\"🗑 Evet, çıkar\", vazgeçmek için \"↩️ Vazgeç\".")
+
+
+def silme_onay_klavyesi(izleme_id: int) -> list[list[dict]]:
+    """Silme onayı. DURUM TUTULMUYOR: hangi izlemenin silineceği düğme
+    verisinde (`so:<id>`); bot yeniden başlasa da onay düğmesi çalışır,
+    sahiplik onay adımında yeniden denetlenir.
+
+    Tek satır, kartın ilk satırında: ürün kartında "Takipten çıkar" üçüncü
+    satırdaydı — hızlı ikinci dokunuş aynı yere düşüp onaya basmasın."""
+    return [[
+        {"text": "↩️ Vazgeç", "callback_data": f"sv:{izleme_id}"},
+        {"text": "🗑 Evet, çıkar", "callback_data": f"so:{izleme_id}"},
+    ]]
+
+
 def uyari_klavyesi(izleme_id: int, magaza_url: str | None) -> list[list[dict]]:
     """Telegram uyarısının altındaki düğmeler (D3).
 
@@ -356,6 +380,36 @@ def hedef_secim_klavyesi(izleme_id: int, taban_fiyat: float | None) -> list[list
     }] for yuzde, yeni in hedef_kisayollari(taban_fiyat)]
     satirlar.append([{"text": "✍️ Elle yaz", "callback_data": f"he:{izleme_id}"}])
     return satirlar
+
+
+# Hedef menüsünün düğme kodları — menü satırları bunlardan tanınır.
+_HEDEF_MENU_KODLARI = frozenset({"hs", "he"})
+
+
+def hedef_menusunu_kapat(klavye: list[list[dict]]) -> list[list[dict]]:
+    """Klavyeden hedef menüsü düğmelerini çıkarır; kalan, kartın İLK hâli.
+
+    Y1 — menü kartın klavyesinin YERİNE değil ALTINA açılır
+    (`hedef_menusunu_ac`): ilk klavye mesajın kendisinde kalır, geri yüklemek
+    için ne bellekte durum ne veritabanında kayıt gerekir. Uyarı kartındaki
+    "Mağazaya git" bağlantısı (adresi düğmede, başka yerde yok) böylece
+    hedef seçildikten sonra da yerinde durur. Bağlantı düğmeleri (`url`)
+    hiç dokunulmadan kalır; boşalan satır düşer."""
+    kalan = []
+    for satir in klavye:
+        yeni = [d for d in satir
+                if callback_coz(d.get("callback_data") or "")[0]
+                not in _HEDEF_MENU_KODLARI]
+        if yeni:
+            kalan.append(yeni)
+    return kalan
+
+
+def hedef_menusunu_ac(klavye: list[list[dict]], izleme_id: int,
+                      taban_fiyat: float | None) -> list[list[dict]]:
+    """Kartın mevcut klavyesinin altına hedef menüsünü ekler. Menü zaten
+    açıksa önce kapatılır: iki kez basmak menüyü çoğaltmaz."""
+    return hedef_menusunu_kapat(klavye) + hedef_secim_klavyesi(izleme_id, taban_fiyat)
 
 
 def _kalin(metin: str) -> str:
