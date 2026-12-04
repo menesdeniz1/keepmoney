@@ -122,6 +122,31 @@ def test_pencerenin_ilk_gunu_de_dunku_kaynagi_tasir(db, monkeypatch):
     assert [n["toplam"] for n in gecmis] == [900.0, 1000.0, 1000.0]
 
 
+@pytest.mark.parametrize(("a_sabah", "beklenen"), [
+    (None, 1200.0),         # A ilk gün sabah stokta yok → taşınmaz
+    (1100.0, 1100.0),       # A ilk gün sabah 1100 okundu → kendi fiyatı
+])
+def test_kivilcim_ilk_gunu_cok_kaynakta_tam_gun(db, monkeypatch, a_sabah, beklenen):
+    """Kıvılcım sınırı gün ortasında (12:00 TR). Çok kaynaklı üründe ilk gün
+    TAM gün sayılır: A'nın sınırdan ÖNCEKİ okuması o gün okunduğunu
+    gösterir, dünkü 900 taşınmaz. Yarım günle 900 çıkıyordu — o gün hiçbir
+    mağazada görülmemiş fiyat. İlk gün detay grafiğiyle aynı."""
+    monkeypatch.setattr(izleme_svc, "utc_simdi", lambda: SIMDI)
+    u = _kullanici(db)
+    p, (ka, kb), w = _urun(db, u, "Yarım gün", ["a.com", "b.com"])
+    for ts, kaynak, fiyat, stokta in (
+            (datetime(2026, 8, 7, 9), ka, 900, True),
+            (datetime(2026, 8, 7, 9), kb, 1200, True),
+            (datetime(2026, 8, 8, 5), ka, a_sabah, a_sabah is not None),   # 08:00 TR
+            (datetime(2026, 8, 8, 15), kb, 1200, True)):                   # 18:00 TR
+        db.add(PriceReading(product_id=p.id, source_id=kaynak.id, fiyat=fiyat,
+                            stokta_var=stokta, ts=ts))
+    db.commit()
+
+    assert izleme_svc.kivilcimlar(db, u, gun=7) == {w.id: [beklenen]}
+    assert _detay_gunleri(db, p)[date(2026, 8, 8)] == beklenen
+
+
 # ---------- tek kaynak: birebir aynı ----------
 
 def _eski_kivilcim(db, u, gun):

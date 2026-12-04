@@ -1666,8 +1666,14 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 - Mağaza başına çizgiler (`kaynak_serileri`) değişmedi; taşıma yalnızca
   birleşik seride.
 - Çok kaynaklı üründe kıvılcım, set geçmişi ve detay grafiği aynı gün
-  için aynı değeri verir. Kıvılcımın ilk günü (sınır "şu andan N gün
-  önce", gün başına yuvarlanmaz) yarım kalabilir; bu eski davranış.
+  için aynı değeri verir. Kıvılcım sınırı "şu andan N gün önce"dir, gün
+  başına yuvarlanmaz: tek kaynaklı üründe ilk gün eskisi gibi yarım kalır
+  (yalnızca sınırdan sonraki okumalar); çok kaynaklı üründe ilk gün TAM gün
+  sayılır. Yarım gün taşımayı bozuyordu: ilk gün sınırdan önce okunan
+  (stokta yok ya da pahalanmış) kaynak "okunmadı" sanılıp dünkü fiyatı
+  taşınıyor, o gün hiçbir mağazada görülmemiş bir fiyat çıkıyordu. "Çok
+  kaynaklı" tanımı `gunluk_minimumlar`'ınkiyle aynı (`analiz._cok_kaynakli`:
+  girdide fiyatlı okuması olan en az iki kaynak).
 - Sorgu sayıları değişmedi: kaynak kimliği ve stok bilgisi mevcut JOIN'e
   sütun olarak eklendi (kıvılcım 1 sorgu + kimlik; set geçmişi ölçüldü, 6
   SELECT).

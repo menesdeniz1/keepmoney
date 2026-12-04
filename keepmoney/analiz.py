@@ -148,6 +148,33 @@ class Baglam:
         return self.sinyal == "dip" and not self.sahte_indirim
 
 
+def _kaynak_gunleri(okumalar: list[Okuma]
+                    ) -> tuple[dict[int | None, dict[date, float]],
+                               dict[int | None, set[date]]]:
+    """kaynak → gün → en düşük fiyat ve kaynak → stokta-yok okunan günler."""
+    kaynak_gunleri: dict[int | None, dict[date, float]] = {}
+    stok_yok: dict[int | None, set[date]] = {}
+    for o in okumalar:
+        g = tr_gun(o.ts)
+        if o.fiyat is None:
+            stok_yok.setdefault(o.source_id, set()).add(g)
+            continue
+        if o.fiyat <= 0:
+            continue
+        gunler = kaynak_gunleri.setdefault(o.source_id, {})
+        mevcut = gunler.get(g)
+        if mevcut is None or o.fiyat < mevcut:
+            gunler[g] = o.fiyat
+    return kaynak_gunleri, stok_yok
+
+
+def _cok_kaynakli(kaynak_gunleri: dict) -> bool:
+    """K82 taşımasının devreye girdiği tanım: girdide FİYATLI okuması olan
+    en az iki kaynak. `gunluk_minimumlar` ve `pencere_gunluk_minimumlari`
+    aynı tanımı buradan alır."""
+    return len(kaynak_gunleri) >= 2
+
+
 def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
     """Her gün için ürünün o günkü EN DÜŞÜK fiyatı. Tüm analizin girdisi
     budur. Gün sınırı Türkiye takvimine göredir.
@@ -164,27 +191,14 @@ def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
     Tek kaynaklı üründe (ve `source_id` doldurmayan çağıranlarda: hepsi tek
     kaynak sayılır) sonuç V1 öncesiyle aynıdır: taşınacak başka kaynak yok.
     """
-    # kaynak → gün → en düşük fiyat; kaynak → stokta-yok okunan günler
-    kaynak_gunleri: dict[int | None, dict[date, float]] = {}
-    stok_yok: dict[int | None, set[date]] = {}
-    for o in okumalar:
-        g = tr_gun(o.ts)
-        if o.fiyat is None:
-            stok_yok.setdefault(o.source_id, set()).add(g)
-            continue
-        if o.fiyat <= 0:
-            continue
-        gunler = kaynak_gunleri.setdefault(o.source_id, {})
-        mevcut = gunler.get(g)
-        if mevcut is None or o.fiyat < mevcut:
-            gunler[g] = o.fiyat
+    kaynak_gunleri, stok_yok = _kaynak_gunleri(okumalar)
 
     out: dict[date, float] = {}
     for gunler in kaynak_gunleri.values():
         for g, v in gunler.items():
             if g not in out or v < out[g]:
                 out[g] = v
-    if len(kaynak_gunleri) < 2:
+    if not _cok_kaynakli(kaynak_gunleri):
         return out
 
     # Taşıma: o gün satırı olmayan (ne fiyatlı ne stokta-yok) kaynağın
@@ -216,14 +230,21 @@ def pencere_gunluk_minimumlari(okumalar: list[Okuma],
     """`sinir`den (naive UTC) bu yana `gunluk_minimumlar` — kıvılcım ve set
     geçmişi gibi pencereli seriler için.
 
-    `okumalar` `sinir`in gününden önceki Türkiye gününü de içermeli: K82
-    taşıması pencerenin ilk gününe oradan gelir. O gün ve öncesi sonuçta
-    yer almaz; `sinir`in kendi gününde `sinir`den eski okumalar sayılmaz
-    (pencere ilk gün yarımsa yarım kalır, eski davranış). Tek kaynakta
-    sonuç, yalnızca `ts >= sinir` okumalarının `gunluk_minimumlar`'ıdır."""
+    `okumalar` `sinir`in gününün TAMAMINI ve ondan önceki Türkiye gününü
+    de içermeli. Sonuçta `sinir`in gününden önceki günler yer almaz.
+
+    • TEK KAYNAK (`_cok_kaynakli` değil): yalnızca `ts >= sinir` okumaları
+      sayılır; `sinir` gün ortasındaysa ilk gün yarım kalır (V1b öncesi
+      davranış, birebir aynı).
+    • ÇOK KAYNAK: ilk gün TAM gün sayılır, değeri detay grafiğinin
+      (`gunluk_minimumlar`) o günkü değeriyle aynıdır. Yarım gün K82
+      taşımasını bozardı: ilk gün `sinir`den önce okunan (stokta yok ya da
+      pahalanmış) kaynak "o gün hiç okunmadı" sanılıp dünkü fiyatı
+      taşınırdı. Taşıma ilk güne önceki günden gelir."""
     ilk_gun = tr_gun(sinir)
-    secili = [o for o in okumalar if o.ts >= sinir or tr_gun(o.ts) < ilk_gun]
-    return {g: v for g, v in gunluk_minimumlar(secili).items() if g >= ilk_gun}
+    if not _cok_kaynakli(_kaynak_gunleri(okumalar)[0]):
+        okumalar = [o for o in okumalar if o.ts >= sinir]
+    return {g: v for g, v in gunluk_minimumlar(okumalar).items() if g >= ilk_gun}
 
 
 def medyan_farki_yuzde(fiyat: float | None, medyan: float | None) -> float | None:
