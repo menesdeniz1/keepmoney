@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { KarsilastirmaSatiri } from '../api/tipler'
 import { EK_MALIYET_ACIKLAMASI, tl } from '../yardimcilar/bicim'
 import { hedefeUzaklikMetni, ikinciSaticiNotu, ondalik } from '../yardimcilar/karsilastirma'
-import { fiyatYokMetni, kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
+import { kaynakDurumMetni } from '../yardimcilar/kaynakDurumu'
 import FiyatYasi from './FiyatYasi'
 import SinyalRozeti from './SinyalRozeti'
 
@@ -86,7 +86,8 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
                     </>
                   ) : (
                     <span className="whitespace-nowrap text-xs text-amber-600">
-                      {fiyatYokMetni(r.fiyat_yok_sebebi)}
+                      {/* T2 — neden metni sunucudan (CLI ve bot ile aynı). */}
+                      {r.fiyat_durumu_metni}
                     </span>
                   )}
                 </td>

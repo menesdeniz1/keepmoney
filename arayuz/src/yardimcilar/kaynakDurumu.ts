@@ -31,15 +31,6 @@ export function kaynakDurumMetni(durum: string): string {
     : BILINMEYEN_DURUM_METNI
 }
 
-/** Fiyatsız sonuç için metin (B3 karşılaştırma tablosu). CLI'daki
- *  `cli.py::_durum_metni` ile hizalı: "OK" bir fiyatsızlık SEBEBİ değildir
- *  (kaynak okunuyor ama gösterilecek fiyat yok, ör. fiyatsızken kilitlenmiş
- *  izleme) — ham "okunuyor" fiyatın yerine yazılırsa satır yanlış okunur. */
-export function fiyatYokMetni(kod: string | null): string {
-  if (kod === null || kod === 'OK') return 'fiyat bilinmiyor'
-  return kaynakDurumMetni(kod)
-}
-
 /** "En ucuz" adayı: bir kaynağın ŞU ANKİ durumu (tablo ve grafik aynı biçime
  *  çevirir). */
 export interface EnUcuzAdayi {

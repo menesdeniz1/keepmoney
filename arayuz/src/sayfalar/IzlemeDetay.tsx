@@ -6,6 +6,7 @@ import { csvAdresleri } from '../api/istemci'
 import { useIzleme, useIzlemeGuncelle, useIzlemeSil, useSetler } from '../api/kancalar'
 import AlimBolumu from '../bilesenler/AlimBolumu'
 import CsvIndir from '../bilesenler/CsvIndir'
+import FiyatDurumuNotu from '../bilesenler/FiyatDurumuNotu'
 import FiyatYasi from '../bilesenler/FiyatYasi'
 import KaynakOnerileri, { type KaynakAramasi } from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
@@ -82,6 +83,11 @@ export default function IzlemeDetay() {
         <div className="text-right">
           <div className="font-mono text-2xl font-bold">{tl(urun.guncel_fiyat)}</div>
           <FiyatYasi urun={urun} className="block" />
+          <FiyatDurumuNotu
+            urun={urun}
+            eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
+            className="block"
+          />
           {/* F7 — fiyatı veren kaynağın sağlık cümlesi (sunucuda). */}
           {urun.saglik_notu && (
             <p

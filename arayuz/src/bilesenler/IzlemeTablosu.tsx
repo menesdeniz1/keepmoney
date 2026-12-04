@@ -6,6 +6,7 @@ import {
   tl, yuzde,
 } from '../yardimcilar/bicim'
 import type { SiralamaSecenegi } from '../yardimcilar/siralama'
+import FiyatDurumuNotu from './FiyatDurumuNotu'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
@@ -136,6 +137,11 @@ export default function IzlemeTablosu({
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {tl(urun.guncel_fiyat)}
                   <FiyatYasi urun={urun} className="block font-sans" />
+                  <FiyatDurumuNotu
+                    urun={urun}
+                    eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
+                    className="block font-sans"
+                  />
                   {ekSatiri && (
                     <span
                       data-testid="ek-maliyet-satiri"

@@ -11,7 +11,6 @@ import type { KarsilastirmaSatiri } from '../api/tipler'
 import KarsilastirmaTablosu from '../bilesenler/KarsilastirmaTablosu'
 import { tl } from '../yardimcilar/bicim'
 import { hedefeUzaklikMetni, ikinciSaticiNotu } from '../yardimcilar/karsilastirma'
-import { fiyatYokMetni } from '../yardimcilar/kaynakDurumu'
 import { karsilastirmaSatiri } from './fabrika'
 
 // Bu dosyanın satırı: OK durumlu kaynaktan fiyatlı, toplama giren bir aday.
@@ -42,7 +41,8 @@ function satirOgesi(id: number) {
 describe('KarsilastirmaTablosu', () => {
   it('fiyatlı satır: fiyat, fiyat yaşı, satıcı sayısı, puan ve sinyal', () => {
     ciz([satir({
-      fiyat: 10000, fiyat_bayat_gun: 3, fiyat_ts: '2026-11-30T09:00:00',
+      fiyat: 10000, fiyat_bayat_gun: 3, fiyat_yasi_metni: '3 gün önceki fiyat',
+      fiyat_ts: '2026-11-30T09:00:00',
       satici_sayisi: 4, ikinci_fiyat: 11800, ikinci_fark_yuzde: 18,
       puan: 4.6, yorum_sayisi: 120, sinyal: 'dip', yuzdelik: 92, gecmis_gun: 40,
     })])
@@ -58,12 +58,13 @@ describe('KarsilastirmaTablosu', () => {
     expect(s.queryByText('bot duvarı')).toBeNull()
   })
 
-  it('fiyatsız satır: fiyat yerine sebep metni, satır yine tabloda', () => {
+  it('fiyatsız satır: fiyat yerine sunucunun sebep metni, satır yine tabloda', () => {
     ciz([
       satir({ izleme_id: 1 }),
       satir({
         izleme_id: 2, ad: 'Monitör B', fiyat: null, toplama_girer: false,
         kaynak_durumu: 'ENGELLI', fiyat_yok_sebebi: 'ENGELLI',
+        fiyat_durumu: 'engelli', fiyat_durumu_metni: 'bot duvarı',
       }),
     ])
     const s = satirOgesi(2)
@@ -95,6 +96,7 @@ describe('KarsilastirmaTablosu', () => {
     ciz([satir({
       fiyat: 900, hedef_fiyat: 1000, hedefe_uzaklik_tl: -100, hedefe_uzaklik_yuzde: -10,
       fiyat_ts: '2026-11-20T10:00:00Z', fiyat_bayat_gun: 13,
+      fiyat_yasi_metni: '13 gün önceki fiyat',
       hedefte: false, eski_fiyatla_hedef_alti: true,
     })])
     const s = satirOgesi(1)
@@ -164,11 +166,14 @@ describe('karşılaştırma metinleri', () => {
     expect(hedefeUzaklikMetni(bos)).toBeNull()
   })
 
-  it('fiyatsızlık metni: "OK" ve null sebep değildir', () => {
-    expect(fiyatYokMetni('OK')).toBe('fiyat bilinmiyor')
-    expect(fiyatYokMetni(null)).toBe('fiyat bilinmiyor')
-    expect(fiyatYokMetni('BEKLEMEDE')).toBe('bekliyor')
-    expect(fiyatYokMetni('OLU')).toBe('ölü link')
+  it('T2: fiyatsızlık metni kod yerine sunucunun metninden (arayüz kurmaz)', () => {
+    ciz([satir({
+      fiyat: null, kaynak_durumu: 'OK', fiyat_yok_sebebi: 'OK',
+      fiyat_durumu: 'bilinmiyor', fiyat_durumu_metni: 'sunucunun metni',
+    })])
+    const s = satirOgesi(1)
+    expect(s.getByText('sunucunun metni')).toBeTruthy()
+    expect(s.queryByText('okunuyor')).toBeNull()
   })
 })
 

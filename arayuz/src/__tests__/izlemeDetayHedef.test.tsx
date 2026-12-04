@@ -7,7 +7,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { IzlemeDetay as IzlemeDetayTipi } from '../api/tipler'
+import type { IzlemeDetay as IzlemeDetayTipi, UrunDetay } from '../api/tipler'
 import IzlemeDetay from '../sayfalar/IzlemeDetay'
 import { izlemeDetay, urunDetay } from './fabrika'
 
@@ -35,12 +35,14 @@ function detayCiz(
   guncel: number | null,
   hedef: number | null,
   durum: { hedefte?: boolean; eski_fiyatla_hedef_alti?: boolean } = {},
+  urunEk: Partial<UrunDetay> = {},
 ) {
   izlemeVerisi.deger = izlemeDetay({
     id: 3, hedef_fiyat: hedef, etkin_fiyat: guncel,
     ...durum,
     urun: urunDetay({
       ad: 'Monitör', guncel_fiyat: guncel, guncel_satici: 'Mağaza', gecmis_gun: 0,
+      ...urunEk,
     }),
   })
   return render(
@@ -74,5 +76,22 @@ describe('İzleme detayı — hedef durumu (F3)', () => {
   it('hedef ya da fiyat yoksa durum satırı yok', () => {
     detayCiz(null, 1000)
     expect(screen.queryByTestId('hedef-durumu')).toBeNull()
+  })
+})
+
+describe('İzleme detayı — fiyat yaşı ve durumu (T2)', () => {
+  it('fiyat yokken nedeni sunucunun metniyle gösterir', () => {
+    detayCiz(null, 1000, {}, { fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok' })
+    expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
+  })
+
+  it('yaş metni sunucudan; hedef "fiyat eski" dediyse durum notu tekrarlanmaz', () => {
+    detayCiz(800, 1000, { eski_fiyatla_hedef_alti: true }, {
+      fiyat_bayat_gun: 9, fiyat_yasi_metni: '9 gün önceki fiyat',
+      fiyat_ts: '2026-11-25T09:00:00', fiyat_eski: true,
+      fiyat_durumu: 'eski', fiyat_durumu_metni: 'fiyat eski',
+    })
+    expect(screen.getByText('9 gün önceki fiyat')).toBeTruthy()
+    expect(screen.queryByTestId('fiyat-durumu')).toBeNull()
   })
 })

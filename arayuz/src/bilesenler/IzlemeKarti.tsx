@@ -3,6 +3,7 @@ import { BellOff, Clock, PauseCircle } from 'lucide-react'
 
 import { useKivilcimlar } from '../api/kancalar'
 import type { Izleme } from '../api/tipler'
+import FiyatDurumuNotu from './FiyatDurumuNotu'
 import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
@@ -92,6 +93,11 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
             {tl(urun.guncel_fiyat)}
           </div>
           <FiyatYasi urun={urun} className="block" />
+          <FiyatDurumuNotu
+            urun={urun}
+            eskiSoylendi={izleme.eski_fiyatla_hedef_alti}
+            className="block"
+          />
           {ekSatiri && (
             <div
               data-testid="ek-maliyet-satiri"
