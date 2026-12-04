@@ -29,8 +29,7 @@ describe('grafikVeriYokMetni', () => {
   })
 })
 
-function ciz() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function ciz(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
       <FiyatGrafigi gecmis={[]} />
@@ -74,5 +73,18 @@ describe('FiyatGrafigi — veri yetersizken', () => {
     await vi.waitFor(() => expect(cagri).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 0))
     expect(screen.getByText(IDDIASIZ)).toBeTruthy()
+  })
+
+  it('yeniden çekim hata verirse eski "çalışıyor" bilgisiyle iddia etmez', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const cagri = vi.spyOn(api, 'sistemOzeti')
+      .mockResolvedValueOnce(sistemOzeti({ tarayici_calisiyor: true }))
+      .mockRejectedValue(new Error('500'))
+    ciz(qc)
+    expect(await screen.findByText(CALISIYOR)).toBeTruthy()
+    await qc.invalidateQueries()
+    await vi.waitFor(() => expect(cagri).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText(IDDIASIZ)).toBeTruthy()
+    expect(screen.queryByText(CALISIYOR)).toBeNull()
   })
 })

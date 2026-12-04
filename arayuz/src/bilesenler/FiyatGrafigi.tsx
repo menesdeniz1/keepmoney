@@ -141,17 +141,20 @@ function gunEtiketi(gun: string): string {
 /**
  * Geçmiş iki günden azken grafiğin yeri. "İlk taramalar sürüyor" iddiası
  * sunucunun tarayıcı durumuna bağlı (`tarayici_calisiyor`; Kontrol noktası
- * 2); özet yüklenmediyse ya da hata verdiyse iddia etmeyen metin.
+ * 2); özet yüklenmediyse ya da hata verdiyse iddia etmeyen metin. Yeniden
+ * çekim hata verirse react-query son başarılı veriyi tutar; o bayat "çalışıyor"
+ * bilgisine de güvenilmez.
  */
 function VeriYetersiz({ yukseklik }: { yukseklik: number }) {
-  const { data } = useSistemOzeti()
+  const { data, isError } = useSistemOzeti()
+  const calisiyor = isError ? undefined : data?.tarayici_calisiyor
   return (
     <div
       className="flex items-center justify-center rounded-lg border border-dashed
                  border-slate-300 text-sm text-slate-500 dark:border-slate-700"
       style={{ height: yukseklik }}
     >
-      {grafikVeriYokMetni(data?.tarayici_calisiyor)}
+      {grafikVeriYokMetni(calisiyor)}
     </div>
   )
 }
