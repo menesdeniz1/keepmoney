@@ -383,14 +383,23 @@ def test_liste_bayat_fiyatta_yas_metni_ve_json_alanlari(fabrika, db, capsys):
     assert urunler[bayat]["fiyat_ts"]
     assert urunler[taze]["fiyat_bayat_gun"] is None
     assert urunler[taze]["fiyat_ts"]
+    # T2 — metinler ve fiyat durumu servisten (10 gün > F3 eşiği: "eski").
+    assert urunler[bayat]["fiyat_yasi_metni"] == f"{n} gün önceki fiyat"
+    assert urunler[bayat]["fiyat_eski"] is True
+    assert urunler[bayat]["fiyat_durumu"] == "eski"
+    assert urunler[bayat]["fiyat_durumu_metni"] == "fiyat eski"
+    assert urunler[taze]["fiyat_yasi_metni"] is None
+    assert urunler[taze]["fiyat_eski"] is False
+    assert urunler[taze]["fiyat_durumu"] is None
 
     kod, out, _ = calistir(fabrika, capsys, "liste")
     assert kod == 0
     bloklar = out.split("\n#")              # izleme başına iki satırlık blok
     bayat_blok = next(b for b in bloklar if "bayat" in b)
     taze_blok = next(b for b in bloklar if "taze" in b)
-    assert f"fiyat 1.500,00 TL ({n} gün önceki fiyat) · hedef" in bayat_blok
+    assert f"fiyat 1.500,00 TL ({n} gün önceki fiyat; fiyat eski) · hedef" in bayat_blok
     assert "gün önceki fiyat" not in taze_blok
+    assert "fiyat eski" not in taze_blok
 
 
 def test_detay_bayat_fiyatta_yas_ve_tarih(fabrika, db, capsys):
@@ -408,7 +417,7 @@ def test_detay_bayat_fiyatta_yas_ve_tarih(fabrika, db, capsys):
     assert kod == 0
     assert veri["urun"]["fiyat_bayat_gun"] == n and veri["urun"]["fiyat_ts"]
     kod, out, _ = calistir(fabrika, capsys, "detay", str(bayat))
-    assert f"({n} gün önceki fiyat, {tarih})" in out
+    assert f"({n} gün önceki fiyat, {tarih}; fiyat eski)" in out
 
     kod, veri = jcalistir(fabrika, capsys, "detay", str(taze))
     assert veri["urun"]["fiyat_bayat_gun"] is None
@@ -900,13 +909,15 @@ def test_karsilastir_kucuk_ikinci_satici_farki(fabrika, db, capsys):
 
 
 def test_karsilastir_durum_metinleri_web_ile_ayni(fabrika, db, capsys):
-    """Metinler arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI ile aynı;
-    bilinmeyen kod ham yazılır. Kaynağı OK olup fiyatı olmayan üyede fiyatın
-    yerine ham "OK" değil "fiyat bilinmiyor" yazılır."""
+    """Metinler arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI ile aynı
+    (T2'den beri tek kaynak `urun.FIYAT_DURUMU_METNI`, web de onu gösterir).
+    Bilinmeyen kod ham yazılmaz, "fiyat bilinmiyor" olur (`fiyat_durumu`
+    tipli bir kod). Kaynağı OK olup fiyatı olmayan üyede fiyatın yerine ham
+    "OK" değil "fiyat bilinmiyor" yazılır."""
     u = kullanici(db)
     beklenen = {"ENGELLI": "bot duvarı", "OLU": "ölü link", "HATA": "okuma hatası",
                 "BEKLEMEDE": "bekliyor", "STOKTA_YOK": "stokta yok",
-                "YENI_KOD": "YENI_KOD", "OK": "fiyat bilinmiyor"}
+                "YENI_KOD": "fiyat bilinmiyor", "OK": "fiyat bilinmiyor"}
     uyeler = {kod: _aday(db, u, fiyat=None, durum=kod, ad=kod) for kod in beklenen}
     fiyatli = _aday(db, u, fiyat=5000, durum="HATA", ad="Fiyatlı")
     s = _set_kur(db, u, fiyatli, *uyeler.values())

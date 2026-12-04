@@ -160,17 +160,6 @@ def sil(db: Session, kullanici: User, set_id: int) -> None:
     db.commit()
 
 
-# Satın alınabilirlik kuralı ve durum kümesi fiyat durumuyla (T2) ORTAK:
-# `urun.ALINABILIR_DURUMLAR` / `urun.satin_alinabilir_mi`.
-_ALINABILIR_DURUMLAR = urun_svc.ALINABILIR_DURUMLAR
-
-
-def _satin_alinabilir_mi(urun: Product) -> bool:
-    """Ürünün en az bir kaynağı satın alınabilir görünüyor mu? Kural
-    `urun.satin_alinabilir_mi`'de (kaynaksız ürün alınabilir sayılır)."""
-    return urun_svc.satin_alinabilir_mi(urun.sources)
-
-
 def uye_fiyati(w: Watch) -> float | None:
     """Set toplamına katılan üye fiyatı; None = "eksik üye".
 
@@ -206,7 +195,8 @@ def uye_fiyati(w: Watch) -> float | None:
         return None
     if urun_svc.fiyati_eski_mi(urun):
         return None
-    if not _satin_alinabilir_mi(urun):
+    # Satın alınabilirlik kuralı fiyat durumuyla (T2) ortak, tek yerde.
+    if not urun_svc.satin_alinabilir_mi(urun.sources):
         return None
     return izleme_svc.etkin_fiyat(w)
 
@@ -282,12 +272,6 @@ def ozet(db: Session, s: WatchSet) -> dict:
 # ve kaynak durumunun YAN YANA görülmesidir. Yeni kural yazılmaz: fiyat
 # `ozet()`teki gösterim kuralı, toplama girme `uye_fiyati`, fiyat yaşı
 # `urun_svc.fiyat_yasini_isle`, pazar kaynağı bot kartındaki seçimle aynı.
-
-
-def _kaynak_durumu(urun: Product) -> str:
-    """Kaynakların tek kelimelik özeti — kural `urun.kaynak_ozet_durumu`'nda
-    (fiyat durumu da aynı özetten türer, T2)."""
-    return urun_svc.kaynak_ozet_durumu(urun.sources)
 
 
 def _fiyat_durumu(w: Watch, fiyat: float | None) -> str | None:
@@ -370,7 +354,8 @@ def _karsilastirma_satiri(w: Watch) -> dict:
     if urun is None:
         return satir
 
-    durum = _kaynak_durumu(urun)
+    # Kaynakların tek kelimelik özeti; fiyat durumu da aynı özetten (T2).
+    durum = urun_svc.kaynak_ozet_durumu(urun.sources)
     satir["kaynak_durumu"] = durum
     if fiyat is None:
         satir["fiyat_yok_sebebi"] = durum

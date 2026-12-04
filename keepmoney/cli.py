@@ -140,7 +140,9 @@ def _fiyat_yasi(u: dict, tarihli: bool = False, durumlu: bool = True) -> str:
     """" (N gün önceki fiyat; fiyat eski)" — metinler serviste
     (`fiyat_yasi_metni`, `fiyat_durumu_metni`; T2), burada yalnızca yan
     yana yazılır. `tarihli`: fiyatın okunduğu günü de yaz (detay).
-    `durumlu`: fiyat durumunu da yaz (karşılaştırma kaynağı ayrıca yazar)."""
+    `durumlu`: fiyat durumunu da yaz. Yazılmadığı yerler: karşılaştırma
+    (kaynağı ayrıca yazar) ve hedef eki zaten "fiyat eski" diyorsa (bot
+    `/liste` satırıyla aynı: aynı söz iki kez yazılmaz)."""
     yas = u.get("fiyat_yasi_metni")
     if yas and tarihli and u.get("fiyat_ts"):
         yas += f", {_gun(_dt(u['fiyat_ts']))}"
@@ -174,7 +176,7 @@ def _izleme_satiri(d: dict) -> str:
         durum += f"  ({_alindi_metni(d)})"
     return (f"#{d['id']}  {u['ad']}{durum}\n"
             f"    fiyat {ek_dahil_metni(u['guncel_fiyat'], d.get('ek_maliyet'))}"
-            f"{_fiyat_yasi(u)}"
+            f"{_fiyat_yasi(u, durumlu=not d.get('eski_fiyatla_hedef_alti'))}"
             f" · hedef {tl(d['hedef_fiyat'])}{_hedef_eki(d)}"
             f" · sinyal {u['sinyal'] or '—'}"
             f" · en ucuz {ucuz['host'] if ucuz else '—'}"
@@ -246,7 +248,8 @@ def k_detay(db: Session, a) -> tuple[object, str]:
     satirlar = [
         f"#{veri['id']}  {u['ad']}",
         (f"Güncel fiyat: {tl(u['guncel_fiyat'])} ({u['guncel_satici'] or '—'})"
-         f"{_fiyat_yasi(u, tarihli=True)} · "
+         f"{_fiyat_yasi(u, tarihli=True, durumlu=not veri['eski_fiyatla_hedef_alti'])}"
+         " · "
          f"son kontrol {_zaman(_dt(u['son_kontrol']))}"),
         *_ek_maliyet_satiri(veri),
         (f"Hedef: {tl(veri['hedef_fiyat'])}{_hedef_eki(veri)} · acil: {tl(veri['acil_fiyat'])} · "
@@ -539,8 +542,8 @@ def _karsilastirma_satiri(r: dict) -> str:
     bas = f"#{r['izleme_id']}  {_kisalt(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
 
     if r["fiyat"] is not None:
-        parcalar = [f"{ek_dahil_metni(r['fiyat'], r.get('ek_maliyet'))}"
-                    f"{_fiyat_yasi(r, durumlu=False)}"]
+        parcalar = [ek_dahil_metni(r["fiyat"], r.get("ek_maliyet"))
+                    + _fiyat_yasi(r, durumlu=False)]
     else:
         # T2 — neden metni serviste (`fiyat_durumu_metni`).
         parcalar = [r["fiyat_durumu_metni"]]

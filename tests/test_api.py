@@ -3128,31 +3128,29 @@ def _fiyat_yasi_kur(istemci, db, b, yol, *, okumalar, son_kontrol,
 
 
 def test_fiyat_bayat_gun_kurali_turkiye_gunune_gore():
-    """Saf kural: Türkiye günü belirleyici, UTC günü değil; N bugüne göre."""
+    """Saf kural: Türkiye günü belirleyici, UTC günü değil; N bugüne göre
+    (T2: fiyatın okunduğu güne göre, son kontrol karara girmez)."""
     from datetime import date, datetime
 
     from keepmoney.servisler.urun import fiyat_bayat_gun
 
     bugun = date(2026, 12, 3)
-    # 20:59 UTC = 23:59 TR (1 Aralık); 21:01 UTC = 00:01 TR (2 Aralık).
-    # UTC'de aynı gün, Türkiye'de farklı gün → dolu.
-    assert fiyat_bayat_gun(datetime(2026, 12, 1, 20, 59),
-                           datetime(2026, 12, 1, 21, 1), bugun) == 2
-    # UTC'de farklı gün, Türkiye'de aynı gün (2 Aralık) → None.
-    assert fiyat_bayat_gun(datetime(2026, 12, 1, 21, 1),
-                           datetime(2026, 12, 2, 20, 0), bugun) is None
-    # Fiyat dün, kontrol bugün → en az 1.
-    assert fiyat_bayat_gun(datetime(2026, 12, 2, 9, 0),
-                           datetime(2026, 12, 3, 9, 0), bugun) == 1
-    assert fiyat_bayat_gun(None, datetime(2026, 12, 3, 9, 0), bugun) is None
-    assert fiyat_bayat_gun(datetime(2026, 12, 2, 9, 0), None, bugun) is None
+    # 20:59 UTC = 23:59 TR (2 Aralık); 21:01 UTC = 00:01 TR (3 Aralık).
+    # UTC'de aynı gün, Türkiye'de farklı gün.
+    assert fiyat_bayat_gun(datetime(2026, 12, 2, 20, 59), bugun) == 1
+    assert fiyat_bayat_gun(datetime(2026, 12, 2, 21, 1), bugun) is None
+    # UTC'de farklı gün (1 Aralık 21:01 UTC), Türkiye'de 2 Aralık → 1.
+    assert fiyat_bayat_gun(datetime(2026, 12, 1, 21, 1), bugun) == 1
+    assert fiyat_bayat_gun(datetime(2026, 12, 1, 20, 59), bugun) == 2
+    assert fiyat_bayat_gun(None, bugun) is None
 
 
 def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
     """Dört durum, üç uçta aynı sonuç:
     • fiyat eski günden, `son_kontrol` yeni (stokta-yok yanıtı) → dolu ve doğru,
     • bugün okunan → None,
-    • `fiyat_ts` ile `son_kontrol` aynı (eski) günde → None,
+    • `fiyat_ts` ile `son_kontrol` aynı (eski) günde → dolu (T2: yaş fiyatın
+      okunduğu güne göre; B1'de None'dı),
     • hiç fiyatlı okuma yok → ikisi de None."""
     from datetime import timedelta
 
@@ -3182,7 +3180,7 @@ def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
     beklenen = {
         bayat: (eski, beklenen_n),
         taze: (simdi, None),
-        ayni_gun: (bes_gun, None),
+        ayni_gun: (bes_gun, (tr_bugun() - tr_gun(bes_gun)).days),
         fiyatsiz: (None, None),
     }
 

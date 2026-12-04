@@ -72,9 +72,9 @@ def fiyat_yasi_metni(bayat_gun: int | None) -> str | None:
 # "Fiyat neden yok / neden kullanılamıyor?" sorusunun TEK cevabı. Kodlar
 # kaynak durumlarından (worker'ın yazdığı OK / BEKLEMEDE / STOKTA_YOK /
 # ENGELLI / OLU / HATA) ve F3'ün yaş kuralından türetilir; yeni bir durum
-# uydurulmaz. BEKLEMEDE ikiye ayrılır: hiç okunmamış yeni kaynak (şema
-# varsayılanı) ile ikinci okumayı bekleyen kaynak (`bekleyen_fiyat` dolu —
-# `servisler/tarama.py`daki "teyit bekleyen" tanımıyla aynı).
+# uydurulmaz. Metinler set karşılaştırmasının bugüne kadarki metinleridir
+# (web `yardimcilar/kaynakDurumu.ts`, CLI `karsilastir`); tek yeni metin
+# "fiyat eski" (F3'ün yüzlerde zaten kullandığı söz).
 #
 # Set karşılaştırması (`setler._karsilastirma_satiri`) da metni buradan alır.
 
@@ -85,7 +85,8 @@ def fiyat_yasi_metni(bayat_gun: int | None) -> str | None:
 # ENGELLI ise "şu an bu fiyattan alınamaz / fiyat doğrulanamıyor" demektir.
 ALINABILIR_DURUMLAR = frozenset({"OK", "BEKLEMEDE"})
 
-# Kaynak durum kodlarının insan metni (CLI karşılaştırmasındaki "kaynak: …").
+# Kaynak durum kodlarının insan metni (CLI karşılaştırmasındaki "kaynak: …";
+# web'de aynısı `yardimcilar/kaynakDurumu.ts::DURUM_METNI`).
 KAYNAK_DURUM_METNI = {
     "OK": "okunuyor",
     "ENGELLI": "bot duvarı",
@@ -95,9 +96,9 @@ KAYNAK_DURUM_METNI = {
     "STOKTA_YOK": "stokta yok",
 }
 
+# Anahtarlar `semalar.FiyatDurumu` ile aynı küme (eşitlik testle).
 FIYAT_DURUMU_METNI = {
-    "henuz_okunmadi": "henüz okunmadı",
-    "teyit_bekliyor": "teyit bekliyor",
+    "bekliyor": "bekliyor",
     "stokta_yok": "stokta yok",
     "engelli": "bot duvarı",
     "olu": "ölü link",
@@ -106,11 +107,12 @@ FIYAT_DURUMU_METNI = {
     "bilinmiyor": "fiyat bilinmiyor",
 }
 
-# Kaynak özet durumu → fiyatsızlık kodu. "OK" bir sebep değildir (kaynak
+# Kaynak özet durumu → fiyat durumu kodu. "OK" bir sebep değildir (kaynak
 # okunuyor ama gösterilecek fiyat yok, ör. fiyatsızken kilitlenmiş izleme):
 # "bilinmiyor". Tanınmayan kod da "bilinmiyor".
 _KAYNAKTAN_FIYAT_DURUMU = {
     "OK": "bilinmiyor",
+    "BEKLEMEDE": "bekliyor",
     "STOKTA_YOK": "stokta_yok",
     "ENGELLI": "engelli",
     "OLU": "olu",
@@ -148,14 +150,7 @@ def kaynak_ozet_durumu(kaynaklar: Iterable) -> str:
 
 def fiyat_yok_nedeni(kaynaklar: Iterable) -> str:
     """Fiyat yokken (ya da satın alınamazken) kaynaklardan okunan neden kodu."""
-    kaynaklar = list(kaynaklar)
-    durum = kaynak_ozet_durumu(kaynaklar)
-    if durum == "BEKLEMEDE":
-        teyitte = any((k.durum or "BEKLEMEDE") == "BEKLEMEDE"
-                      and getattr(k, "bekleyen_fiyat", None) is not None
-                      for k in kaynaklar)
-        return "teyit_bekliyor" if teyitte else "henuz_okunmadi"
-    return _KAYNAKTAN_FIYAT_DURUMU.get(durum, "bilinmiyor")
+    return _KAYNAKTAN_FIYAT_DURUMU.get(kaynak_ozet_durumu(kaynaklar), "bilinmiyor")
 
 
 def fiyat_durumu(guncel_fiyat: float | None, fiyat_eski: bool,
@@ -177,14 +172,14 @@ def fiyat_durumu(guncel_fiyat: float | None, fiyat_eski: bool,
 
 
 def fiyat_durumu_metni(kod: str | None) -> str | None:
+    """Fiyat durumunun TEK metni (web, CLI, bot aynı sözü buradan alır)."""
     return None if kod is None else FIYAT_DURUMU_METNI[kod]
 
 
 class _KaynakDurumu(NamedTuple):
-    """Fiyat durumu için kaynağın gereken üç alanı (sorgu satırı)."""
+    """Fiyat durumu için kaynağın gereken iki alanı (sorgu satırı)."""
     durum: str | None
     son_kontrol: datetime | None
-    bekleyen_fiyat: float | None
 
 
 def fiyat_bilgileri(db: Session, urun_idler: Iterable[int]
@@ -207,7 +202,7 @@ def fiyat_bilgileri(db: Session, urun_idler: Iterable[int]
            .group_by(PriceReading.product_id)
            .subquery())
     satirlar = (db.query(Product.id, son.c.fiyat_ts, Source.id, Source.durum,
-                         Source.son_kontrol, Source.bekleyen_fiyat)
+                         Source.son_kontrol)
                 .select_from(Product)
                 .outerjoin(son, son.c.urun_id == Product.id)
                 .outerjoin(Source, Source.product_id == Product.id)
@@ -215,12 +210,12 @@ def fiyat_bilgileri(db: Session, urun_idler: Iterable[int]
                 .all())
     zamanlar: dict[int, datetime] = {}
     kaynaklar: dict[int, list[_KaynakDurumu]] = {}
-    for urun_id, fiyat_ts, kaynak_id, durum, son_kontrol, bekleyen in satirlar:
+    for urun_id, fiyat_ts, kaynak_id, durum, son_kontrol in satirlar:
         if fiyat_ts is not None:
             zamanlar[urun_id] = fiyat_ts
         liste = kaynaklar.setdefault(urun_id, [])
         if kaynak_id is not None:
-            liste.append(_KaynakDurumu(durum, son_kontrol, bekleyen))
+            liste.append(_KaynakDurumu(durum, son_kontrol))
     return zamanlar, kaynaklar
 
 

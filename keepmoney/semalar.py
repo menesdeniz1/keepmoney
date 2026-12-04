@@ -229,8 +229,8 @@ class BaglamYaniti(BaseModel):
 
 
 # T2 — `servisler/urun.py::FIYAT_DURUMU_METNI` anahtarları (eşitlik testle).
-FiyatDurumu = Literal["henuz_okunmadi", "teyit_bekliyor", "stokta_yok", "engelli",
-                      "olu", "hata", "eski", "bilinmiyor"]
+FiyatDurumu = Literal["bekliyor", "stokta_yok", "engelli", "olu", "hata", "eski",
+                      "bilinmiyor"]
 
 
 class UrunOzet(BaseModel):
