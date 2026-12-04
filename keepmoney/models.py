@@ -346,8 +346,8 @@ class TaramaTuru(Base):
 class OkumaDenemesi(Base):
     """Bir kaynağa yapılan her okuma denemesine bir satır.
 
-    `sebep`, worker'ın `_sonucu_kaydet`e verdiği sonuç etiketidir (aynı
-    sözlük, `worker.OKUMA_SEBEPLERI`). Host geri çekilmesi ya da engel
+    `sebep` değerleri `worker.OKUMA_SEBEPLERI`'ndedir; tanımları ve hangi
+    yoldan yazıldıkları orada. Host geri çekilmesi ya da engel
     beklemesi yüzünden HİÇ denenmeyen kaynak satır bırakmaz.
     """
     __tablename__ = "okuma_denemeleri"

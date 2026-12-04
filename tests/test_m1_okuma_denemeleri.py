@@ -464,3 +464,39 @@ def test_durum_metni_denemesiz(fabrika, capsys):
     kod = cli.main(["durum"], oturum_fabrikasi=fabrika)
     assert kod == 0
     assert "Okuma sağlığı (7 gün): deneme yok" in capsys.readouterr().out
+
+
+# ─────────────────────────── çöken okuma ───────────────────────────
+
+def test_ayiklayici_cokunce_coktu_satiri_yazilir_ve_basarisiz_sayilir(
+        db_uretim, monkeypatch):
+    """İstek atıldıktan sonra `kaynak_oku` çökerse (ayıklayıcı istisnası)
+    deneme `coktu` sebebiyle yazılır; yöntem/kod/süre bu noktada bilinmez.
+    Domain sağlığı ve hata serisi eskisi gibi kalır (davranış değişmedi)."""
+    from keepmoney import ayikla
+    from keepmoney.models import DomainHealth
+
+    db = db_uretim
+    _p, (k,), _ = _urun(db, "Çöken", [_k("coken.com")])
+
+    def patla(*a, **kw):
+        raise RuntimeError("ayıklayıcı bozuk")
+
+    monkeypatch.setattr(ayikla, "cikar", patla)
+    c = Cekici({k.url: _ok()})
+    sonuc = Tarayici(db, c, HostThrottle(min_gap=0)).tur_calistir()
+
+    assert c.cagrilar == [k.url]
+    assert sonuc.basarisiz_kaynak == 1 and sonuc.hatalar
+    d = _denemeler(db)["coken.com"]
+    assert d.sebep == "coktu" and "coktu" in OKUMA_SEBEPLERI
+    assert (d.yontem, d.http_kodu, d.sure_ms) == (None, None, None)
+    assert d.tur_id == db.query(TaramaTuru).one().id
+    db.refresh(k)
+    assert k.hata_serisi == 1
+    assert db.query(DomainHealth).count() == 0      # bu dal eskisi gibi yazmaz
+
+    h = saglik_svc.saglik_ozeti(db)["hostlar"][0]
+    assert (h["host"], h["deneme"], h["basarili"], h["basari_orani"]) == (
+        "coken.com", 1, 0, 0.0)
+    assert (h["en_sik_hata"], h["son_basarili_okuma"]) == ("coktu", None)

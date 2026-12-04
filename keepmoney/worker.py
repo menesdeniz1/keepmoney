@@ -92,9 +92,10 @@ TETIKLER = ("tur", "izleme", "set", "gunluk")
 # etiketleri; YALNIZCA "reddedildi" yerine `karar.dogrula`nın sebebi yazılır
 # (fiyat-yok | beklemede | bozuk): "reddedildi" tek başına en olası üretim
 # arızasını (fiyat-yok) teyit beklemesinden ayırmıyor. Domain sağlığı ve
-# Prometheus "reddedildi" görmeye devam eder.
+# Prometheus "reddedildi" görmeye devam eder. `coktu` `_sonucu_kaydet`ten
+# gelmez: `kaynak_oku` istisna fırlattığında `_kaynaklari_oku` yazar.
 OKUMA_SEBEPLERI = ("ok", "stok_yok", "beklemede", "fiyat-yok", "bozuk",
-                   "engelli", "robots", "hata", "sunucu-hatasi", "olu")
+                   "engelli", "robots", "hata", "sunucu-hatasi", "olu", "coktu")
 # Bu süreden eski denemeler ve turlar tur sonunda budanır.
 KAYIT_SAKLAMA_GUN = 90
 
@@ -283,10 +284,13 @@ class Tarayici(UyariUretici):
         kullanıcıya gösterilen "hangi mağaza sorunlu" paneli için (Prometheus
         tarihçesi bu ürün için tutulmuyor).
 
-        M1 — deneme satırının TEK yazım noktası burası: denenen her kaynağın
-        her sonuç yolu buradan geçiyor (ertelenen ve beklemedeki kaynak
-        geçmiyor; onlar deneme değil). `ayrinti` yalnızca "reddedildi"de
-        verilir ve deneme satırına onun yerine yazılır (bkz. `OKUMA_SEBEPLERI`).
+        M1 — deneme satırı İKİ yoldan yazılır, ikisi de `_denemeyi_yaz`
+        üzerinden: `kaynak_oku`nun sonuç döndüren her yolu buradan geçer;
+        `kaynak_oku` istisna fırlatırsa `_kaynaklari_oku` `coktu` satırını
+        doğrudan yazar (o dal domain sağlığına ve Prometheus'a yazmaz).
+        Ertelenen ve beklemedeki kaynak hiçbir yoldan geçmez; onlar deneme
+        değil. `ayrinti` yalnızca "reddedildi"de verilir ve deneme satırına
+        onun yerine yazılır (bkz. `OKUMA_SEBEPLERI`).
         """
         host = kaynak.host
         olcumler.kaynak_okuma.labels(domain=host, sonuc=sonuc).inc()
@@ -313,19 +317,18 @@ class Tarayici(UyariUretici):
 
     def _denemeyi_yaz(self, kaynak: Source, sebep: str, cekim: Cekim | None,
                       sure_ms: int | None) -> None:
-        """Deneme satırını oturuma ekler; ürünün işlemiyle birlikte commit
-        edilir (fiyat okuması ve domain sağlığı gibi). Flush YOK: satır
-        benzersizlik taşımıyor, `autoflush=False` burada sorun çıkarmaz.
-
-        Gözlem kaydıdır: kurulamazsa tarama sürer (yalnızca log)."""
-        try:
-            self.db.add(OkumaDenemesi(
-                source_id=kaynak.id, tur_id=self._tur_id, ts=utc_simdi(),
-                yontem=cekim.yontem if cekim is not None else None,
-                http_kodu=cekim.http_kodu if cekim is not None else None,
-                sebep=sebep, sure_ms=sure_ms))
-        except Exception:
-            log.exception("Okuma denemesi kaydedilemedi: %s", kaynak.url)
+        """Deneme satırını oturuma ekler. Satır ÜRÜNÜN İŞLEMİNE katılır
+        (fiyat okuması ve domain sağlığı gibi): aynı flush/commit/rollback
+        kaderini paylaşır. Ayrı koruma yok — `add` veritabanına gitmez,
+        satırın hatası (ör. tablo yok) ürünün sonraki flush'ında çıkar ve
+        ürün taraması o hatayla düşer (`kirala_ve_tara` geri alır, erteler);
+        ürün geri alınırsa denemesi de gider. Flush YOK: satır benzersizlik
+        taşımıyor, `autoflush=False` burada sorun çıkarmaz."""
+        self.db.add(OkumaDenemesi(
+            source_id=kaynak.id, tur_id=self._tur_id, ts=utc_simdi(),
+            yontem=cekim.yontem if cekim is not None else None,
+            http_kodu=cekim.http_kodu if cekim is not None else None,
+            sebep=sebep, sure_ms=sure_ms))
 
     # ── tarama turu kaydı (M1) ───────────────────────────────────
 
@@ -750,6 +753,11 @@ class Tarayici(UyariUretici):
                 # Her tur çöken kaynak da bozuktur: sayaç artmazsa KAYNAK_BOZUK
                 # hiç tetiklenmez. `durum`a dokunulmaz (neden bilinmiyor).
                 self._basarisizlik_say(kaynak)
+                # M1 — çöken deneme de kayda geçer (yoksa ayıklayıcısı her
+                # tur çöken mağaza sağlık özetinde hiç görünmezdi). Çekim
+                # bilgisi burada yok: yöntem/kod/süre NULL. Domain sağlığı ve
+                # Prometheus bu dalda eskisi gibi YAZILMAZ.
+                self._denemeyi_yaz(kaynak, "coktu", None, None)
                 continue
             if okuma is None:
                 sonuc.ertelenen_kaynak += 1
