@@ -132,15 +132,17 @@ def _hata_metni(e: Exception) -> str:
     return str(e)
 
 
-def _fiyat_yasi(u: dict, tarihli: bool = False) -> str:
-    """" (N gün önceki fiyat)" — yalnızca servis `fiyat_bayat_gun`ü
-    doldurduysa (kural `servisler/urun.py::fiyat_bayat_gun`, burada yeniden
-    hesaplanmaz). `tarihli`: fiyatın okunduğu günü de yaz (detay)."""
-    n = u.get("fiyat_bayat_gun")
-    if n is None:
-        return ""
-    tarih = f", {_gun(_dt(u['fiyat_ts']))}" if tarihli and u.get("fiyat_ts") else ""
-    return f" ({n} gün önceki fiyat{tarih})"
+def _fiyat_yasi(u: dict, tarihli: bool = False, durumlu: bool = True) -> str:
+    """" (N gün önceki fiyat; fiyat eski)" — metinler serviste
+    (`fiyat_yasi_metni`, `fiyat_durumu_metni`; T2), burada yalnızca yan
+    yana yazılır. `tarihli`: fiyatın okunduğu günü de yaz (detay).
+    `durumlu`: fiyat durumunu da yaz (karşılaştırma kaynağı ayrıca yazar)."""
+    yas = u.get("fiyat_yasi_metni")
+    if yas and tarihli and u.get("fiyat_ts"):
+        yas += f", {_gun(_dt(u['fiyat_ts']))}"
+    parcalar = [yas, u.get("fiyat_durumu_metni") if durumlu else None]
+    ic = "; ".join(p for p in parcalar if p)
+    return f" ({ic})" if ic else ""
 
 
 def _alindi_metni(d: dict) -> str:
@@ -508,14 +510,6 @@ def k_setler(db: Session, a) -> tuple[object, str]:
     return veri, "\n".join(satirlar) or "Set yok."
 
 
-# Web ile aynı metinler: arayuz/src/yardimcilar/kaynakDurumu.ts::DURUM_METNI.
-_FIYAT_YOK_METNI = {
-    "ENGELLI": "bot duvarı",
-    "OLU": "ölü link",
-    "HATA": "okuma hatası",
-    "BEKLEMEDE": "bekliyor",
-    "STOKTA_YOK": "stokta yok",
-}
 _KARSILASTIRMA_AD_UZUNLUGU = 60
 
 
@@ -524,13 +518,9 @@ def _kisalt(metin: str, uzunluk: int) -> str:
     return metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
 
 
-def _durum_metni(kod: str | None) -> str:
-    # "OK" bir fiyatsızlık SEBEBİ değildir: kaynak okunuyor ama gösterilecek
-    # fiyat yok (ör. fiyatsızken kilitlenmiş izleme). Ham "OK" fiyatın yerine
-    # yazılırsa satır yanlış okunur.
-    if kod in (None, "OK"):
-        return "fiyat bilinmiyor"
-    return _FIYAT_YOK_METNI.get(kod, kod)
+def _kaynak_durum_metni(kod: str) -> str:
+    """Kaynak durum kodunun metni (`urun_svc.KAYNAK_DURUM_METNI`)."""
+    return urun_svc.KAYNAK_DURUM_METNI.get(kod, kod)
 
 
 def _yuzde(v: float) -> str:
@@ -545,9 +535,11 @@ def _karsilastirma_satiri(r: dict) -> str:
     bas = f"#{r['izleme_id']}  {_kisalt(r['ad'], _KARSILASTIRMA_AD_UZUNLUGU)}{isaret}"
 
     if r["fiyat"] is not None:
-        parcalar = [f"{ek_dahil_metni(r['fiyat'], r.get('ek_maliyet'))}{_fiyat_yasi(r)}"]
+        parcalar = [f"{ek_dahil_metni(r['fiyat'], r.get('ek_maliyet'))}"
+                    f"{_fiyat_yasi(r, durumlu=False)}"]
     else:
-        parcalar = [_durum_metni(r["fiyat_yok_sebebi"])]
+        # T2 — neden metni serviste (`fiyat_durumu_metni`).
+        parcalar = [r["fiyat_durumu_metni"]]
     if r["satici_sayisi"]:
         pazar = f"{r['satici_sayisi']} satıcı"
         fark = r["ikinci_fark_yuzde"]
@@ -569,7 +561,7 @@ def _karsilastirma_satiri(r: dict) -> str:
                       f"{f' (%{_yuzde(yuzde)})' if yuzde is not None else ''} var")
         parcalar.append(hedef)
     if r["fiyat"] is not None and r["kaynak_durumu"] not in (None, "OK"):
-        parcalar.append(f"kaynak: {_durum_metni(r['kaynak_durumu'])}")
+        parcalar.append(f"kaynak: {_kaynak_durum_metni(r['kaynak_durumu'])}")
     if r["puan"] is not None:
         puan = f"puan {_yuzde(r['puan'])}"
         if r["yorum_sayisi"]:
