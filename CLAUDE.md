@@ -63,6 +63,9 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
   `--gunluk` (bugün okunmamış ürünler) istenince çalışabilir. Sonunda
   bekleyen uyarıları Telegram'a iletir (sessiz saatte ertelenenler bekler; bot
   token yoksa atlanır); sonuç çıktıda/JSON'da `telegram` alanında.
+- `tara --json` ürün başına sonucu `urunler` listesinde verir (`durum`, yeni
+  `fiyat` ya da `sebep`, `yontem`, `sonraki_kontrol`, kaynak başına
+  `kaynaklar`); kullanıcıya tarama özetini sayılardan değil bu listeden yap.
 - `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.
 
 ## Geliştirme

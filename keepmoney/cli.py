@@ -893,8 +893,10 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         # tur, `--set`, `--gunluk` ve çoklu istek aşmaz (kural worker'da).
         tek_izleme = a.set is None and len(a.izleme or []) == 1
         # M8 — okunamayan sayfaların HTML'i `hata_html/` altına saklanır.
+        # T5 — ürün başına sonuç yalnızca burada açılır (zamanlayıcı açmaz).
         tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme,
-                            sayfa_deposu=hata_sayfalari.varsayilan_depo())
+                            sayfa_deposu=hata_sayfalari.varsayilan_depo(),
+                            urun_sonuclari=True)
         if gunluk is not None:
             # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
             # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış
@@ -915,6 +917,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                     except ObjectDeletedError:
                         silinen.append({"urun_id": b["urun_id"],
                                         "izleme_idler": b["izleme_idler"]})
+                        tarayici.urun_atlandi(sonuc, b["urun_id"], b["ad"], "silinen")
                         continue
                     if tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
                         gunluk["taranan"].append(b)
@@ -939,6 +942,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                         urun_id = kimlik[0] if kimlik else None
                         silinen.append({"urun_id": urun_id,
                                         "izleme_idler": izleme_idleri.get(urun_id, [])})
+                        tarayici.urun_atlandi(sonuc, urun_id, None, "silinen")
                         continue
                     if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
                         kirada.append({"urun_id": urun_id, "ad": urun_ad,
@@ -947,10 +951,21 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         kapat = getattr(cekici, "kapat", None)
         if kapat is not None:
             kapat()
+    if gunluk is not None:
+        # Seçimde bütün kaynakları engel beklemesinde bulunan ürünler
+        # taranmadı; satırları yine görünür (ad ve zaman seçimde yok).
+        for uid in gunluk["engel_beklemesinde"]:
+            tarayici.urun_atlandi(sonuc, uid, None, "ertelendi",
+                                  sebep="engel-beklemesi")
 
     telegram = _tara_sonrasi_ilet(db)
 
     veri = dataclasses.asdict(sonuc)
+    # T5 — satırlar worker'ın tur sırasında tuttuğu sonuçlardır; burada
+    # yalnızca izleme kimlikleri eklenir (tur kipinde bilinmez: None) ve
+    # zamanlar JSON'a çevrilir.
+    bilinen = izleme_idleri if (acik_istek or gunluk is not None) else None
+    veri["urunler"] = [_urun_satiri_json(u, bilinen) for u in veri["urunler"]]
     veri["kirada"] = kirada
     veri["silinen"] = silinen
     veri["telegram"] = telegram
@@ -960,6 +975,8 @@ def k_tara(db: Session, a) -> tuple[object, str]:
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
              f"Fiyatı değişen: {sonuc.fiyat_degisen} · üretilen uyarı: {sonuc.uretilen_uyari}")
+    if veri["urunler"]:
+        metin += "\n" + _urun_satirlari_metni(veri["urunler"])
     if kirada:
         metin += ("\nŞu an başka bir tarayıcıda taranıyor, atlandı "
                   "(birkaç dakika sonra yeniden dene):\n"
@@ -977,6 +994,73 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
     metin += "\n" + _iletim_satiri(telegram)
     return veri, metin
+
+
+def _urun_satiri_json(u: dict, izleme_idleri: dict[int, list[int]] | None) -> dict:
+    """T5 — worker'ın ürün satırını JSON'a hazırlar: `izleme_idler` (tur
+    kipinde None: tur bütün kullanıcıların ürünlerini tarar) ve ISO zamanlar."""
+    u["izleme_idler"] = (izleme_idleri.get(u["urun_id"], [])
+                         if izleme_idleri is not None else None)
+    if u["sonraki_kontrol"] is not None:
+        u["sonraki_kontrol"] = u["sonraki_kontrol"].isoformat()
+    for k in u["kaynaklar"]:
+        if k["bekleme_bitisi"] is not None:
+            k["bekleme_bitisi"] = k["bekleme_bitisi"].isoformat()
+    return u
+
+
+def _urun_durumu_metni(u: dict) -> str:
+    d, sebep = u["durum"], u["sebep"]
+    if d == "okundu":
+        eski = (f" (önceki {tl(u['eski_fiyat'])})"
+                if u["fiyat_degisti"] and u["eski_fiyat"] is not None else "")
+        return f"{tl(u['fiyat'])} okundu{eski}"
+    if d == "onceki_fiyat":
+        return (f"{tl(u['fiyat'])} (bu tur okunmadı, önceki taze okuma; "
+                f"bu tur: {sebep})")
+    if d == "teyit_bekliyor":
+        return "teyit bekliyor (ikinci okuma sonraki denemede)"
+    if d == "stok_yok":
+        return "stokta yok"
+    if d == "kirada":
+        return "atlandı: başka bir tarayıcıda taranıyor"
+    if d == "silinen":
+        return "atlandı: tarama sırasında silindi"
+    if d == "tarama_hatasi":
+        return f"tarama hatası: {sebep}"
+    return f"{'ertelendi' if d == 'ertelendi' else 'okunamadı'}: {sebep or '—'}"
+
+
+def _urun_satirlari_metni(urunler: list[dict]) -> str:
+    """T5 — `tara` düz metninde ürün başına satır: sonuç, gösterilen
+    kaynak ve okuma yöntemi, sonraki deneme. Birden çok kaynağı olan
+    üründe her kaynağın bu turki sonucu alt satırda; geri alınan üründe
+    (tarama hatası / tarama sırasında silindi) tek kaynak da olsa alt satır
+    yazılır ve "geri alındı" der."""
+    satirlar = ["Ürünler:"]
+    for u in urunler:
+        kim = f"ürün {u['urun_id']}"
+        if u["izleme_idler"]:
+            kim += f", izleme {', '.join(map(str, u['izleme_idler']))}"
+        ek = [x for x in (u["host"], u["yontem"] if u["yontem"] != "yok" else None)
+              if x]
+        if u["sonraki_kontrol"]:
+            ek.append(f"sonraki deneme {_zaman(_dt(u['sonraki_kontrol']))}")
+        satirlar.append(f"  - {u['ad'] or 'ad bilinmiyor'} ({kim}): "
+                        + " · ".join([_urun_durumu_metni(u), *ek]))
+        if len(u["kaynaklar"]) > 1 or any(k["geri_alindi"] for k in u["kaynaklar"]):
+            for k in u["kaynaklar"]:
+                parca = [f"{k['host']}: {k['sebep']}"]
+                if k["fiyat"] is not None:
+                    parca.append(tl(k["fiyat"]))
+                if k["yontem"] and k["yontem"] != "yok":
+                    parca.append(k["yontem"])
+                if k["bekleme_bitisi"]:
+                    parca.append(f"bekleme {_zaman(_dt(k['bekleme_bitisi']))} bitişli")
+                if k["geri_alindi"]:
+                    parca.append("geri alındı (kaydedilmedi)")
+                satirlar.append("      " + " · ".join(parca))
+    return "\n".join(satirlar)
 
 
 def _gunluk_metni(g: dict) -> str:
