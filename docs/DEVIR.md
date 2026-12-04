@@ -136,7 +136,11 @@ düşük güven: sayfadaki ilk `12.345,67 TL` kalıbını alır — taksit tutar
 kargo bedeli veya sponsorlu ürün olabilir. `metin_alani` ile kapsamı daraltılır;
 o seçici sayfada yoksa regex adımı **atlanır** (yanlış fiyattansa "yok" doğrudur).
 
-**3. Yükselme merdiveni.** `requests → cloudscraper → playwright`. Kritik ayrım:
+**3. Yükselme merdiveni.** `requests → playwright` (cloudscraper M2'de çıktı).
+Engel (403/429 ya da güçlü engel imzası) görülünce zincir DURUR ve kaynak
+engelli sayılır; üst katmana yalnızca gövde yoksa ya da "zayıf iz + fiyat yok"
+durumunda geçilir. Engelli kaynak gün ölçeğinde bekler
+(`karar.engel_beklemesi`). Kritik ayrım:
 **başarılı ≠ kullanılabilir**. Bot duvarları HTTP 200 ve dolu gövdeyle gelir;
 `_kullanilabilir()` içeriğe bakar, yoksa merdiven ilk basamakta dururdu.
 
