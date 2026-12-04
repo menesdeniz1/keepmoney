@@ -188,17 +188,53 @@ def uye_fiyati(w: Watch) -> float | None:
     ürün fiyatı + ek maliyet) girer; kilitli üyeye ek eklenmez
     (`kilitli_fiyat` ödenen toplamdır).
     """
+    return _uye_fiyati_ve_sebebi(w)[0]
+
+
+# T3 — üye toplama girmiyorsa NEDENİ. Kod `semalar.DisaridaSebebi`; web ve
+# CLI aynı metni buradan alır (`disarida_metni`).
+DISARIDA_METNI = {
+    "eski_fiyat": "fiyat eski, toplama girmiyor",
+    "fiyat_yok": "fiyat yok, toplama girmiyor",
+    "satin_alinamaz": "satın alınamıyor, toplama girmiyor",
+}
+
+
+def disarida_metni(kod: str | None) -> str | None:
+    """Toplama girmeme sebebinin TEK metni (`DISARIDA_METNI`)."""
+    return None if kod is None else DISARIDA_METNI[kod]
+
+
+def _uye_fiyati_ve_sebebi(w: Watch) -> tuple[float | None, str | None]:
+    """`uye_fiyati`'nın karar adımları, sebebiyle birlikte (T3).
+
+    Döner: (toplama giren fiyat, None) ya da (None, sebep kodu). İkisi
+    aynı adımlardan çıkar; sebep dolu ⇔ fiyat None. Ayrı bir "toplama
+    girer mi" kuralı YOK — `ozet` ve `karsilastir` satırları da buradan.
+    Sıra `urun.fiyat_durumu` ile aynı: fiyat yok → eski → satın alınamaz.
+    Kilitli üyede yalnızca `kilitli_fiyat`a bakılır (yoksa "fiyat yok").
+    """
     if w.kilitli:
-        return w.kilitli_fiyat
+        if w.kilitli_fiyat is None:
+            return None, "fiyat_yok"
+        return w.kilitli_fiyat, None
     urun = w.product
     if urun is None or urun.guncel_fiyat is None:
-        return None
+        return None, "fiyat_yok"
     if urun_svc.fiyati_eski_mi(urun):
-        return None
+        return None, "eski_fiyat"
     # Satın alınabilirlik kuralı fiyat durumuyla (T2) ortak, tek yerde.
     if not urun_svc.satin_alinabilir_mi(urun.sources):
-        return None
-    return izleme_svc.etkin_fiyat(w)
+        return None, "satin_alinamaz"
+    return izleme_svc.etkin_fiyat(w), None
+
+
+def _toplama_alanlari(fiyat: float | None, sebep: str | None) -> dict:
+    """Üye satırının T3 alanları: `toplama_girer`, `disarida_sebebi`,
+    `disarida_metni` — `_uye_fiyati_ve_sebebi`'nin sonucundan."""
+    return {"toplama_girer": fiyat is not None,
+            "disarida_sebebi": sebep,
+            "disarida_metni": disarida_metni(sebep)}
 
 
 def ozet(db: Session, s: WatchSet) -> dict:
@@ -224,8 +260,12 @@ def ozet(db: Session, s: WatchSet) -> dict:
         db, (w.product for w in uyeler if not w.kilitli and w.product is not None
              and getattr(w.product, "fiyat_eski", None) is None))
 
+    # T3 — toplam ve satırın `toplama_girer`/`disarida_sebebi` alanları
+    # AYNI çağrıdan (`uye_fiyati`'nın karar adımları): ayrışamazlar.
+    toplama: dict[int, dict] = {}
     for w in uyeler:
-        fiyat = uye_fiyati(w)
+        fiyat, sebep = _uye_fiyati_ve_sebebi(w)
+        toplama[w.id] = _toplama_alanlari(fiyat, sebep)
         if fiyat is None:
             eksik += 1
         else:
@@ -259,6 +299,9 @@ def ozet(db: Session, s: WatchSet) -> dict:
                 "yuzdelik": w.product.yuzdelik if w.product else None,
                 "gecmis_gun": w.product.gecmis_gun if w.product else None,
                 "kategori": w.product.kategori if w.product else None,
+                # T3 — toplama giriyor mu, girmiyorsa neden (`uye_fiyati`
+                # kuralından; satırın `fiyat`ı görünse de toplama sayılmayabilir).
+                **toplama[w.id],
             }
             for w in uyeler
         ],
@@ -320,7 +363,10 @@ def _karsilastirma_satiri(w: Watch) -> dict:
         "fiyat": fiyat,
         "etkin_fiyat": etkin,
         "ek_maliyet": None if w.kilitli else w.ek_maliyet,
-        "toplama_girer": uye_fiyati(w) is not None,
+        # T3 — `toplama_girer`, `disarida_sebebi`, `disarida_metni`. K79:
+        # `hedefte` aşağıda DEĞİŞMEDEN kalır; toplama girmeyen üyede sebep
+        # onun yanında gösterilir.
+        **_toplama_alanlari(*_uye_fiyati_ve_sebebi(w)),
         "satici": urun.guncel_satici if urun else None,
         "kaynak_durumu": None,
         "fiyat_yok_sebebi": None,

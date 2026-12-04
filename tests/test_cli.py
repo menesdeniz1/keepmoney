@@ -926,7 +926,8 @@ def test_karsilastir_durum_metinleri_web_ile_ayni(fabrika, db, capsys):
 
     for kod, metin in beklenen.items():
         detay = satirlar[satirlar.index(f"#{uyeler[kod].id}  {kod}") + 1]
-        assert detay.strip() == metin
+        # T3 — fiyatsız üye toplama da girmez; sebep metni ardından gelir.
+        assert detay.strip() == f"{metin} · fiyat yok, toplama girmiyor"
     detay = satirlar[satirlar.index(f"#{fiyatli.id}  Fiyatlı") + 1]
     assert "kaynak: okuma hatası" in detay
 

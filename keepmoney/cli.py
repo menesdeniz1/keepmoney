@@ -512,8 +512,11 @@ def k_setler(db: Session, a) -> tuple[object, str]:
             f"[{s['id']}] {s['ad']} · bütçe {tl(s['hedef_butce'])} · toplam {tl(s['toplam'])}"
             f" · {'HEDEFTE' if s['hedefte'] else 'hedefte değil'}"
             f" · eksik {s['eksik_uye']}/{s['uye_sayisi']}")
+        # T3 — toplama girmeyen üyede sebep metni servisten (`disarida_metni`).
         satirlar += [f"    - #{u['izleme_id']} {u['ad']}: {tl(u['fiyat'])}"
-                     f"{_uye_eki(u)}" for u in s["uyeler"]]
+                     f"{_uye_eki(u)}"
+                     f"{f' · {m}' if (m := u['disarida_metni']) else ''}"
+                     for u in s["uyeler"]]
     return veri, "\n".join(satirlar) or "Set yok."
 
 
@@ -567,6 +570,10 @@ def _karsilastirma_satiri(r: dict) -> str:
             hedef += (f", hedefe {tl(uzak)}"
                       f"{f' (%{_yuzde(yuzde)})' if yuzde is not None else ''} var")
         parcalar.append(hedef)
+    # T3 / K79 — toplama girmeyen üyede sebep, `hedefte` bilgisinin yanında
+    # (metin servisten; `hedefte` değişmez).
+    if r["disarida_metni"]:
+        parcalar.append(r["disarida_metni"])
     if r["fiyat"] is not None and r["kaynak_durumu"] not in (None, "OK"):
         parcalar.append(f"kaynak: {_kaynak_durum_metni(r['kaynak_durumu'])}")
     if r["puan"] is not None:

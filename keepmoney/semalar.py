@@ -434,6 +434,11 @@ class SetGuncelleIstegi(BaseModel):
     sablon: str | None = Field(default=None, max_length=MAKS_SABLON_UZUNLUGU)
 
 
+# T3 — set üyesinin toplama girmeme sebebi (`setler._uye_fiyati_ve_sebebi`);
+# metni `setler.DISARIDA_METNI`. Toplama giren üyede None.
+DisaridaSebebi = Literal["eski_fiyat", "fiyat_yok", "satin_alinamaz"]
+
+
 class SetUyesi(BaseModel):
     """Setin içindeki bir ürün — listede göstermeye yetecek kadarı."""
     izleme_id: int
@@ -451,6 +456,11 @@ class SetUyesi(BaseModel):
     # BACKLOG F4: şablon kontrol listesi mağazadan çıkarılan `kategori`
     # metniyle eşleştiriyor — `Product` sütunu, ek sorgu yok.
     kategori: str | None = None
+    # T3 — `fiyat` görünse de toplama sayılmayabilir (eski fiyat, satın
+    # alınamıyor). Üçü de `setler.uye_fiyati` kuralından; metin servisten.
+    toplama_girer: bool = False
+    disarida_sebebi: DisaridaSebebi | None = None
+    disarida_metni: str | None = None
 
 
 class SetYaniti(BaseModel):
@@ -508,6 +518,10 @@ class KarsilastirmaSatiri(BaseModel):
     etkin_fiyat: float | None = None
     ek_maliyet: float | None = None
     toplama_girer: bool = False
+    # T3 — toplama girmeyen satırda neden (`SetUyesi` ile aynı alanlar).
+    # K79: `hedefte` bundan etkilenmez; sebep onun yanında gösterilir.
+    disarida_sebebi: DisaridaSebebi | None = None
+    disarida_metni: str | None = None
     satici: str | None = None
     kaynak_durumu: str | None = None
     fiyat_yok_sebebi: str | None = None

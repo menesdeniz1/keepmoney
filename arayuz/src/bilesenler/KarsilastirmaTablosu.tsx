@@ -124,8 +124,13 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
                         </div>
                       )}
                     </>
-                  ) : (
+                  ) : !r.disarida_metni && (
                     <span className="text-slate-400">—</span>
+                  )}
+                  {/* T3 / K79 — toplama girmeyen adayda sebep, "hedefte"nin
+                      yanında (metin sunucudan; `hedefte` değişmez). */}
+                  {r.disarida_metni && (
+                    <div className="text-amber-700 dark:text-amber-400">{r.disarida_metni}</div>
                   )}
                 </td>
                 <td className={`${TD} whitespace-nowrap text-xs`}>
