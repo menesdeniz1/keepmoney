@@ -323,12 +323,15 @@ class DomainHealth(Base):
 
 class TaramaTuru(Base):
     """Ürün tarayan her tura bir satır (hiç ürün taramayan tur YAZILMAZ).
-    Sayılar `worker.TaramaSonucu`nun alanlarıdır."""
+    Sayılar `worker.TaramaSonucu`nun alanlarıdır. Tek istisna `tetik ==
+    "nabiz"` satırı (Y2): tur değildir, sayıları 0'dır (aşağıya bakın)."""
     __tablename__ = "tarama_turlari"
 
     id = Column(Integer, primary_key=True)
     # tur (zamanlayıcı / CLI `tara`) | izleme (`tara --izleme`) |
-    # set (`tara --set`) | gunluk (M7; henüz yazılmıyor) — `worker.TETIKLER`
+    # set (`tara --set`) | gunluk (M7; henüz yazılmıyor) — `worker.TETIKLER`.
+    # Ayrıca: nabiz (Y2) — tur DEĞİL; zamanlayıcının yerinde güncellenen tek
+    # "çalışıyorum" satırı (`servisler.tarama.nabiz_birak`).
     tetik = Column(String, nullable=False)
     # İndeksli: budama `baslangic < sınır` ile siliyor.
     baslangic = Column(DateTime, nullable=False, default=utc_simdi, index=True)

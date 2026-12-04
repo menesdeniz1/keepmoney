@@ -175,9 +175,9 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   içindeki "7 günden eski" metinleri) · set kartındaki "N tanesi henüz
 >   okunamadı" sözü eski fiyatlı ve satın alınamayan üyeleri de sayıyor ·
 >   `FiyatGrafigi` "ilk taramalar sürüyor" diyor ama tarayıcının çalıştığını
->   bilmiyor · CLI çıplak `tara` da `tur` tetikli satır yazdığı için Y2'nin
->   "tarayıcı çalışıyor" tanımı tek seferlik `tara`dan sonra 3 saat boyunca
->   söz verir.
+>   bilmiyor. (Y2'nin "tarayıcı çalışıyor" kararı artık zamanlayıcının her
+>   tikte bıraktığı nabza dayanıyor; tek seferlik CLI `tara` nabız bırakmaz,
+>   ondan sonra söz verilmez.)
 > - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
 >   arındırılmış örnek sayfalar (S4) konmadı.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
@@ -201,7 +201,9 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   duvarı, fiyat eski…) web, CLI ve botta aynı metinle (T2) · set üyesi
 >   toplama girmiyorsa satırında sebebiyle yazar, `hedefte` değeri değişmez
 >   (T3, K79) · bot ekleme onayı "birkaç dakika içinde" sözünü yalnızca
->   tarayıcı son 3 saatte tur attıysa verir, yoksa son turun yaşını söyler
+>   zamanlayıcının son 10 dakikada nabız bıraktıysa verir (nabız: her tikte
+>   `tarama_turlari`nda yerinde güncellenen tek `tetik = "nabiz"` satırı),
+>   yoksa son turun yaşını söyler; durum okunamazsa onay söz vermeden gider
 >   (Y2).
 >
 > **İlk yol haritası tamamlandı ve arşivlendi**

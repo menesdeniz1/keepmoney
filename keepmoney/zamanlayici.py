@@ -14,6 +14,9 @@ Bu döngü tek süreçte çalışır ve şunu yapar:
   2. bekleyen uyarıları Telegram'a ilet (tur sonu)
   3. ölçümleri güncelle
   4. uyu
+Her tikte (ürün tarasa da taramasa da) bir NABIZ bırakır: bot "ilk fiyat
+birkaç dakika içinde okunacak" sözünü buna göre verir (Y2,
+`servisler.tarama.tarayici_durumu`).
 
 Bu süreçten birden çok çalıştırmak VERİ açısından güvenli: `tur_calistir`
 her ürünü taramadan önce süreli bir kira (`Product.kira_bitis`) alır, iki
@@ -45,6 +48,7 @@ from .gunluk import log
 from .models import Product
 from .olcumler import bayat_urun, bekleyen_uyari, izlenen_urun, tarama_turu_suresi
 from .servisler import iletim as iletim_svc
+from .servisler import tarama as tarama_svc
 from .servisler import urun as urun_svc
 from .throttle import HostThrottle
 from .worker import Tarayici
@@ -88,11 +92,16 @@ class Zamanlayici:
         dongu = asyncio.get_running_loop()
         self._ara_iletim_kesildi = False        # her tur ara iletim açık başlar
         with SessionLocal() as db:
+            # Y2 — nabız: tik başında, turda her ürünün ardından (tarama
+            # thread'inde, aynı oturumla; oturuma o sırada başka yerden
+            # dokunulmaz) ve tik sonunda. Ürün taranmasa da bırakılır.
+            self._nabiz_birak(db)
             tarayici = Tarayici(db, self.cekici, self.throttle,
                                 durdurma=self._tarama_dur)
             # M5 — ara iletim: uyarı üreten her üründen sonra (tarama
             # thread'inde) çağrılır. Atanarak verilir, kurucu imzası değişmez.
             tarayici.uyari_sonrasi = lambda: self._ara_iletimi_bekle(dongu)
+            tarayici.nabiz = lambda: self._nabiz_birak(db)
 
             # Tarama senkron ve I/O ağırlıklı — olay döngüsünü bloklamasın.
             sonuc = await asyncio.to_thread(tarayici.tur_calistir, TUR_BASINA_URUN)
@@ -111,8 +120,21 @@ class Zamanlayici:
 
             await self._uyarilari_ilet(db)
             self._olcumleri_guncelle(db)
+            self._nabiz_birak(db)
 
         tarama_turu_suresi.observe(time.monotonic() - baslangic)
+
+    @staticmethod
+    def _nabiz_birak(db) -> None:
+        """Y2 — "tarayıcı çalışıyor" nabzı (`tarama_svc.nabiz_birak`; satır
+        biçimi, eşik ve gerekçeler orada). Yazım hatası tiki DÜŞÜRMEZ:
+        geri alınır, loglanır, tur sürer."""
+        try:
+            tarama_svc.nabiz_birak(db)
+        except Exception as e:
+            with contextlib.suppress(Exception):
+                db.rollback()
+            logger.exception("nabiz_hatasi", hata=str(e))
 
     def _ara_iletimi_bekle(self, dongu: asyncio.AbstractEventLoop) -> None:
         """TARAMA THREAD'İNDEN çağrılır: ara iletimi olay döngüsünde koşturur
