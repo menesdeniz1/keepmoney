@@ -200,7 +200,7 @@ def test_sahte_indirim_gun_sartinin_sinirinda_yazilir(db_uretim):
     assert _say(db, "SAHTE_INDIRIM") == 1
 
 
-# ── 3. SAHTE_INDIRIM: DIP'in frenleri ────────────────────────────
+# ── 3. SAHTE_INDIRIM: DIP'in 24 saatlik freni (K77 değil) ────────
 
 def test_sahte_indirim_ikinci_turda_yeniden_yazilmaz(db_uretim):
     db = db_uretim
@@ -243,15 +243,13 @@ def test_sahte_indirim_dip_uyarisi_frenine_takilmaz(db_uretim):
     assert _say(db, "SAHTE_INDIRIM") == 1
 
 
-@pytest.mark.parametrize(("saat_once", "bildirilen", "beklenen"), [
-    (1, 1200.0, 0),       # 24 saat içinde aynı fiyat bildirildi: aynı düşüş
-    (1, 1150.0, 0),       # bildirilen daha düşüktü: yine aynı düşüş
-    (1, 1250.0, 1),       # fiyat bildirilenin altına indi: yeni olay
-    (25, 1200.0, 1),      # bildirim 24 saatten eski: önceki olay
+@pytest.mark.parametrize(("saat_once", "bildirilen"), [
+    (1, 1200.0),          # 24 saat içinde aynı fiyat HEDEF ile bildirildi
+    (1, 1150.0),          # bildirilen daha düşüktü
 ])
-def test_sahte_indirim_ayni_dusus_hedef_bildirildiyse_yazilmaz(
-        db_uretim, saat_once, bildirilen, beklenen):
-    """K77 freni (DIP'teki `_ayni_fiyat_icin_bildirildi`) SAHTE_INDIRIM'de."""
+def test_sahte_indirim_k77_frenine_takilmaz(db_uretim, saat_once, bildirilen):
+    """K77 (`_ayni_fiyat_icin_bildirildi`) yalnızca DIP'te: "hedefe indi ama
+    indirim sahte" HEDEF'in tekrarı değil, tamamlayıcısıdır."""
     db = db_uretim
     p, w, t = _sahte_kur(db)
     w.son_bildirim_ts = utc_simdi() - timedelta(hours=saat_once)
@@ -261,12 +259,10 @@ def test_sahte_indirim_ayni_dusus_hedef_bildirildiyse_yazilmaz(
     t.uyari_uret(p, eski_fiyat=1500.0)
     db.commit()
 
-    assert _say(db, "SAHTE_INDIRIM") == beklenen
+    assert _say(db, "SAHTE_INDIRIM") == 1
 
 
-def test_ayni_turda_hedef_yazildiysa_sahte_indirim_yazilmaz(db_uretim):
-    """K77 freni HEDEF'in bu turda yazdığı `son_bildirim_*`ı da görür: aynı
-    düşüş HEDEF olarak bildirildi, DIP'te olduğu gibi ikincisi yok."""
+def test_ayni_turda_hedef_yazilsa_da_sahte_indirim_yazilir(db_uretim):
     db = db_uretim
     p, w, t = _sahte_kur(db)
     w.hedef_fiyat = 1300.0
@@ -276,4 +272,4 @@ def test_ayni_turda_hedef_yazildiysa_sahte_indirim_yazilmaz(db_uretim):
     db.commit()
 
     assert _say(db, "HEDEF") == 1
-    assert _say(db, "SAHTE_INDIRIM") == 0
+    assert _say(db, "SAHTE_INDIRIM") == 1

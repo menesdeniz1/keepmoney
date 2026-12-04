@@ -1497,9 +1497,9 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   cümlesine çekince ekledi, uyarı üretimini bilerek değiştirmedi. 63 güne
   yayılmış 8 okumada dip "kırılınca" DIP uyarısı gidiyordu; aradaki
   günlerde daha düşük fiyat olmuş olabilir.
-- SAHTE_INDIRIM, DIP'in koşullarından hiçbirini taşımıyordu: en az okuma
+- SAHTE_INDIRIM, DIP'in gün şartını ve frenini taşımıyordu: en az okuma
   günü yoktu (bağlamın kendi kapısı `MIN_GUN` = 5 yetiyordu), 24 saatlik
-  tür freni ve K77'nin "aynı düşüş bir kez" freni yoktu.
+  tür freni yoktu.
 
 **Karar (yol haritası S3-a, V2):**
 
@@ -1507,9 +1507,11 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   `uyari_uretimi.UyariUretici._tarihsel_uyari_serbest`. Sırayla: bağlam var
   ve en az `analiz.UYARI_EN_AZ_GUN` (7) okuma günü; `baglam.dusuk_kapsama`
   değil; son `DIP_BEKLEME_SAAT` (24) içinde aynı türde uyarı yok
-  (`_yakin_uyari_var`, tür başına); aynı düşüş son 24 saatte HEDEF/YUZDE ile
-  bildirilmemiş (`_ayni_fiyat_icin_bildirildi`, K77). Tetikleyici olay
-  (dip kırıldı / şişirilmiş fiyattan düşüş) dalda kalır.
+  (`_yakin_uyari_var`, tür başına). Tetikleyici olay (dip kırıldı /
+  şişirilmiş fiyattan düşüş) dalda kalır.
+- K77'nin "aynı düşüş bir kez" freni (`_ayni_fiyat_icin_bildirildi`)
+  yalnızca DIP dalında kalır, SAHTE_INDIRIM'e uygulanmaz: "hedefe indi ama
+  indirim sahte" HEDEF/YUZDE'nin tekrarı değil tamamlayıcı bilgisidir.
 - Kapsama bilinmiyorsa (`kapsam_gun == 0`) kapsama koşulu engellemez;
   `dusuk_kapsama`'nın tanımı değişmedi.
 - HEDEF/ACİL, YUZDE, ALIM_SONRASI, SET_HEDEF ve kaynak sağlığı uyarıları
@@ -1521,8 +1523,8 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 - İkisi de "bu fiyat geçmişe göre şöyle" iddiasıdır. Geçmişin çoğu
   görülmediyse iddia kurulamaz; K70'in cümleye koyduğu çekince bildirimde
   yoktu ve bildirim, cümleden daha güçlü bir söz verir.
-- Koşullar kopyalansaydı iki dal zamanla ayrışırdı (K77'nin freni yalnızca
-  DIP'e eklenmişti). Tek yardımcı bunu önler.
+- Koşullar kopyalansaydı iki dal zamanla ayrışırdı. Tek yardımcı bunu
+  önler; K77 bilinçli olarak dışında (yukarıda).
 - Fren tür başına: bir DIP uyarısı SAHTE_INDIRIM'i durdurmaz. İki tür
   pratikte aynı fiyatta oluşmaz (biri dipte, öteki medyanın %10 üstünde);
   ortak fren yalnızca birbirini yanlışlıkla susturabilirdi.
@@ -1534,8 +1536,7 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 - Düşük kapsamada DIP ve SAHTE_INDIRIM yazılmaz; ürün yeterince sık
   okununca kendiliğinden geri gelir.
 - SAHTE_INDIRIM: 5-6 okuma gününde artık yazılmaz; aynı izlemeye 24 saat
-  içinde ikinci kez yazılmaz; son 24 saatte aynı ya da daha düşük fiyat
-  HEDEF/YUZDE ile bildirildiyse (aynı turda yazılan HEDEF/YUZDE dahil)
-  yazılmaz.
+  içinde ikinci kez yazılmaz. HEDEF/YUZDE ile aynı turda ya da ardından
+  yazılmaya devam eder.
 - DIP'in davranışı kapsama koşulu dışında aynı. Testler:
   `tests/test_v2_seyrek_veri_uyari.py`.
