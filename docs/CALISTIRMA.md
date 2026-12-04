@@ -496,6 +496,13 @@ Kendi vekilini kullanmak istersen bu dosyadaki dört maddeyi karşıla.
 
 ## 5. Canlıda ne izlenir
 
+**Tarayıcı ayakta mı?** `GET /api/sistem/ozet` yanıtındaki `tarayici_calisiyor`
+alanı zamanlayıcının son 10 dakikada nabız bırakıp bırakmadığını söyler
+(MIMARI K81); bot ve arayüz "ilk fiyat birkaç dakika içinde okunacak" sözünü
+buna göre verir. Tek seferlik `tara` komutu nabız bırakmaz. Güncellemeden
+sonra worker'ı yeniden başlat: eski sürüm nabız bırakmadığı için alan `false`
+kalır.
+
 İki ayrı Prometheus hedefi var — **ayrı süreç = ayrı kayıt defteri**, tarama
 sayaçları API'nin `/metrics`inde **görünmez**:
 
