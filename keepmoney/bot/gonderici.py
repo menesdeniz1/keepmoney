@@ -27,16 +27,23 @@ uyarı hâlâ iletilir.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
-from datetime import datetime, timedelta
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Protocol
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from ..models import Alert, User
+from ..models import Alert
+from ..servisler import iletim as iletim_svc
 from ..servisler import uyari as uyari_svc
-from ..servisler.urun import FIYAT_ESKI_GUN
+
+# Seçim kuralının sabitleri servis katmanında (`servisler/iletim.py`): ölçüm
+# ve CLI de "gidecek uyarı"yı oradan okur. Buradan da içe aktarılabilsinler.
+from ..servisler.iletim import ILETIM_EN_COK_GUN, TELEGRAM_AZAMI_DENEME  # noqa: F401
 from ..zaman import utc_simdi
 from .kartlar import uyari_klavyesi, uyari_mesaji
 
@@ -46,18 +53,9 @@ log = logging.getLogger("keepmoney.bot.gonderici")
 # ~1 mesaj/sn kabul eder; toplu birikmede kullanıcıyı da bombalamayalım.
 TUR_BASINA_LIMIT = 30
 
-# Bir uyarı kaç kez denendikten sonra bırakılır.
-#
-# SINIRSIZ DENEME KUYRUĞUN BAŞINI TIKIYORDU: sorgu `created_at`e göre sıralı
-# ve `limit`li. Bir kullanıcı botu bloklarsa Telegram KALICI hata döner, o
-# uyarılar hiç temizlenmez ve zamanla kuyruğun başını tamamen doldurur —
-# ÖLÇÜLDÜ: 30 tıkalı uyarı + 1 yeni uyarıyla 5 tur koşuldu, yeni uyarı BİR
-# KEZ BİLE denenmedi. Yani tek bir kullanıcının botu bloklaması, ürünün
-# ana değer teslimini HERKES için durduruyordu.
-#
-# 5 seçildi: geçici bir Telegram kesintisi (dakikada bir tur → ~5 dakika)
-# atlatılabilsin ama kalıcı hata sonsuza kadar denenmesin.
-TELEGRAM_AZAMI_DENEME = 5
+# `TELEGRAM_AZAMI_DENEME` (bir uyarı kaç kez denenince bırakılır) ve
+# `ILETIM_EN_COK_GUN` (bundan eski uyarı iletilmez) gerekçeleriyle birlikte
+# `servisler/iletim.py`'de.
 
 # Gönderim kirasının süresi. Normalde kira gönderimden hemen sonra kalkar;
 # bu süre yalnızca süreç gönderim SIRASINDA çökerse devreye girer — uyarı en
@@ -65,11 +63,6 @@ TELEGRAM_AZAMI_DENEME = 5
 # saniyeler sürer; süre bunun çok üstünde ki yavaş bir gönderim sürerken kira
 # dolup ikinci süreç aynı uyarıyı göndermesin.
 GONDERIM_KIRASI_DK = 5
-
-# Bu kadar günden eski uyarı Telegram'a iletilmez. Sistem özeti fiyatı bu
-# kadar günden eski ürünü "eski" sayıyor; o yaştaki bir fiyat iddiasını
-# telefona "şimdi" diye göndermek de aynı ölçüyle bayattır.
-ILETIM_EN_COK_GUN = FIYAT_ESKI_GUN
 
 
 class SonraDene(Exception):
@@ -133,19 +126,6 @@ def _uyari_klavyesi(uyari: Alert) -> list[list[dict]] | None:
         return None
 
 
-def _kirasiz(simdi: datetime):
-    return ((Alert.gonderim_kira_bitis.is_(None))
-            | (Alert.gonderim_kira_bitis < simdi))
-
-
-def _iletilebilir_yasta(simdi: datetime):
-    """Uyarı `ILETIM_EN_COK_GUN` günden eski değil (sınır dahil). Seçim
-    sorgusu da `_sahiplen` de bunu kullanır: iki kapı aynı kuralı söyler.
-    `created_at` NULL ise (yaşı bilinmiyor) eskisi gibi iletilir."""
-    return ((Alert.created_at.is_(None))
-            | (Alert.created_at >= simdi - timedelta(days=ILETIM_EN_COK_GUN)))
-
-
 def _sahiplen(db: Session, uyari_id: int) -> bool:
     """Uyarıyı bu süreç adına kiralar; başka süreçteyse ya da artık
     bekleyen değilse False.
@@ -155,15 +135,16 @@ def _sahiplen(db: Session, uyari_id: int) -> bool:
     bekliyor" (gönderilmemiş, eşik aşılmamış, çok eski değil) da var: başka süreç uyarıyı
     az önce gönderip kirayı bıraktıysa bu sürecin elindeki liste eskidir.
     Commit oturumdaki nesneleri expire eder; uyarı taze okunur.
+
+    "Hâlâ bekliyor" ve "kirasız" seçimle AYNI koşullardır
+    (`servisler/iletim.py`): iki kapı aynı kuralı söyler.
     """
     simdi = utc_simdi()
     sonuc = db.execute(
         update(Alert)
         .where(Alert.id == uyari_id,
-               Alert.telegram_gonderildi.is_(False),
-               Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
-               _kirasiz(simdi),
-               _iletilebilir_yasta(simdi))
+               iletim_svc.bekliyor(simdi),
+               iletim_svc.kirasiz(simdi))
         .values(gonderim_kira_bitis=simdi + timedelta(minutes=GONDERIM_KIRASI_DK))
         .execution_options(synchronize_session=False))
     db.commit()
@@ -178,33 +159,16 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
     yine de `_sahiplen` — seçim ile sahiplenme arasında başka süreç
     uyarıyı alabilir.
 
-    Zamanı gelmemiş uyarı (`iletim_sonrasi > şimdi`) SORGUDA elenir, Python'da
-    değil: sorgu `created_at` sıralı ve `limit`li; seçilip atlansaydı eski
-    ertelenmiş uyarılar kuyruğun başını tıkayıp yenilerin önünü keserdi.
-    Çok eski uyarı (`_iletilebilir_yasta`) da aynı gerekçeyle sorguda elenir.
+    Seçim kuralı (zamanı gelmemiş `iletim_sonrasi`, çok eski uyarı, tükenmiş
+    deneme sorguda elenir) servis katmanında: `iletim_svc.iletilecekleri_sec`.
     """
     simdi = utc_simdi()
-    bekleyen = (
-        db.query(Alert)
-        .filter(Alert.telegram_gonderildi.is_(False),
-                Alert.telegram_deneme < TELEGRAM_AZAMI_DENEME,
-                _kirasiz(simdi),
-                _iletilebilir_yasta(simdi),
-                (Alert.iletim_sonrasi.is_(None))
-                | (Alert.iletim_sonrasi <= simdi))
-        .order_by(Alert.created_at)
-        .limit(limit)
-        .all()
-    )
+    bekleyen = iletim_svc.iletilecekleri_sec(db, simdi, limit)
     if not bekleyen:
         return 0
 
     # chat_id'leri tek sorguda çöz (uyarı başına sorgu atmayalım)
-    kullanici_ids = {a.user_id for a in bekleyen}
-    chatler = {
-        k.id: k.telegram_chat_id
-        for k in db.query(User).filter(User.id.in_(kullanici_ids)).all()
-    }
+    chatler = iletim_svc.sohbet_kimlikleri(db, {a.user_id for a in bekleyen})
 
     gonderilen = 0
     for uyari in bekleyen:
@@ -276,3 +240,83 @@ async def bekleyenleri_gonder(db: Session, postaci: Postaci,
     if gonderilen:
         log.info("%s uyarı Telegram'a iletildi", gonderilen)
     return gonderilen
+
+
+# ── Yapılandırılmış botla iletim (zamanlayıcı ve CLI `tara` ortak yolu) ──
+
+@dataclass
+class IletimSonucu:
+    """`yapilandirilmis_botla_gonder` sonucu.
+
+    `yapilandirildi` False: Telegram yapılandırılmamış (token yok ya da
+    aiogram kurulu değil) — hiçbir şey denenmedi, uyarılar web'de durur.
+    `gonderilen`: bu çağrıda Telegram'a giden uyarı sayısı. Geçici kesinti
+    (`GeciciHata`) ve hız sınırı burada HATA DEĞİL: gönderici turu durdurur,
+    bekleyenler bir sonraki tetikte yeniden denenir (MIMARI K77).
+    `kesildi`: gönderim bu çağrıda `SonraDene` ya da `GeciciHata` ile
+    kesildi. Zamanlayıcı buna bakıp o turun kalanında ara iletim yapmaz."""
+
+    yapilandirildi: bool
+    gonderilen: int = 0
+    kesildi: bool = False
+
+
+class _KesintiGozcusu:
+    """Postacıyı saran ince katman: içinden `SonraDene`/`GeciciHata` geçti mi
+    diye bakar, istisnayı AYNEN yeniden yükseltir.
+
+    Neden sarmalayıcı: `bekleyenleri_gonder` bu iki istisnada döngüyü kırıp
+    sayı (`int`) döndürüyor. Dönüşünü değiştirmek onu kullanan çağıranları ve
+    testleri bozardı. Kesintiyi postacı katında görmek aynı bilgiyi veriyor,
+    çünkü gönderici bu istisnaların her birinde döngüyü kırıyor. Çağrı biçimi
+    korunur: klavye yoksa `gonder(chat_id, metin)` çağrılır (eski postacılar)."""
+
+    def __init__(self, postaci: Postaci):
+        self.postaci = postaci
+        self.kesildi = False
+
+    async def gonder(self, chat_id: str, metin: str,
+                     klavye: list[list[dict]] | None = None) -> bool:
+        try:
+            if klavye:
+                return await self.postaci.gonder(chat_id, metin, klavye=klavye)
+            return await self.postaci.gonder(chat_id, metin)
+        except (SonraDene, GeciciHata):
+            self.kesildi = True
+            raise
+
+
+@contextlib.asynccontextmanager
+async def _yapilandirilmis_postaci() -> AsyncIterator[Postaci | None]:
+    """Gerçek postacı; Telegram yapılandırılmamışsa None. Bot oturumu çıkışta
+    kapanır. Testler bunu sahte postacıyla değiştirir (gerçek ağ yok)."""
+    try:
+        from .uygulama import AiogramPostaci, bot_olustur
+    except ImportError:                 # aiogram kurulu değil, bot isteğe bağlı
+        yield None
+        return
+    bot = bot_olustur()
+    if bot is None:
+        yield None
+        return
+    try:
+        yield AiogramPostaci(bot)
+    finally:
+        with contextlib.suppress(Exception):
+            await bot.session.close()
+
+
+async def yapilandirilmis_botla_gonder(db: Session) -> IletimSonucu:
+    """Bekleyen uyarıları yapılandırılmış botla iletir.
+
+    Zamanlayıcı (tur sırasında ve sonunda) ve CLI `tara` bu tek yolu
+    kullanır; sessiz saat (`iletim_sonrasi`) ve K77 kuralları
+    `bekleyenleri_gonder`'de olduğu için hepsinde aynen geçerlidir.
+    Beklenmeyen hata dışarı çıkar; çağıran taramayı düşürmeden yakalar."""
+    async with _yapilandirilmis_postaci() as postaci:
+        if postaci is None:
+            return IletimSonucu(yapilandirildi=False)
+        gozcu = _KesintiGozcusu(postaci)
+        gonderilen = await bekleyenleri_gonder(db, gozcu)
+        return IletimSonucu(yapilandirildi=True, gonderilen=gonderilen,
+                            kesildi=gozcu.kesildi)

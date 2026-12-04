@@ -166,7 +166,7 @@ python -m keepmoney.cli karsilastir 1 --json       # setin adayları yan yana, f
 python -m keepmoney.cli set-olustur "Masa" --butce 60000 --izleme 12 13   # set kur, üyeleriyle
 python -m keepmoney.cli set-ekle 1 14              # sete izleme ekle (set-cikar, set-sil de var)
 python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar
-python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara (Telegram'a göndermez)
+python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara, bekleyen uyarıları Telegram'a ilet
 python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
 python -m keepmoney.cli duraklat 12 13             # izlemeleri duraklat
 python -m keepmoney.cli surdur 12                  # duraklatılmış izlemeyi sürdür

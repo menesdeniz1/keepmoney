@@ -32,6 +32,7 @@ girer). `--json` verildiyse hata da `{"hata": "..."}` olarak stdout'a gider.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import dataclasses
 import json
 import os
@@ -51,6 +52,7 @@ from sqlalchemy.orm.exc import ObjectDeletedError
 from . import semalar
 from .fiyat import ek_dahil_metni, parse_tl, tl
 from .models import Product, Source, User, Watch
+from .servisler import iletim as iletim_svc
 from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
 from .servisler import saglik as saglik_svc
@@ -675,6 +677,46 @@ def k_uyarilar(db: Session, a) -> tuple[object, str]:
     return veri, metin or "Uyarı yok."
 
 
+def _tara_sonrasi_ilet(db: Session) -> dict:
+    """S7 — `tara` sonunda bekleyen uyarıları Telegram'a iletir.
+
+    Worker'ın kullandığı yolun AYNISI (`yapilandirilmis_botla_gonder`):
+    sessiz saat ertelemesi (`iletim_sonrasi`) ve K77 kuralları aynen.
+    Telegram yapılandırılmamışsa sessizce atlanır (`durum`:
+    "yapilandirilmamis"). İletim hatası taramanın sonucunu ve çıkış kodunu
+    BOZMAZ: geri alınır, `durum`: "hata" olarak raporlanır. `bekleyen`:
+    iletimden sonra hâlâ Telegram'a gidecek uyarı sayısı (gece ertelenen,
+    geçici kesintide kalan); sayılamazsa None."""
+    from .bot.gonderici import yapilandirilmis_botla_gonder
+
+    sonuc: dict = {"durum": "yapildi", "gonderilen": 0, "bekleyen": None}
+    try:
+        iletim = asyncio.run(yapilandirilmis_botla_gonder(db))
+        sonuc["gonderilen"] = iletim.gonderilen
+        if not iletim.yapilandirildi:
+            sonuc["durum"] = "yapilandirilmamis"
+    except Exception as e:               # iletim taramayı ve çıkış kodunu bozmaz
+        db.rollback()
+        sonuc.update(durum="hata", hata=_hata_metni(e))
+    try:
+        sonuc["bekleyen"] = iletim_svc.gidecek_uyari_sayisi(db)
+    except Exception:
+        db.rollback()
+    return sonuc
+
+
+def _iletim_satiri(t: dict) -> str:
+    bekleyen = (f" · {t['bekleyen']} uyarı Telegram'a gitmeyi bekliyor"
+                if t.get("bekleyen") else "")
+    if t["durum"] == "yapilandirilmamis":
+        return ("Telegram: yapılandırılmamış (bot token yok), iletim atlandı"
+                + bekleyen)
+    if t["durum"] == "hata":
+        return (f"Telegram: iletim başarısız ({t['hata']}); tarama sonucu "
+                "etkilenmedi" + bekleyen)
+    return f"Telegram: {t['gonderilen']} uyarı iletildi" + bekleyen
+
+
 def k_tara(db: Session, a) -> tuple[object, str]:
     from .worker import TaramaSonucu, Tarayici
 
@@ -743,9 +785,12 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         if kapat is not None:
             kapat()
 
+    telegram = _tara_sonrasi_ilet(db)
+
     veri = dataclasses.asdict(sonuc)
     veri["kirada"] = kirada
     veri["silinen"] = silinen
+    veri["telegram"] = telegram
     metin = (f"Taranan ürün: {sonuc.taranan_urun}\n"
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
@@ -763,6 +808,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                               for u in silinen))
     if sonuc.hatalar:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
+    metin += "\n" + _iletim_satiri(telegram)
     return veri, metin
 
 
@@ -996,7 +1042,8 @@ def ayristirici() -> argparse.ArgumentParser:
     sp = ekle("uyarilar", k_uyarilar, "son uyarılar")
     sp.add_argument("--okunmamis", action="store_true")
     sp.add_argument("--limit", type=_uyari_limiti, default=uyari_svc.VARSAYILAN_LIMIT)
-    sp = ekle("tara", k_tara, "tek tarama turu çalıştır (Telegram'a gönderim yok); "
+    sp = ekle("tara", k_tara, "tek tarama turu çalıştır, sonunda bekleyen uyarıları Telegram'a "
+              "ilet (sessiz saatte ertelenenler bekler, bot token yoksa atlanır); "
               "--izleme/--set verilmezse TÜM hesapların sırası gelen ve en az bir "
               "aktif izlemesi olan ürünleri taranır; --izleme/--set duraklatılmış "
               "izlemenin ürününü de tarar")

@@ -201,10 +201,6 @@ IZIN_LISTESI: tuple[Izin, ...] = (
          "`func.count`) ve dört tablo sayımı (`.query`×4). T1: özet servisine "
          "taşınacak sayım sorguları.",
          True),
-    Izin("bot/gonderici.py", "bekleyenleri_gonder", 2,
-         "Telegram iletim kuyruğu: bekleyen uyarıların seçimi ve chat_id'lerin "
-         "tek sorguda çözümü (`.query`×2).",
-         True),
     Izin("bot/gonderici.py", "_sahiplen", 2,
          "Çoklu süreçte çift gönderimi önleyen tek koşullu atomik "
          "`UPDATE alerts ... WHERE` (`update` + `.execute`). Gönderici aslında "

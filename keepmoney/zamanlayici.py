@@ -9,8 +9,9 @@ Sıranın kendisi zaten veritabanında duruyor (`Product.son_kontrol` +
 aynı bilgiyi ikinci bir yerde tutmak ve yeni bir arıza noktası eklemek olurdu.
 
 Bu döngü tek süreçte çalışır ve şunu yapar:
-  1. sırası gelen ürünleri tara
-  2. bekleyen uyarıları Telegram'a ilet
+  1. sırası gelen ürünleri tara — uyarı üreten her üründen sonra bekleyen
+     uyarılar HEMEN iletilir (ara iletim, M5)
+  2. bekleyen uyarıları Telegram'a ilet (tur sonu)
   3. ölçümleri güncelle
   4. uyu
 
@@ -41,8 +42,9 @@ from .ayarlar import ayarlar
 from .cekici import HttpCekici
 from .db import SessionLocal
 from .gunluk import log
-from .models import Alert, Product
+from .models import Product
 from .olcumler import bayat_urun, bekleyen_uyari, izlenen_urun, tarama_turu_suresi
+from .servisler import iletim as iletim_svc
 from .servisler import urun as urun_svc
 from .throttle import HostThrottle
 from .worker import Tarayici
@@ -72,6 +74,9 @@ class Zamanlayici:
         # thread-güvenli bir olay verilir, `tur_calistir` her ürün arasında
         # bakar. Yoksa SIGTERM yalnızca bir sonraki uykuyu kesiyordu.
         self._tarama_dur = threading.Event()
+        # M5 — bu turda ara iletim 429/geçici kesintiyle kesildi mi? Her
+        # turun başında sıfırlanır; yalnızca olay döngüsünde okunup yazılır.
+        self._ara_iletim_kesildi = False
 
     def durdur(self) -> None:
         logger.info("kapanma_istendi")
@@ -80,9 +85,14 @@ class Zamanlayici:
 
     async def tur(self) -> None:
         baslangic = time.monotonic()
+        dongu = asyncio.get_running_loop()
+        self._ara_iletim_kesildi = False        # her tur ara iletim açık başlar
         with SessionLocal() as db:
             tarayici = Tarayici(db, self.cekici, self.throttle,
                                 durdurma=self._tarama_dur)
+            # M5 — ara iletim: uyarı üreten her üründen sonra (tarama
+            # thread'inde) çağrılır. Atanarak verilir, kurucu imzası değişmez.
+            tarayici.uyari_sonrasi = lambda: self._ara_iletimi_bekle(dongu)
 
             # Tarama senkron ve I/O ağırlıklı — olay döngüsünü bloklamasın.
             sonuc = await asyncio.to_thread(tarayici.tur_calistir, TUR_BASINA_URUN)
@@ -104,27 +114,57 @@ class Zamanlayici:
 
         tarama_turu_suresi.observe(time.monotonic() - baslangic)
 
-    async def _uyarilari_ilet(self, db) -> None:
-        """Bot yapılandırılmamışsa sessizce atlanır — uyarılar web'de durur."""
-        try:
-            from .bot.gonderici import bekleyenleri_gonder
-            from .bot.uygulama import AiogramPostaci, bot_olustur
-        except ImportError:
-            return                      # aiogram kurulu değil, bot isteğe bağlı
+    def _ara_iletimi_bekle(self, dongu: asyncio.AbstractEventLoop) -> None:
+        """TARAMA THREAD'İNDEN çağrılır: ara iletimi olay döngüsünde koşturur
+        ve bitmesini bekler.
 
-        bot = bot_olustur()
-        if bot is None:
+        Neden olay döngüsünde: postacı (aiogram) asenkron ve bot oturumu
+        döngüye bağlı; döngü bu sırada yalnızca `to_thread`i bekliyor, boştur.
+        Neden beklenir: tarama ile iletim üst üste binmesin — ikisi ayrı
+        oturum kullanır ama SQLite'ta aynı anda iki yazar kilitlenir, ve "ilk
+        ürünün uyarısı ikinci ürün taranmadan gider" sırası korunur. Bedeli:
+        iletim sürerken tarama bekler; gönderici geçici kesintide ilk uyarıda
+        durduğu (K77) ve tetik yalnızca uyarı üreten üründe geldiği için kısa.
+        """
+        asyncio.run_coroutine_threadsafe(self._ara_ilet(), dongu).result()
+
+    async def _ara_ilet(self) -> None:
+        """Tur SIRASINDAKİ iletim (M5). Tarama oturumundan AYRI bir oturumla:
+        göndericinin commit'leri tarama oturumunun nesnelerini expire etmesin,
+        bir iletim hatasının geri alması taramanın yarım işine dokunmasın.
+
+        K77 aynen: geçici kesinti (`GeciciHata`) ve hız sınırı (`SonraDene`)
+        gönderici içinde gönderimi durdurur, sayaç yanmaz. Kesildiyse BU TURUN
+        KALANINDA ara iletim yapılmaz: bekleyenler tur sonunda denenir.
+        Gerekçe: 429'da Telegram'ın `bekle_sn` süresi beklenmeden yeniden
+        gidilmesin, kesintide de her uyarılı ürün bir zaman aşımı beklemesin.
+        Sonraki turda ara iletim yeniden açıktır. Gece ertelemesi
+        (`iletim_sonrasi`) seçimde elenir. Beklenmeyen hata da TARAMAYI
+        DÜŞÜRMEZ: burada loglanıp yutulur."""
+        if self._ara_iletim_kesildi:
             return
         try:
-            await bekleyenleri_gonder(db, AiogramPostaci(bot))
-        finally:
-            with contextlib.suppress(Exception):
-                await bot.session.close()
+            with SessionLocal() as db:
+                sonuc = await self._uyarilari_ilet(db)
+        except Exception as e:
+            logger.exception("ara_iletim_hatasi", hata=str(e))
+            return
+        if getattr(sonuc, "kesildi", False):
+            self._ara_iletim_kesildi = True
+            logger.info("ara_iletim_kapandi", sebep="telegram_kesintisi_ya_da_hiz_siniri")
+
+    async def _uyarilari_ilet(self, db):
+        """Bot yapılandırılmamışsa sessizce atlanır — uyarılar web'de durur.
+        Göndericinin `IletimSonucu`'nu döner (ara iletim `kesildi`ye bakar)."""
+        from .bot.gonderici import yapilandirilmis_botla_gonder
+
+        return await yapilandirilmis_botla_gonder(db)
 
     def _olcumleri_guncelle(self, db) -> None:
         izlenen_urun.set(db.query(Product).count())
-        bekleyen_uyari.set(
-            db.query(Alert).filter(Alert.telegram_gonderildi.is_(False)).count())
+        # Yalnızca GİDECEK uyarılar (denemesi tükenmiş ya da çok eski olan
+        # sayılmaz); tanım göndericinin seçim kuralıyla tek yerde.
+        bekleyen_uyari.set(iletim_svc.gidecek_uyari_sayisi(db))
 
         # "24 saattir okunamayan ürün": son BAŞARILI okumaya bakılır ve
         # yalnızca taranması beklenen (en az bir aktif izlemesi olan) ürün
