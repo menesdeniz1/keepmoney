@@ -117,9 +117,9 @@ export default function Uyarilar() {
         {bolumler.map((bolum) => (
           <div key={bolum.grup}>
             <h2
-              className="sticky top-14 z-[5] -mx-1 bg-slate-50/95 px-1 py-1.5
+              className="sticky top-14 z-5 -mx-1 bg-slate-50/95 px-1 py-1.5
                         text-xs font-semibold uppercase tracking-wide text-slate-500
-                        backdrop-blur dark:bg-slate-950/95 dark:text-slate-400"
+                        backdrop-blur-sm dark:bg-slate-950/95 dark:text-slate-400"
             >
               {GRUP_BASLIGI[bolum.grup]}
             </h2>
