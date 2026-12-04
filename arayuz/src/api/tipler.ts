@@ -40,6 +40,31 @@ export interface SistemOzeti {
   son_basarili_okuma: string | null
   /** Kullanıcının fiyatı olan ürünlerinden fiyatı 7 günden eski olanlar. */
   fiyati_eski_urun: number
+  /** T1 — hesap özeti; sayılar yalnızca sunucudan (`servisler/ozet.py`). */
+  hesap: HesapOzeti
+}
+
+/**
+ * T1 — `servisler/ozet.py::hesap_ozeti`. CLI `durum` ve bot `/durum` aynı
+ * sayıları gösterir; arayüz yeniden saymaz. Duraklatılmış, alınmış, fiyatsız
+ * ve fiyatı eski izlemeler `liste_toplami`na girmez; `disarida_*` dökümü
+ * (öncelik sırasıyla tek neden) `disarida_kalan`ı verir.
+ */
+export interface HesapOzeti {
+  izlenen: number
+  aktif: number
+  duraklatilmis: number
+  alinmis: number
+  hedefte: number
+  fiyatsiz: number
+  fiyati_eski: number
+  liste_toplami: number
+  toplama_giren: number
+  disarida_kalan: number
+  disarida_duraklatilmis: number
+  disarida_alinmis: number
+  disarida_fiyatsiz: number
+  disarida_fiyati_eski: number
 }
 
 export interface SetGuncelleGirdi {

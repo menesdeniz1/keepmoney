@@ -196,11 +196,6 @@ IZIN_LISTESI: tuple[Izin, ...] = (
          "Hesap belirtilmemişse 'tek kullanıcı var mı' diye ilk iki kullanıcı "
          "okunuyor (`.query`). T1: kullanıcı servisine taşınabilir.",
          True),
-    Izin("cli.py", "k_durum", 6,
-         "`durum` komutunun sayımları: kaynak durumu dağılımı (`.query` + "
-         "`func.count`) ve dört tablo sayımı (`.query`×4). T1: özet servisine "
-         "taşınacak sayım sorguları.",
-         True),
     Izin("bot/gonderici.py", "_sahiplen", 2,
          "Çoklu süreçte çift gönderimi önleyen tek koşullu atomik "
          "`UPDATE alerts ... WHERE` (`update` + `.execute`). Gönderici aslında "
@@ -214,10 +209,6 @@ IZIN_LISTESI: tuple[Izin, ...] = (
          False),
     Izin("api/rotalar/sistem.py", "domain_sagligi", 1,
          "Domain sağlığı listesi (`.query`). T1: servise taşınabilir.",
-         True),
-    Izin("api/rotalar/sistem.py", "ozet", 1,
-         "Toplam ürün sayımı (`.query(...).count()`). T1: tazelik özeti "
-         "servisine taşınacak sayım.",
          True),
 )
 

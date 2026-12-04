@@ -57,6 +57,7 @@ YANIT: dict[str, str] = {
     "Kullanici": "KullaniciYaniti",
     "SistemYapilandirmasi": "SistemYapilandirmasi",
     "SistemOzeti": "SistemOzeti",
+    "HesapOzeti": "HesapOzeti",
     "Kaynak": "KaynakYaniti",
     "KaynakOnerisi": "KaynakOnerisi",
     "FiyatNoktasi": "FiyatNoktasi",
@@ -336,8 +337,9 @@ def test_esleme_tablosu_tum_arayuzleri_kapsar(arayuzler):
     assert not eslenmemis, f"Eşleme tablosunda olmayan arayüzler: {sorted(eslenmemis)}"
     olmayan = (set(ESLEME) | set(YALNIZCA_ARAYUZ)) - set(arayuzler)
     assert not olmayan, f"tipler.ts'te artık olmayan arayüzler tabloda: {sorted(olmayan)}"
-    # Yol haritasının ölçümü: 23 arayüz (G6'da eklenen SistemOzeti şeması dahil).
-    assert len(ESLEME) == 23
+    # Yol haritasının ölçümü: 23 arayüz (G6'da eklenen SistemOzeti şeması dahil);
+    # T1 `HesapOzeti`ni (SistemOzeti.hesap) ekledi.
+    assert len(ESLEME) == 24
 
 
 def test_esleme_tablosu_tum_semalari_kapsar(semalar):

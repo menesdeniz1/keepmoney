@@ -17,6 +17,7 @@ import {
 } from '@tanstack/react-query'
 
 import {
+  alimAnahtarlari,
   izlemeEkleAnahtarlari,
   izlemeGuncelleAnahtarlari,
   izlemeSilAnahtarlari,
@@ -224,13 +225,6 @@ export function useIzlemeGuncelle(id: number) {
     mutationFn: (girdi: IzlemeGuncelleGirdi) => api.izlemeGuncelle(id, girdi),
     onSuccess: (_veri, girdi) => gecersizKil(qc, izlemeGuncelleAnahtarlari(id, girdi)),
   })
-}
-
-/** E1 — kilit izlemenin kendisini, listedeki rozeti ve set toplamını
- *  (ödenen fiyatla girer; geçmiş grafiği de) değiştirir. Karşılaştırma
- *  tablosu `setler` önekinin altında, onunla birlikte tazelenir. */
-function alimAnahtarlari(id: number): SorguAnahtari[] {
-  return [anahtar.izleme(id), anahtar.izlemeler, anahtar.setler, anahtar.setGecmisHepsi]
 }
 
 /**

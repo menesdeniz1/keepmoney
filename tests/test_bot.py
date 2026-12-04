@@ -10,6 +10,7 @@ from keepmoney.bot import kartlar
 from keepmoney.bot.gonderici import bekleyenleri_gonder
 from keepmoney.models import Alert, Product, User, Watch
 from keepmoney.servisler import izleme as izleme_svc
+from keepmoney.servisler import ozet as ozet_svc
 
 
 @pytest.fixture
@@ -95,7 +96,7 @@ def test_durum_metni_sayar(db):
     b = izleme(db, urun(db, "B", fiyat=1000), hedef=500)
     c = izleme(db, urun(db, "C", fiyat=None))               # okunamayan
     izleme_svc.izlemeleri_isle(db, [a, b, c])               # F3: yaş servisten
-    metin = kartlar.durum_metni([a, b, c])
+    metin = kartlar.durum_metni(ozet_svc.izlemelerden_ozet([a, b, c]))  # T1
     assert "İzlenen ürün: 3" in metin
     assert "Hedefte: 1" in metin
     assert "Henüz okunamayan: 1" in metin

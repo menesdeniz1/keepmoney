@@ -10,6 +10,7 @@ import {
 } from '../api/kancalar'
 import { csvAdresleri } from '../api/istemci'
 import CsvIndir from '../bilesenler/CsvIndir'
+import HesapOzetiKutusu from '../bilesenler/HesapOzetiKutusu'
 import IlkAcilisRehberi from '../bilesenler/IlkAcilisRehberi'
 import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
@@ -233,6 +234,10 @@ export default function Panel() {
           {hataMesaji(ekle.error)}
         </p>
       )}
+
+      {/* T1 — izlenen / hedefte / liste toplamı: sayılar sunucudan
+          (`hesap_ozeti`), CLI `durum` ve bot `/durum` ile aynı. */}
+      <HesapOzetiKutusu />
 
       {izlemeler && izlemeler.length > 0 && (
         <UstKutucuklar

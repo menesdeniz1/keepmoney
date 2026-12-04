@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { anahtar } from '../api/anahtarlar'
 import {
+  alimAnahtarlari,
   izlemeEkleAnahtarlari,
   izlemeGuncelleAnahtarlari,
   izlemeSilAnahtarlari,
@@ -18,11 +19,12 @@ import {
 } from '../yardimcilar/gecersizKilma'
 
 describe('izlemeEkleAnahtarlari', () => {
-  it('liste, setler ve fırsatlar tazelenir', () => {
+  it('liste, setler, fırsatlar ve sistem özeti tazelenir', () => {
     expect(izlemeEkleAnahtarlari()).toEqual([
       anahtar.izlemeler,
       anahtar.setler,
       anahtar.firsatlar,
+      anahtar.sistemOzeti,
     ])
   })
 })
@@ -75,11 +77,12 @@ describe('izlemeSilAnahtarlari', () => {
 })
 
 describe('kaynakEkleAnahtarlari', () => {
-  it('detay, liste ve fırsatlar tazelenir', () => {
+  it('detay, liste, fırsatlar ve sistem özeti tazelenir', () => {
     expect(kaynakEkleAnahtarlari(9)).toEqual([
       anahtar.izleme(9),
       anahtar.izlemeler,
       anahtar.firsatlar,
+      anahtar.sistemOzeti,
     ])
   })
 })
@@ -122,5 +125,40 @@ describe('set mutasyonları — ürün detayı dahil', () => {
     expect(k).toContainEqual(anahtar.izlemeler)
     expect(k).toContainEqual(anahtar.izlemeHepsi)
     expect(k).toContainEqual(anahtar.setGecmis(4))
+  })
+})
+
+// T1 — panelin hesap özeti kutusu (`/api/sistem/ozet` → `hesap`) izlenen,
+// hedefte ve liste toplamını gösteriyor. Sorgu 60 sn taze sayılıyor ve odakta
+// yeniden çekilmiyor: geçersiz kılınmazsa ekle/sil/duraklat/Aldım sonrası
+// liste 6 derken kutu "İzlenen: 5" ve eski toplamla kalıyordu.
+describe('hesap özetini değiştiren mutasyonlar sistem özetini tazeler (T1)', () => {
+  it.each([
+    ['izleme ekle', izlemeEkleAnahtarlari()],
+    ['izleme güncelle (duraklat)', izlemeGuncelleAnahtarlari(5, { aktif: false })],
+    ['izleme güncelle (hedef)', izlemeGuncelleAnahtarlari(5, { hedef_fiyat: 100 })],
+    ['izleme güncelle (ek maliyet)', izlemeGuncelleAnahtarlari(5, { ek_maliyet: 50 })],
+    ['izleme sil', izlemeSilAnahtarlari()],
+    ['kaynak ekle', kaynakEkleAnahtarlari(9)],
+    ['aldım / vazgeç', alimAnahtarlari(5)],
+  ])('%s', (_ad, anahtarlar) => {
+    expect(anahtarlar).toContainEqual(anahtar.sistemOzeti)
+  })
+
+  it('kaynak sağlığı onayı ve set mutasyonları hesap özetine dokunmaz', () => {
+    for (const k of [kaynakSaglikOnaylaAnahtarlari(3), setSilAnahtarlari(),
+      setUyeEkleAnahtarlari(4), setUyeCikarAnahtarlari(4)]) {
+      expect(k).not.toContainEqual(anahtar.sistemOzeti)
+    }
+  })
+})
+
+describe('alimAnahtarlari (E1)', () => {
+  it('detay, liste, setler ve set geçmişleri tazelenir', () => {
+    const k = alimAnahtarlari(5)
+    expect(k).toContainEqual(anahtar.izleme(5))
+    expect(k).toContainEqual(anahtar.izlemeler)
+    expect(k).toContainEqual(anahtar.setler)
+    expect(k).toContainEqual(anahtar.setGecmisHepsi)
   })
 })
