@@ -174,6 +174,9 @@ python -m keepmoney.cli kaynak-ekle 12 <url>       # seçtiğin adayı ürüne i
 python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara, bekleyen uyarıları Telegram'a ilet
 python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
 python -m keepmoney.cli tara --gunluk --sure 20    # bugün okunmamış ürünleri tara, 20 dk sonra yeni ürüne başlama
+python -m keepmoney.cli aldim 12 43500             # 'aldım' işaretle: fiyat uyarısı durur, sete ödenen fiyatla girer (vazgec geri alır)
+python -m keepmoney.cli ek-maliyet 12 250          # kargo vb. ek maliyet; hedef ve set toplamı buna göre ('yok': kaldır)
+python -m keepmoney.cli kaynak-onayla 12           # "ürün değişmiş olabilir" işaretini, linki kontrol ettikten sonra kaldır
 python -m keepmoney.cli duraklat 12 13             # izlemeleri duraklat
 python -m keepmoney.cli surdur 12                  # duraklatılmış izlemeyi sürdür
 python -m keepmoney.cli sil 12 --evet              # takipten çıkar
@@ -200,8 +203,11 @@ keepmoney/
   fiyat.py         TL parse ve biçimleme
   zaman.py      🇹🇷 saat dilimi politikası (DB'de UTC, gösterimde TR)
   ── UYGULAMA ───────────────────────────────────────────
-  servisler/       use-case'ler: kullanici · izleme · urun · setler · uyari · disa_aktar
-  worker.py     🔁 tarama motoru — çek, çıkar, doğrula, yaz, uyar
+  servisler/       use-case'ler: kullanici · izleme · urun · setler · uyari · disa_aktar ·
+                   tarama (günlük seçim, tarayıcı nabzı) · ozet (hesap özeti) ·
+                   iletim (Telegram kuyruğu) · saglik (okuma sağlığı)
+  worker.py     🔁 tarama motoru — çek, çıkar, doğrula, yaz
+  uyari_uretimi.py 🔔 taramanın son adımı — hedef, yüzde, dip, sahte indirim, set uyarıları
   ── ALTYAPI ────────────────────────────────────────────
   models.py     🗄  şema — küresel ürün / kişisel izleme ayrımı
   db.py            bağlantı (SQLite → Postgres)
@@ -213,6 +219,8 @@ keepmoney/
   throttle.py      site kuyruğu + üstel geri çekilme
   eposta.py        parola sıfırlama ve adres doğrulama e-postası (SMTP)
   toplayici.py     akakçe araması — aday önerir, KULLANICI seçer
+  hata_sayfalari.py okunamayan sayfanın HTML'ini saklar, ağsız inceleme için
+  yedek.py         otomatik günlük SQLite yedeği (doğrulanmış kopya)
   affiliate.py     ortaklık linkleri — kanonik URL'ye dokunmaz
   ── SUNUM ──────────────────────────────────────────────
   api/             FastAPI: rotalar, bağımlılıklar, koruma (hız sınırı + güvenlik başlıkları), statik arayüz sunumu, ölçüm
