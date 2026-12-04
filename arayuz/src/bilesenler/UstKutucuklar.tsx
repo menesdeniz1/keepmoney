@@ -8,7 +8,7 @@ import { bugunDegisenSayisi, dipteKacUrun, enBuyukDusus } from '../yardimcilar/u
 
 const KUTU_SINIFI =
   'block w-full rounded-lg border border-slate-200 bg-white p-3 text-left ' +
-  'transition hover:border-slate-300 hover:shadow-sm dark:border-slate-800 ' +
+  'transition hover:border-slate-300 hover:shadow-xs dark:border-slate-800 ' +
   'dark:bg-slate-900 dark:hover:border-slate-700'
 
 /**
