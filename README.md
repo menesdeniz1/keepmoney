@@ -168,6 +168,7 @@ python -m keepmoney.cli set-ekle 1 14              # sete izleme ekle (set-cikar
 python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar
 python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara, bekleyen uyarıları Telegram'a ilet
 python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
+python -m keepmoney.cli tara --gunluk --sure 20    # bugün okunmamış ürünleri tara, 20 dk sonra yeni ürüne başlama
 python -m keepmoney.cli duraklat 12 13             # izlemeleri duraklat
 python -m keepmoney.cli surdur 12                  # duraklatılmış izlemeyi sürdür
 python -m keepmoney.cli sil 12 --evet              # takipten çıkar
