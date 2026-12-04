@@ -5,6 +5,7 @@
     python -m keepmoney.cli ekle https://magaza.com/urun --hedef 45000
     python -m keepmoney.cli tara --izleme 3
     python -m keepmoney.cli tara --set 2
+    python -m keepmoney.cli tara --gunluk --sure 20
     python -m keepmoney.cli duraklat 3 4
     python -m keepmoney.cli surdur 3
     python -m keepmoney.cli aldim 3 42.500
@@ -41,6 +42,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
 import pydantic
 from sqlalchemy import func
@@ -57,6 +59,7 @@ from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
 from .servisler import saglik as saglik_svc
 from .servisler import setler as set_svc
+from .servisler import tarama as tarama_svc
 from .servisler import urun as urun_svc
 from .servisler import uyari as uyari_svc
 from .yedek import gunluk_yedek, son_yedek_tarihi
@@ -751,13 +754,55 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     # Hata değil: atlanır, kalanlar taranır (ayırt edici alan JSON'da her
     # zaman var).
     silinen: list[dict] = []
+    # M7 — `--gunluk`: seçim servis katmanında (`bugun_okunmamis_urunler`).
+    # Süre, seçimden ÖNCE başlar: komutun toplam süresi sınırlanır.
+    gunluk: dict | None = None
+    if a.gunluk:
+        baslangic = a.saat()
+        secim = tarama_svc.bugun_okunmamis_urunler(db)
+        urunler = secim.urunler
+        izleme_idleri = secim.izleme_idleri
+        gunluk = {"secilen": len(urunler), "taranan": [], "kalan": [],
+                  "durma_sebebi": None, "sure_dk": a.sure,
+                  "teyit": secim.teyit,
+                  "engel_beklemesinde": secim.engel_beklemesinde}
+        # Ad ve kimlik seçim anında alınır: kira commit'leri nesneleri
+        # expire eder, silinen ürünün adı sonradan okunamaz.
+        bilgiler = [{"urun_id": u.id, "ad": u.ad,
+                     "izleme_idler": izleme_idleri.get(u.id, [])}
+                    for u in urunler]
     cekici = a.cekici_fabrikasi()
     try:
         # S5 — engelli kaynağın beklemesini YALNIZCA tek `--izleme <id>` aşar;
-        # tur, `--set` ve çoklu istek aşmaz (kural worker'da).
+        # tur, `--set`, `--gunluk` ve çoklu istek aşmaz (kural worker'da).
         tek_izleme = a.set is None and len(a.izleme or []) == 1
         tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme)
-        if not acik_istek:
+        if gunluk is not None:
+            # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
+            # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış
+            # ürün yarıda kesilmez, süre dolunca yeni ürüne başlanmaz.
+            sonuc = TaramaSonucu()
+            with tarayici.tarama_turu("gunluk", sonuc):
+                for sira, urun in enumerate(urunler):
+                    if sira >= a.limit:
+                        gunluk["durma_sebebi"] = "limit"
+                    elif a.sure is not None and a.saat() - baslangic >= a.sure * 60:
+                        gunluk["durma_sebebi"] = "sure"
+                    if gunluk["durma_sebebi"]:
+                        gunluk["kalan"] = bilgiler[sira:]
+                        break
+                    b = bilgiler[sira]
+                    try:
+                        _ = urun.id     # expire olmuşsa yeniler; silinmişse düşer
+                    except ObjectDeletedError:
+                        silinen.append({"urun_id": b["urun_id"],
+                                        "izleme_idler": b["izleme_idler"]})
+                        continue
+                    if tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
+                        gunluk["taranan"].append(b)
+                    else:
+                        kirada.append(b)
+        elif not acik_istek:
             sonuc = tarayici.tur_calistir(a.limit)
         else:
             # `tur_calistir` ile AYNI yol: kirala → tara → bırak. Sıra şartı
@@ -791,6 +836,8 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     veri["kirada"] = kirada
     veri["silinen"] = silinen
     veri["telegram"] = telegram
+    if gunluk is not None:
+        veri["gunluk"] = gunluk
     metin = (f"Taranan ürün: {sonuc.taranan_urun}\n"
              f"Kaynak: {sonuc.okunan_kaynak} okundu · {sonuc.basarisiz_kaynak} başarısız"
              f" · {sonuc.ertelenen_kaynak} ertelendi\n"
@@ -806,10 +853,42 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                   + "\n".join(f"  - ürün {u['urun_id']} (izleme "
                               f"{', '.join(map(str, u['izleme_idler']))})"
                               for u in silinen))
+    if gunluk is not None:
+        metin += "\n" + _gunluk_metni(gunluk)
     if sonuc.hatalar:
         metin += "\nHatalar:\n" + "\n".join(f"  - {h}" for h in sonuc.hatalar)
     metin += "\n" + _iletim_satiri(telegram)
     return veri, metin
+
+
+def _gunluk_metni(g: dict) -> str:
+    """`tara --gunluk` özeti: kaç ürün seçildi/tarandı, durduysa neden ve
+    kalanlar (bir sonraki `--gunluk` onları seçer).
+
+    `g['teyit']` SEÇİLEN teyit ürünleridir; sırada en sonda oldukları için
+    `--sure`/`--limit` onları taranmadan bırakabilir. "Teyit okuması" sayısı
+    yalnızca GERÇEKTEN taranan teyit ürünleridir (taranan ∩ teyit)."""
+    teyit = set(g["teyit"])
+    taranan_teyit = sum(1 for u in g["taranan"] if u["urun_id"] in teyit)
+    if teyit:
+        secim = (f"{g['secilen']} ürün seçildi (bugün okunmamış "
+                 f"{g['secilen'] - len(teyit)}, teyit bekleyen {len(teyit)})")
+    else:
+        secim = f"bugün okunmamış {g['secilen']} ürün seçildi"
+    satirlar = [f"Günlük: {secim}, {len(g['taranan'])} tarandı"
+                + (f" ({taranan_teyit} teyit okuması)" if taranan_teyit else "")]
+    if g["engel_beklemesinde"]:
+        satirlar.append(f"Bütün kaynakları engel beklemesinde, seçilmedi: "
+                        f"{len(g['engel_beklemesinde'])} ürün")
+    if g["kalan"]:
+        neden = (f"Süre doldu ({g['sure_dk']} dk)" if g["durma_sebebi"] == "sure"
+                 else "Limit doldu")
+        satirlar.append(f"{neden}; {len(g['kalan'])} ürün kaldı "
+                        "(yeniden `tara --gunluk` onları seçer):")
+        satirlar += [f"  - {u['ad']} (ürün {u['urun_id']})" for u in g["kalan"]]
+    elif g["secilen"] == 0:
+        satirlar.append("Bugün okunmamış ürün yok.")
+    return "\n".join(satirlar)
 
 
 def _goc_durumu(db: Session) -> dict:
@@ -947,6 +1026,11 @@ def _argumanlari_dogrula(a) -> None:
         _fiyat_coz(a.fiyat, "45000, 45.000,50 ya da kaldırmak için 'yok'")
     elif a.komut == "aldim" and a.fiyat is not None:
         _fiyat_coz(a.fiyat)
+    elif a.komut == "tara":
+        if a.gunluk and (a.izleme or a.set is not None):
+            raise KullanimHatasi("--gunluk, --izleme ya da --set ile birlikte verilmez")
+        if a.sure is not None and not a.gunluk:
+            raise KullanimHatasi("--sure yalnızca --gunluk ile kullanılır")
 
 
 def _pozitif(s: str) -> int:
@@ -1049,6 +1133,13 @@ def ayristirici() -> argparse.ArgumentParser:
               "izlemenin ürününü de tarar")
     sp.add_argument("--izleme", type=int, nargs="+", metavar="ID")
     sp.add_argument("--set", type=int, metavar="SET_ID", help="setin üyelerini tara")
+    sp.add_argument("--gunluk", action="store_true",
+                    help="bugün (Türkiye günü) okunmamış aktif ürünleri tara (tüm "
+                         "hesaplar); teyit bekleyen kaynağın ürünü en az 30 dk "
+                         "arayla yeniden okunur; --izleme/--set ile birlikte verilmez")
+    sp.add_argument("--sure", type=_pozitif, metavar="DK",
+                    help="--gunluk için süre sınırı (dakika): dolunca yeni ürüne "
+                         "başlanmaz, kalanlar çıktıda listelenir")
     sp.add_argument("--limit", type=_pozitif, default=100)
     ekle("durum", k_durum, "sistem özeti")
     return p
@@ -1084,7 +1175,8 @@ def _hata_yaz(a, e: Exception) -> int:
 
 def main(argv: list[str] | None = None, *,
          oturum_fabrikasi: Callable[[], Session] | None = None,
-         cekici_fabrikasi: Callable[[], object] | None = None) -> int:
+         cekici_fabrikasi: Callable[[], object] | None = None,
+         saat: Callable[[], float] | None = None) -> int:
     _utf8()
     try:
         a = ayristirici().parse_args(argv)
@@ -1095,6 +1187,9 @@ def main(argv: list[str] | None = None, *,
         from .cekici import HttpCekici
         cekici_fabrikasi = HttpCekici
     a.cekici_fabrikasi = cekici_fabrikasi
+    # `tara --gunluk --sure` için geçen süre ölçüsü (saniye); testler sahte
+    # saat verir, gerçek uyku olmasın.
+    a.saat = saat or monotonic
     try:
         _argumanlari_dogrula(a)
     except CliHatasi as e:                  # oturum açılmadan, yedek alınmadan
