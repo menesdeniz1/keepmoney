@@ -529,7 +529,8 @@ def test_bot_liste_ek_isareti_ve_kalan(db):
     w = _izleme(db, "Ekli", fiyat=17900.0, hedef=18000.0, ek_maliyet=500.0)
     metin = kartlar.liste_metni(izleme_svc.izlemeler(db, _kullanici(db)))
     satir = next(s for s in metin.splitlines() if "Ekli" in s)
-    assert satir == f"• #{w.id} Ekli — *17.900,00 TL* (+500₺ ek) → 400₺"
+    # T2 — okuma dün (`TAZE`): yaş metni servisten satırın sonuna eklenir.
+    assert satir == f"• #{w.id} Ekli — *17.900,00 TL* (+500₺ ek) → 400₺ · 1 gün önceki fiyat"
     assert "-" not in satir
 
 

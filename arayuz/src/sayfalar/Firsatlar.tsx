@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom'
 
 import { useFirsatlar, useIzlemeler, useKivilcimlar } from '../api/kancalar'
 import type { Izleme } from '../api/tipler'
+import FiyatDurumuNotu from '../bilesenler/FiyatDurumuNotu'
+import FiyatYasi from '../bilesenler/FiyatYasi'
 import Kivilcim from '../bilesenler/Kivilcim'
 import SinyalRozeti from '../bilesenler/SinyalRozeti'
 import SorguHatasi from '../bilesenler/SorguHatasi'
@@ -118,6 +120,8 @@ function FirsatSatiri({
 
       <div className="shrink-0 text-right">
         <div className="font-mono text-base font-semibold">{tl(urun.guncel_fiyat)}</div>
+        <FiyatYasi urun={urun} className="block" />
+        <FiyatDurumuNotu urun={urun} className="block" />
         {medyanFarki !== null && (
           <div
             className={`text-xs ${

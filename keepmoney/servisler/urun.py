@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
+from typing import NamedTuple
 
 from sqlalchemy import exists, func
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import NoInspectionAvailable
 from sqlalchemy.orm import Session
 
 from .. import affiliate, analiz, karar
 from ..fiyat import tl
-from ..models import PriceReading, Product, User, Watch
+from ..models import PriceReading, Product, Source, User, Watch
 from ..zaman import tr_bugun, tr_gun, utc_simdi
 
 # ─────────────────────────── Fiyatın yaşı (B1) ───────────────────────────
@@ -20,8 +23,8 @@ from ..zaman import tr_bugun, tr_gun, utc_simdi
 # fiyatın GERÇEK yaşıdır: fiyatlı son okumanın zamanı. Şema değişmedi; değer
 # `price_readings`ten türetilir.
 #
-# KURAL TEK YERDE: web, CLI ve bot "N gün önceki fiyat" metnini yalnızca
-# `fiyat_bayat_gun` doluysa yazar, kendisi yeniden hesaplamaz.
+# KURAL VE METİN TEK YERDE: web, CLI ve bot "N gün önceki fiyat" metnini
+# `fiyat_yasi_metni` alanından gösterir, kendisi yeniden hesaplamaz.
 
 # "Fiyat eski" eşiği (F3): fiyatlı son okuması bu kadar günden (saat olarak)
 # eski ürün. `/api/sistem/ozet`teki `fiyati_eski_urun` sayımı ve iddia
@@ -42,37 +45,178 @@ def _fiyatli():
     return PriceReading.fiyat > 0
 
 
-def fiyat_bayat_gun(fiyat_ts: datetime | None, son_kontrol: datetime | None,
+def fiyat_bayat_gun(fiyat_ts: datetime | None,
                     bugun: date | None = None) -> int | None:
-    """"N gün önceki fiyat" metnindeki N; metin gerekmiyorsa None.
+    """"N gün önceki fiyat" metnindeki N; fiyat BUGÜN okunduysa ya da hiç
+    fiyatlı okuma yoksa None.
 
-    Yalnızca fiyatın Türkiye günü son kontrolün Türkiye gününden ÖNCEYSE
-    dolu: aynı gün okunmuş fiyat zaten "son kontrol"le aynı tazeliktedir,
-    ek metin gürültü olur. N bugüne göre sayılır (en az 1) — kullanıcının
-    sorusu "bu fiyat ne kadar eski", "kontrolden ne kadar önce" değil.
+    T2 — yaş fiyatın OKUNDUĞU ANA göre: N = bugünün Türkiye günü − fiyatın
+    okunduğu Türkiye günü. B1'de N yalnızca fiyat günü son kontrol gününden
+    önceyse doluydu; worker kapalıyken (son kontrol de fiyatla aynı eski
+    günde kalır) dün okunmuş fiyat bugünkü gibi metinsiz görünüyordu.
+    `son_kontrol` artık bu karara girmez.
     """
-    if fiyat_ts is None or son_kontrol is None:
+    if fiyat_ts is None:
         return None
-    fiyat_gunu = tr_gun(fiyat_ts)
-    if fiyat_gunu >= tr_gun(son_kontrol):
-        return None
-    return max(1, ((bugun or tr_bugun()) - fiyat_gunu).days)
+    n = ((bugun or tr_bugun()) - tr_gun(fiyat_ts)).days
+    return n if n >= 1 else None
 
 
-def fiyat_zamanlari(db: Session, urun_idler: Iterable[int]) -> dict[int, datetime]:
-    """Ürün başına fiyatlı son okumanın zamanı — TEK gruplu sorgu.
+def fiyat_yasi_metni(bayat_gun: int | None) -> str | None:
+    """Yaşın TEK metni (web, CLI, bot aynı cümleyi buradan alır)."""
+    return None if bayat_gun is None else f"{bayat_gun} gün önceki fiyat"
 
-    Fiyatlı okuması olmayan ürün sözlükte HİÇ yoktur. Boş girdide veritabanına
+
+# ─────────────────────── Fiyat durumu (T2) ───────────────────────
+#
+# "Fiyat neden yok / neden kullanılamıyor?" sorusunun TEK cevabı. Kodlar
+# kaynak durumlarından (worker'ın yazdığı OK / BEKLEMEDE / STOKTA_YOK /
+# ENGELLI / OLU / HATA) ve F3'ün yaş kuralından türetilir; yeni bir durum
+# uydurulmaz. Metinler set karşılaştırmasının bugüne kadarki metinleridir
+# (web `yardimcilar/kaynakDurumu.ts`, CLI `karsilastir`); tek yeni metin
+# "fiyat eski" (F3'ün yüzlerde zaten kullandığı söz).
+#
+# Set karşılaştırması (`setler._karsilastirma_satiri`) da metni buradan alır.
+
+# Bu durumlardan BİRİNDE olan kaynak "ürün buradan alınabilir" demeye yeter.
+# OK: fiyat son taramada okundu ve doğrulandı. BEKLEMEDE: ya hiç taranmadı
+# (şema varsayılanı) ya da okunan fiyat ikinci teyidi bekliyor — ikisinde de
+# ürünün satın alınamadığına dair bir kanıt yok. STOKTA_YOK, OLU, HATA ve
+# ENGELLI ise "şu an bu fiyattan alınamaz / fiyat doğrulanamıyor" demektir.
+ALINABILIR_DURUMLAR = frozenset({"OK", "BEKLEMEDE"})
+
+# Kaynak durum kodlarının insan metni (CLI karşılaştırmasındaki "kaynak: …";
+# web'de aynısı `yardimcilar/kaynakDurumu.ts::DURUM_METNI`).
+KAYNAK_DURUM_METNI = {
+    "OK": "okunuyor",
+    "ENGELLI": "bot duvarı",
+    "OLU": "ölü link",
+    "HATA": "okuma hatası",
+    "BEKLEMEDE": "bekliyor",
+    "STOKTA_YOK": "stokta yok",
+}
+
+# Anahtarlar `semalar.FiyatDurumu` ile aynı küme (eşitlik testle).
+FIYAT_DURUMU_METNI = {
+    "bekliyor": "bekliyor",
+    "stokta_yok": "stokta yok",
+    "engelli": "bot duvarı",
+    "olu": "ölü link",
+    "hata": "okuma hatası",
+    "eski": "fiyat eski",
+    "bilinmiyor": "fiyat bilinmiyor",
+}
+
+# Kaynak özet durumu → fiyat durumu kodu. "OK" bir sebep değildir (kaynak
+# okunuyor ama gösterilecek fiyat yok, ör. fiyatsızken kilitlenmiş izleme):
+# "bilinmiyor". Tanınmayan kod da "bilinmiyor".
+_KAYNAKTAN_FIYAT_DURUMU = {
+    "OK": "bilinmiyor",
+    "BEKLEMEDE": "bekliyor",
+    "STOKTA_YOK": "stokta_yok",
+    "ENGELLI": "engelli",
+    "OLU": "olu",
+    "HATA": "hata",
+}
+
+
+def satin_alinabilir_mi(kaynaklar: Iterable) -> bool:
+    """En az bir kaynak satın alınabilir görünüyor mu (`ALINABILIR_DURUMLAR`)?
+
+    Kaynağı hiç olmayan ürün hakkında bilgi yok — alınabilir sayılır, karar
+    yalnızca fiyata kalır. Durumu boş kaynak BEKLEMEDE sayılır."""
+    kaynaklar = list(kaynaklar)
+    if not kaynaklar:
+        return True
+    return any((k.durum or "BEKLEMEDE") in ALINABILIR_DURUMLAR for k in kaynaklar)
+
+
+def kaynak_ozet_durumu(kaynaklar: Iterable) -> str:
+    """Kaynakların tek kelimelik özeti (ham durum kodu).
+
+    Bir kaynak bile OK ise ürün okunabiliyor demektir → "OK". Değilse en
+    son kontrol edilen kaynağın durumu en güncel bilgidir. Hiç kontrol
+    edilmemiş (ya da kaynağı olmayan) ürün "BEKLEMEDE".
+    """
+    kaynaklar = list(kaynaklar)
+    if any(k.durum == "OK" for k in kaynaklar):
+        return "OK"
+    kontrollu = [k for k in kaynaklar if k.son_kontrol is not None]
+    if not kontrollu:
+        return "BEKLEMEDE"
+    en_yeni = max(kontrollu, key=lambda k: k.son_kontrol)
+    return en_yeni.durum or "BEKLEMEDE"
+
+
+def fiyat_yok_nedeni(kaynaklar: Iterable) -> str:
+    """Fiyat yokken (ya da satın alınamazken) kaynaklardan okunan neden kodu."""
+    return _KAYNAKTAN_FIYAT_DURUMU.get(kaynak_ozet_durumu(kaynaklar), "bilinmiyor")
+
+
+def fiyat_durumu(guncel_fiyat: float | None, fiyat_eski: bool,
+                 kaynaklar: Iterable) -> str | None:
+    """Fiyat kullanılabilirse None; değilse NEDENİN kodu (`FIYAT_DURUMU_METNI`).
+
+    Sıra set toplamı kuralıyla (`setler.uye_fiyati`) aynı: fiyat yok →
+    kaynak nedeni; fiyat eski (F3) → "eski"; hiçbir kaynaktan satın
+    alınamıyor → kaynak nedeni (stokta yok, bot duvarı…).
+    """
+    kaynaklar = list(kaynaklar)
+    if guncel_fiyat is None:
+        return fiyat_yok_nedeni(kaynaklar)
+    if fiyat_eski:
+        return "eski"
+    if not satin_alinabilir_mi(kaynaklar):
+        return fiyat_yok_nedeni(kaynaklar)
+    return None
+
+
+def fiyat_durumu_metni(kod: str | None) -> str | None:
+    """Fiyat durumunun TEK metni (web, CLI, bot aynı sözü buradan alır)."""
+    return None if kod is None else FIYAT_DURUMU_METNI[kod]
+
+
+class _KaynakDurumu(NamedTuple):
+    """Fiyat durumu için kaynağın gereken iki alanı (sorgu satırı)."""
+    durum: str | None
+    son_kontrol: datetime | None
+
+
+def fiyat_bilgileri(db: Session, urun_idler: Iterable[int]
+                    ) -> tuple[dict[int, datetime], dict[int, list[_KaynakDurumu]]]:
+    """Ürün başına fiyatlı son okumanın zamanı VE kaynak durumları — TEK sorgu.
+
+    Ürünler, fiyatlı son okumanın gruplu alt sorgusuna ve kaynaklara dış
+    birleştirmeyle bağlanır: B1'in tek gruplu sorgusunun yerini alır, liste
+    uçlarının sorgu sayısı değişmez (kaynak başına ya da ayrı bir kaynak
+    sorgusu açılmaz). Fiyatlı okuması olmayan ürün ilk sözlükte HİÇ yoktur;
+    kaynağı olmayan ürünün kaynak listesi boştur. Boş girdide veritabanına
     gidilmez.
     """
     idler = set(urun_idler)
     if not idler:
-        return {}
-    satirlar = (db.query(PriceReading.product_id, func.max(PriceReading.ts))
-                .filter(PriceReading.product_id.in_(idler), _fiyatli())
-                .group_by(PriceReading.product_id)
+        return {}, {}
+    son = (db.query(PriceReading.product_id.label("urun_id"),
+                    func.max(PriceReading.ts).label("fiyat_ts"))
+           .filter(PriceReading.product_id.in_(idler), _fiyatli())
+           .group_by(PriceReading.product_id)
+           .subquery())
+    satirlar = (db.query(Product.id, son.c.fiyat_ts, Source.id, Source.durum,
+                         Source.son_kontrol)
+                .select_from(Product)
+                .outerjoin(son, son.c.urun_id == Product.id)
+                .outerjoin(Source, Source.product_id == Product.id)
+                .filter(Product.id.in_(idler))
                 .all())
-    return dict(satirlar)
+    zamanlar: dict[int, datetime] = {}
+    kaynaklar: dict[int, list[_KaynakDurumu]] = {}
+    for urun_id, fiyat_ts, kaynak_id, durum, son_kontrol in satirlar:
+        if fiyat_ts is not None:
+            zamanlar[urun_id] = fiyat_ts
+        liste = kaynaklar.setdefault(urun_id, [])
+        if kaynak_id is not None:
+            liste.append(_KaynakDurumu(durum, son_kontrol))
+    return zamanlar, kaynaklar
 
 
 class FiyatYasiBilinmiyor(RuntimeError):
@@ -115,22 +259,40 @@ def fiyati_eski_mi(urun: Product) -> bool:
 
 
 def _fiyat_yasini_yaz(urun: Product, fiyat_ts: datetime | None,
-                      simdi: datetime | None = None) -> None:
+                      simdi: datetime | None = None,
+                      kaynaklar: Iterable | None = None) -> None:
     # Sütun değil, istek ömürlü düz nitelik: `UrunOzet` (`from_attributes`)
     # ORM nesnesinden okurken bunları da görür. models.py'ye dokunulmadı.
+    # `kaynaklar` None ise ürünün yüklü kaynakları okunur.
     urun.fiyat_ts = fiyat_ts
-    urun.fiyat_bayat_gun = fiyat_bayat_gun(fiyat_ts, urun.son_kontrol)
+    urun.fiyat_bayat_gun = fiyat_bayat_gun(
+        fiyat_ts, tr_gun(simdi) if simdi is not None else None)
+    urun.fiyat_yasi_metni = fiyat_yasi_metni(urun.fiyat_bayat_gun)
     urun.fiyat_eski = fiyat_eski_mi(fiyat_ts, simdi)
+    kod = fiyat_durumu(urun.guncel_fiyat, urun.fiyat_eski,
+                       getattr(urun, "sources", []) if kaynaklar is None
+                       else kaynaklar)
+    urun.fiyat_durumu = kod
+    urun.fiyat_durumu_metni = fiyat_durumu_metni(kod)
+
+
+def _kaynaklar_yuklu_mu(urun: Product) -> bool:
+    try:
+        return "sources" not in sa_inspect(urun).unloaded
+    except NoInspectionAvailable:
+        return True
 
 
 def fiyat_yasini_isle(db: Session, urunler: Iterable[Product],
                       simdi: datetime | None = None) -> None:
-    """Ürünlere `fiyat_ts`, `fiyat_bayat_gun` ve `fiyat_eski` niteliklerini
-    yazar.
+    """Ürünlere `fiyat_ts`, `fiyat_bayat_gun`, `fiyat_yasi_metni`,
+    `fiyat_eski`, `fiyat_durumu` ve `fiyat_durumu_metni` niteliklerini yazar.
 
     Liste yollarının (izlemeler, fırsatlar) kullandığı giriş noktası: ürün
-    sayısından bağımsız olarak EN ÇOK BİR sorgu açar. CLI ve bot da ORM
-    nesnesini şemaya doğruladığı için alanları kendiliğinden alır.
+    sayısından bağımsız olarak EN ÇOK BİR sorgu açar (`fiyat_bilgileri`).
+    CLI ve bot da ORM nesnesini şemaya doğruladığı için alanları
+    kendiliğinden alır. Kaynakları zaten yüklü ürünün fiyat durumu
+    yüklü kaynaklardan (oturumdaki hâlleriyle) hesaplanır.
 
     `simdi`: yaşın ölçüldüğü an (worker kendi tur zamanını verir); None =
     şu an. Sorgu oturumdaki BEKLEYEN (flush edilmemiş) okumayı görmez:
@@ -138,9 +300,10 @@ def fiyat_yasini_isle(db: Session, urunler: Iterable[Product],
     çağıran önce `flush` etmeli (bkz. worker `_tek_set_uyarisi`).
     """
     urunler = [u for u in urunler if u is not None]
-    zamanlar = fiyat_zamanlari(db, (u.id for u in urunler))
+    zamanlar, kaynaklar = fiyat_bilgileri(db, (u.id for u in urunler))
     for u in urunler:
-        _fiyat_yasini_yaz(u, zamanlar.get(u.id), simdi)
+        _fiyat_yasini_yaz(u, zamanlar.get(u.id), simdi,
+                          None if _kaynaklar_yuklu_mu(u) else kaynaklar.get(u.id, []))
 
 
 def tazelik_ozeti(db: Session, kullanici: User | None) -> dict:
@@ -542,6 +705,10 @@ def detay(db: Session, urun: Product) -> dict:
         "gecmis_gun": urun.gecmis_gun,
         "fiyat_ts": urun.fiyat_ts,
         "fiyat_bayat_gun": urun.fiyat_bayat_gun,
+        "fiyat_yasi_metni": urun.fiyat_yasi_metni,                # T2
+        "fiyat_eski": urun.fiyat_eski,
+        "fiyat_durumu": urun.fiyat_durumu,
+        "fiyat_durumu_metni": urun.fiyat_durumu_metni,
         "kaynaklar": [_kaynak(k) for k in urun.sources],
         "saglik_notu": urun_saglik_notu(urun),           # F7
         "gecmis": gunluk_seri(db, urun.id, gecmis, stok_yok),

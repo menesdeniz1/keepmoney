@@ -160,27 +160,6 @@ def sil(db: Session, kullanici: User, set_id: int) -> None:
     db.commit()
 
 
-# Bu durumlardan BİRİNDE olan kaynak "ürün buradan alınabilir" demeye yeter.
-# OK: fiyat son taramada okundu ve doğrulandı. BEKLEMEDE: ya hiç taranmadı
-# (şema varsayılanı) ya da okunan fiyat ikinci teyidi bekliyor — ikisinde de
-# ürünün satın alınamadığına dair bir kanıt yok. STOKTA_YOK, OLU, HATA ve
-# ENGELLI ise "şu an bu fiyattan alınamaz / fiyat doğrulanamıyor" demektir.
-_ALINABILIR_DURUMLAR = frozenset({"OK", "BEKLEMEDE"})
-
-
-def _satin_alinabilir_mi(urun: Product) -> bool:
-    """Ürünün en az bir kaynağı satın alınabilir görünüyor mu?
-
-    Kaynağı hiç olmayan ürün hakkında bilgi yok — eski davranış korunur
-    (alınabilir sayılır, karar yalnızca fiyata kalır).
-    """
-    kaynaklar = list(urun.sources)
-    if not kaynaklar:
-        return True
-    return any((k.durum or "BEKLEMEDE") in _ALINABILIR_DURUMLAR
-               for k in kaynaklar)
-
-
 def uye_fiyati(w: Watch) -> float | None:
     """Set toplamına katılan üye fiyatı; None = "eksik üye".
 
@@ -216,7 +195,8 @@ def uye_fiyati(w: Watch) -> float | None:
         return None
     if urun_svc.fiyati_eski_mi(urun):
         return None
-    if not _satin_alinabilir_mi(urun):
+    # Satın alınabilirlik kuralı fiyat durumuyla (T2) ortak, tek yerde.
+    if not urun_svc.satin_alinabilir_mi(urun.sources):
         return None
     return izleme_svc.etkin_fiyat(w)
 
@@ -294,21 +274,19 @@ def ozet(db: Session, s: WatchSet) -> dict:
 # `urun_svc.fiyat_yasini_isle`, pazar kaynağı bot kartındaki seçimle aynı.
 
 
-def _kaynak_durumu(urun: Product) -> str:
-    """Kaynakların tek kelimelik özeti.
+def _fiyat_durumu(w: Watch, fiyat: float | None) -> str | None:
+    """Satırın fiyat durumu kodu (T2) — kural `urun.fiyat_durumu`'nda.
 
-    Bir kaynak bile OK ise ürün okunabiliyor demektir → "OK". Değilse en
-    son kontrol edilen kaynağın durumu en güncel bilgidir. Hiç kontrol
-    edilmemiş (ya da kaynağı olmayan) ürün "BEKLEMEDE".
+    Kilitsiz satırda ürünün kendi `fiyat_durumu`'dur (liste ve detayla
+    aynı). Kilitli satırda gösterilen fiyat ödenen fiyattır: varsa durum
+    yok; yoksa kaynaklardan okunan neden. Ürünü olmayan üyede "bilinmiyor".
     """
-    kaynaklar = list(urun.sources)
-    if any(k.durum == "OK" for k in kaynaklar):
-        return "OK"
-    kontrollu = [k for k in kaynaklar if k.son_kontrol is not None]
-    if not kontrollu:
-        return "BEKLEMEDE"
-    en_yeni = max(kontrollu, key=lambda k: k.son_kontrol)
-    return en_yeni.durum or "BEKLEMEDE"
+    urun = w.product
+    if urun is None:
+        return "bilinmiyor"
+    if w.kilitli:
+        return None if fiyat is not None else urun_svc.fiyat_yok_nedeni(urun.sources)
+    return getattr(urun, "fiyat_durumu", None)
 
 
 def _pazar_alanlari(urun: Product) -> dict:
@@ -346,6 +324,8 @@ def _karsilastirma_satiri(w: Watch) -> dict:
         "satici": urun.guncel_satici if urun else None,
         "kaynak_durumu": None,
         "fiyat_yok_sebebi": None,
+        "fiyat_durumu": None,
+        "fiyat_durumu_metni": None,
         "satici_sayisi": None,
         "ikinci_fiyat": None,
         "ikinci_fark_yuzde": None,
@@ -360,6 +340,7 @@ def _karsilastirma_satiri(w: Watch) -> dict:
                                     and izleme_svc.hedef_durumu(w) == "eski"),
         "fiyat_ts": None,
         "fiyat_bayat_gun": None,
+        "fiyat_yasi_metni": None,
         "son_kontrol": urun.son_kontrol if urun else None,
         "puan": urun.puan if urun else None,
         "yorum_sayisi": urun.yorum_sayisi if urun else None,
@@ -367,10 +348,14 @@ def _karsilastirma_satiri(w: Watch) -> dict:
         "yuzdelik": urun.yuzdelik if urun else None,
         "gecmis_gun": urun.gecmis_gun if urun else None,
     }
+    # T2 — "fiyat neden yok" kodu ve metni tek kaynaktan (`urun`).
+    satir["fiyat_durumu"] = _fiyat_durumu(w, fiyat)
+    satir["fiyat_durumu_metni"] = urun_svc.fiyat_durumu_metni(satir["fiyat_durumu"])
     if urun is None:
         return satir
 
-    durum = _kaynak_durumu(urun)
+    # Kaynakların tek kelimelik özeti; fiyat durumu da aynı özetten (T2).
+    durum = urun_svc.kaynak_ozet_durumu(urun.sources)
     satir["kaynak_durumu"] = durum
     if fiyat is None:
         satir["fiyat_yok_sebebi"] = durum
@@ -381,6 +366,8 @@ def _karsilastirma_satiri(w: Watch) -> dict:
     # okuma değil: "N gün önceki fiyat" ona iliştirilmez.
     satir["fiyat_bayat_gun"] = (None if w.kilitli
                                 else getattr(urun, "fiyat_bayat_gun", None))
+    satir["fiyat_yasi_metni"] = (None if w.kilitli
+                                 else getattr(urun, "fiyat_yasi_metni", None))
     return satir
 
 

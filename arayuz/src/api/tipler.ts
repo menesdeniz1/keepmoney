@@ -8,6 +8,16 @@
 
 export type Sinyal = 'dip' | 'ucuz' | 'pahali'
 export type TrendYonu = 'dusuyor' | 'yukseliyor' | 'sabit'
+/** T2 — fiyat yok ya da kullanılamıyorsa nedenin kodu (`semalar.FiyatDurumu`).
+ *  Gösterilecek metin her zaman sunucudan (`fiyat_durumu_metni`). */
+export type FiyatDurumu =
+  | 'bekliyor'
+  | 'stokta_yok'
+  | 'engelli'
+  | 'olu'
+  | 'hata'
+  | 'eski'
+  | 'bilinmiyor'
 export type UyariTuru =
   | 'HEDEF'
   | 'YUZDE'
@@ -185,11 +195,18 @@ export interface UrunOzet {
    */
   fiyat_ts: string | null
   /**
-   * "N gün önceki fiyat" metnindeki N. Sunucu yalnızca fiyat son kontrolden
-   * daha eski bir Türkiye gününe aitse doldurur; arayüz kuralı yeniden
-   * HESAPLAMAZ, yalnızca doluysa metni gösterir.
+   * "N gün önceki fiyat" metnindeki N: fiyatın okunduğu Türkiye günü bugün
+   * değilse dolu (T2). Arayüz kuralı yeniden HESAPLAMAZ; metni
+   * `fiyat_yasi_metni`nden gösterir.
    */
   fiyat_bayat_gun: number | null
+  /** T2 — "N gün önceki fiyat" metni (sunucuda kurulur, aynen gösterilir). */
+  fiyat_yasi_metni: string | null
+  /** F3 — fiyatlı son okuma 7 günden eski mi; null: yaş hesaplanmadı. */
+  fiyat_eski: boolean | null
+  /** T2 — fiyat yok ya da kullanılamıyorsa nedeni; kullanılabilirse null. */
+  fiyat_durumu: FiyatDurumu | null
+  fiyat_durumu_metni: string | null
 }
 
 /** BACKLOG B2 — geçmişin kaynak bazında bölünmüş hâli. Tek kaynaklı
@@ -299,7 +316,7 @@ export interface SetGecmisNoktasi {
  * B3 — karşılaştırma tablosunun bir adayı (`GET /setler/{id}/karsilastir`).
  * Alanların hepsi sunucuda hesaplanır (`servisler/setler.py::karsilastir`);
  * arayüz yalnızca biçimler. `fiyat === null` iken `fiyat_yok_sebebi` kaynak
- * durum kodudur (metni `yardimcilar/kaynakDurumu.ts`).
+ * durum kodudur; gösterilecek metin `fiyat_durumu_metni` (T2, sunucudan).
  */
 export interface KarsilastirmaSatiri {
   izleme_id: number
@@ -317,6 +334,8 @@ export interface KarsilastirmaSatiri {
   satici: string | null
   kaynak_durumu: string | null
   fiyat_yok_sebebi: string | null
+  fiyat_durumu: FiyatDurumu | null
+  fiyat_durumu_metni: string | null
   satici_sayisi: number | null
   ikinci_fiyat: number | null
   /** 2. satıcının en ucuza göre farkı (%, bir ondalık). */
@@ -334,6 +353,7 @@ export interface KarsilastirmaSatiri {
   eski_fiyatla_hedef_alti: boolean
   fiyat_ts: string | null
   fiyat_bayat_gun: number | null
+  fiyat_yasi_metni: string | null
   son_kontrol: string | null
   puan: number | null
   yorum_sayisi: number | null

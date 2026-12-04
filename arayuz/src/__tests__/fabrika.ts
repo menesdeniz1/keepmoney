@@ -61,6 +61,10 @@ export function urunOzet(ek: Partial<UrunOzet> = {}): UrunOzet {
     gecmis_gun: null,
     fiyat_ts: null,
     fiyat_bayat_gun: null,
+    fiyat_yasi_metni: null,
+    fiyat_eski: false,
+    fiyat_durumu: null,
+    fiyat_durumu_metni: null,
     ...ek,
   }
 }
@@ -218,6 +222,8 @@ export function karsilastirmaSatiri(ek: Partial<KarsilastirmaSatiri> = {}): Kars
     satici: null,
     kaynak_durumu: null,
     fiyat_yok_sebebi: null,
+    fiyat_durumu: null,
+    fiyat_durumu_metni: null,
     satici_sayisi: null,
     ikinci_fiyat: null,
     ikinci_fark_yuzde: null,
@@ -229,6 +235,7 @@ export function karsilastirmaSatiri(ek: Partial<KarsilastirmaSatiri> = {}): Kars
     eski_fiyatla_hedef_alti: false,
     fiyat_ts: null,
     fiyat_bayat_gun: null,
+    fiyat_yasi_metni: null,
     son_kontrol: null,
     puan: null,
     yorum_sayisi: null,

@@ -228,6 +228,11 @@ class BaglamYaniti(BaseModel):
     iyi_firsat: bool
 
 
+# T2 — `servisler/urun.py::FIYAT_DURUMU_METNI` anahtarları (eşitlik testle).
+FiyatDurumu = Literal["bekliyor", "stokta_yok", "engelli", "olu", "hata", "eski",
+                      "bilinmiyor"]
+
+
 class UrunOzet(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -253,10 +258,21 @@ class UrunOzet(BaseModel):
     # B1 — fiyatın GERÇEK yaşı. `son_kontrol` fiyat okunmasa da yenilenir;
     # `fiyat_ts` fiyatlı son okumanın zamanıdır (sütun değil, servis
     # türetir: bkz. servisler/urun.py::fiyat_yasini_isle). `fiyat_bayat_gun`
-    # "N gün önceki fiyat" metnindeki N — yalnızca fiyat son kontrolden daha
-    # eski bir Türkiye gününe aitse dolu; yüzler kuralı yeniden hesaplamaz.
+    # "N gün önceki fiyat" metnindeki N — T2'den beri fiyatın okunduğu
+    # Türkiye gününe göre: bugün okunduysa None, dün okunduysa 1 (son
+    # kontrol günü karara girmez). Yüzler kuralı yeniden hesaplamaz.
     fiyat_ts: datetime | None = None
     fiyat_bayat_gun: int | None = None
+    # T2 — metinler serviste üretilir, yüzler (web, CLI, bot) aynen gösterir.
+    # `fiyat_yasi_metni`: "N gün önceki fiyat" ya da None.
+    fiyat_yasi_metni: str | None = None
+    # F3 — fiyatlı son okuma `FIYAT_ESKI_GUN` günden eski mi
+    # (`urun.fiyat_eski_mi`). None: yaş bu yolda hesaplanmadı.
+    fiyat_eski: bool | None = None
+    # Fiyat yok ya da kullanılamıyorsa NEDENİ (`urun.fiyat_durumu`); fiyat
+    # kullanılabilirse None. Metin `urun.FIYAT_DURUMU_METNI`.
+    fiyat_durumu: FiyatDurumu | None = None
+    fiyat_durumu_metni: str | None = None
 
 
 class KaynakSerisi(BaseModel):
@@ -477,8 +493,8 @@ class KarsilastirmaSatiri(BaseModel):
 
     Alanların TAMAMI `servisler/setler.py::karsilastir` çıktısıdır; burada
     hiçbir şey hesaplanmaz. `fiyat` None ise `fiyat_yok_sebebi` kaynak durum
-    kodudur (arayüz metni `yardimcilar/kaynakDurumu.ts`), ürünü olmayan
-    üyede o da None olur.
+    kodudur, ürünü olmayan üyede o da None olur; gösterilecek metin
+    `fiyat_durumu_metni` (T2, servisten).
     """
     izleme_id: int
     urun_id: int | None = None
@@ -495,6 +511,10 @@ class KarsilastirmaSatiri(BaseModel):
     satici: str | None = None
     kaynak_durumu: str | None = None
     fiyat_yok_sebebi: str | None = None
+    # T2 — `fiyat_yok_sebebi`nin tek kaynaklı kodu ve metni
+    # (`setler._fiyat_durumu`): kilitsiz satırda ürünün `fiyat_durumu`.
+    fiyat_durumu: FiyatDurumu | None = None
+    fiyat_durumu_metni: str | None = None
     satici_sayisi: int | None = None
     ikinci_fiyat: float | None = None
     ikinci_fark_yuzde: float | None = None
@@ -508,6 +528,7 @@ class KarsilastirmaSatiri(BaseModel):
     eski_fiyatla_hedef_alti: bool = False
     fiyat_ts: datetime | None = None
     fiyat_bayat_gun: int | None = None
+    fiyat_yasi_metni: str | None = None
     son_kontrol: datetime | None = None
     puan: float | None = None
     yorum_sayisi: int | None = None
