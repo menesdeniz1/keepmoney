@@ -6,6 +6,9 @@ Arayüzün kendi taşıdığı iki sunucu kuralı kopyası sunucu alanına bağl
   satırı) ve izleme yanıtındaki hazır metin `eski_fiyat_aciklamasi` (kart,
   tablo ve detayda "fiyat eski" rozetinin title'ı). Sayı
   `urun.FIYAT_ESKI_GUN`dan.
+- Grafiğin "ilk taramalar sürüyor" iddiası: `/api/sistem/ozet.
+  tarayici_calisiyor` (`tarama.tarayici_durumu`, nabız). Okunamazsa None,
+  uç düşmez.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from datetime import timedelta
 
 from sqlalchemy import event
 
+from keepmoney.servisler import tarama as tarama_svc
 from keepmoney.servisler import urun as urun_svc
 from keepmoney.zaman import utc_simdi
 from tests.test_api import _fiyat_yasi_kur, db, istemci, kayit_ol, oturum_fabrikasi  # noqa: F401
@@ -95,3 +99,61 @@ def test_eski_fiyat_aciklamasi_liste_sorgu_sayisini_artirmaz(istemci, db):  # no
                             son_kontrol=simdi)
         istemci.patch(f"/api/izlemeler/{i}", headers=b, json={"hedef_fiyat": 1200})
     assert _select_sayisi(db, istemci, "/api/izlemeler", b) <= 5
+
+
+# ── Tarayıcı çalışıyor mu ─────────────────────────────────────────
+
+def test_sistem_ozeti_tarayici_calisiyor_nabizla(istemci, db):  # noqa: F811
+    b = kayit_ol(istemci)
+    # Hiç nabız yok → çalışmıyor.
+    assert istemci.get("/api/sistem/ozet", headers=b).json()["tarayici_calisiyor"] is False
+    # Eski nabız → çalışmıyor.
+    tarama_svc.nabiz_birak(db, simdi=utc_simdi() - timedelta(hours=2))
+    assert istemci.get("/api/sistem/ozet", headers=b).json()["tarayici_calisiyor"] is False
+    # Taze nabız → çalışıyor.
+    tarama_svc.nabiz_birak(db, simdi=utc_simdi())
+    assert istemci.get("/api/sistem/ozet", headers=b).json()["tarayici_calisiyor"] is True
+
+
+def test_sistem_ozeti_tarayici_durumu_okunamazsa_dusmez(istemci, monkeypatch):  # noqa: F811
+    """`tarayici_durumu` patlarsa uç 200 döner, alan None ("bilinmiyor"),
+    diğer alanlar yerinde; hata loglanır."""
+    b = kayit_ol(istemci)
+
+    def patla(*_a, **_k):
+        raise RuntimeError("no such table: tarama_turlari")
+
+    from keepmoney.servisler import ozet as ozet_svc
+    loglar: list[str] = []
+    # caplog değil: başka testlerin kaydedici yapılandırması yakalamayı
+    # kapatabiliyor; servisin kaydedicisi doğrudan izlenir.
+    monkeypatch.setattr(ozet_svc.log, "exception",
+                        lambda mesaj, *a, **k: loglar.append(mesaj))
+    monkeypatch.setattr(tarama_svc, "tarayici_durumu", patla)
+    y = istemci.get("/api/sistem/ozet", headers=b)
+    assert y.status_code == 200
+    veri = y.json()
+    assert veri["tarayici_calisiyor"] is None
+    assert veri["fiyat_eski_gun"] == 7
+    assert veri["hesap"]["izlenen"] == 0
+    assert any("Tarayıcı durumu okunamadı" in m for m in loglar)
+
+
+def test_sistem_ozeti_sorgu_sayisi(istemci, db, monkeypatch):  # noqa: F811
+    """Tarayıcı durumu özet ucuna tam iki SELECT ekler (son nabız + son tur);
+    `fiyat_eski_gun` sorgusuz. Sayı izleme sayısından bağımsız."""
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    _fiyat_yasi_kur(istemci, db, b, "bir",
+                    okumalar=[(1000.0, simdi - timedelta(days=1))], son_kontrol=simdi)
+    bir = _select_sayisi(db, istemci, "/api/sistem/ozet", b)
+    for n in range(4):
+        _fiyat_yasi_kur(istemci, db, b, f"cok-{n}",
+                        okumalar=[(1000.0, simdi - timedelta(days=1))], son_kontrol=simdi)
+    bes = _select_sayisi(db, istemci, "/api/sistem/ozet", b)
+    assert bir == bes
+
+    from keepmoney.servisler import ozet as ozet_svc
+    monkeypatch.setattr(ozet_svc, "tarayici_calisiyor_mu", lambda _db: None)
+    onsuz = _select_sayisi(db, istemci, "/api/sistem/ozet", b)
+    assert bes - onsuz == 2

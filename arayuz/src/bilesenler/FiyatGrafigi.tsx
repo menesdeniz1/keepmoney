@@ -34,6 +34,7 @@ import {
   type MouseHandlerDataParam,
 } from 'recharts'
 
+import { useSistemOzeti } from '../api/kancalar'
 import type { Baglam, FiyatNoktasi, Kaynak, KaynakSerisi } from '../api/tipler'
 import { kisaTl, tl, yuzde } from '../yardimcilar/bicim'
 import {
@@ -44,6 +45,7 @@ import {
   grafikAraligaGoreSuz,
   grafikAraligiYetersiz,
   grafikBaslangicAraligi,
+  grafikVeriYokMetni,
 } from '../yardimcilar/grafikAraligi'
 import {
   anahtar,
@@ -136,6 +138,24 @@ function gunEtiketi(gun: string): string {
   return `${tarih}.${ay}`
 }
 
+/**
+ * Geçmiş iki günden azken grafiğin yeri. "İlk taramalar sürüyor" iddiası
+ * sunucunun tarayıcı durumuna bağlı (`tarayici_calisiyor`; Kontrol noktası
+ * 2); özet yüklenmediyse ya da hata verdiyse iddia etmeyen metin.
+ */
+function VeriYetersiz({ yukseklik }: { yukseklik: number }) {
+  const { data } = useSistemOzeti()
+  return (
+    <div
+      className="flex items-center justify-center rounded-lg border border-dashed
+                 border-slate-300 text-sm text-slate-500 dark:border-slate-700"
+      style={{ height: yukseklik }}
+    >
+      {grafikVeriYokMetni(data?.tarayici_calisiyor)}
+    </div>
+  )
+}
+
 export default function FiyatGrafigi({
   gecmis,
   hedefFiyat,
@@ -191,15 +211,7 @@ export default function FiyatGrafigi({
   const gorunenGecmis = grafikAraligaGoreSuz(gecmis, secilenGun)
 
   if (gecmis.length < 2) {
-    return (
-      <div
-        className="flex items-center justify-center rounded-lg border border-dashed
-                   border-slate-300 text-sm text-slate-500 dark:border-slate-700"
-        style={{ height: yukseklik }}
-      >
-        Grafik için en az iki günlük veri gerekiyor — ilk taramalar sürüyor.
-      </div>
-    )
+    return <VeriYetersiz yukseklik={yukseklik} />
   }
 
   // Seçili aralıkta veri kalmayabilir (örn. ürün 10 gün önce eklendi, "7g"

@@ -23,13 +23,18 @@ eskiden CLI `durum` ve `/api/sistem/ozet` bu sorguları yüzde kuruyordu
 """
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import Product, Source, User, Watch
 from . import izleme as izleme_svc
+from . import tarama as tarama_svc
 from . import urun as urun_svc
 from .setler import kurusla_topla
+
+log = logging.getLogger(__name__)
 
 # Toplam dışı nedenler, ÖNCELİK SIRASIYLA: bir izleme birden çok nedene
 # uyuyorsa (duraklatılmış VE fiyatı eski) ilk uyan sayılır; böylece
@@ -147,3 +152,19 @@ def kurulum_sayilari(db: Session) -> dict:
                     "izleme": db.query(Watch).count()},
         "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
     }
+
+
+def tarayici_calisiyor_mu(db: Session) -> bool | None:
+    """`/api/sistem/ozet.tarayici_calisiyor`: tarayıcı (zamanlayıcı) şu an
+    çalışıyor sayılır mı — karar `tarama.tarayici_durumu`nda (nabız).
+
+    Durum okunamazsa (kilitli SQLite, göçü uygulanmamış `tarama_turlari`)
+    None döner ve hata loglanır: özetin geri kalanı düşmesin (bot
+    `link_ekle`'deki korumanın karşılığı). Yüzler None'ı "bilinmiyor" sayar
+    ve iddia etmeyen metni gösterir. Oturumdaki hatalı sorgu PostgreSQL'de
+    işlemi bozabileceği için çağıran bunu SON sorgu olarak çağırır."""
+    try:
+        return tarama_svc.tarayici_durumu(db).calisiyor
+    except Exception:
+        log.exception("Tarayıcı durumu okunamadı; sistem özeti onsuz dönüyor")
+        return None

@@ -671,3 +671,6 @@ class SistemOzeti(BaseModel):
     # Kontrol noktası 2 — "fiyatı eski" eşiği (`urun.FIYAT_ESKI_GUN`): arayüz
     # "N günden eski" metnindeki N'yi buradan alır.
     fiyat_eski_gun: int
+    # Tarayıcı (zamanlayıcı) şu an çalışıyor mu (`tarama.tarayici_durumu`,
+    # nabız); durum okunamazsa None (`ozet.tarayici_calisiyor_mu`).
+    tarayici_calisiyor: bool | None

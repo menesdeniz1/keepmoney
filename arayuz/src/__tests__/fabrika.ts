@@ -310,6 +310,7 @@ export function sistemOzeti(ek: Partial<SistemOzeti> = {}): SistemOzeti {
     hesap: hesapOzeti(),
     // Sunucunun bugünkü eşiği; metindeki sayıya bakan test kendisi ezer.
     fiyat_eski_gun: 7,
+    tarayici_calisiyor: null,
     ...ek,
   }
 }

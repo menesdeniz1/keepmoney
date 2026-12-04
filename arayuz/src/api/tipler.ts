@@ -59,6 +59,8 @@ export interface SistemOzeti {
   /** Kontrol noktası 2 — "fiyatı eski" eşiği (gün; `urun.FIYAT_ESKI_GUN`).
    *  "N günden eski" metnindeki N buradan. */
   fiyat_eski_gun: number
+  /** Tarayıcı şu an çalışıyor mu (sunucu, nabız); okunamadıysa null. */
+  tarayici_calisiyor: boolean | null
 }
 
 /**
