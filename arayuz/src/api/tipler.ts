@@ -266,9 +266,13 @@ export interface Izleme {
   set_idler: number[]
   // BACKLOG E1/E3 — hedef_fiyat ile BİRLİKTE kurulabilir (worker.py'nin
   // öncelik sırası: acil → hedef → yüzde → dip, ikisi birbirini
-  // dışlamaz). `yeniden_kur_gun`: `null` = varsayılan (7 gün), `0` = "hiç".
+  // dışlamaz). `yeniden_kur_gun`: `null` = varsayılan (sunucuda), `0` = "hiç".
   dusus_yuzdesi: number | null
   yeniden_kur_gun: number | null
+  /** Kontrol noktası 2 — ETKİN yeniden kurma süresi (gün; 0 = "hiç"):
+   *  `yeniden_kur_gun` varsa o, yoksa sunucudaki varsayılan
+   *  (`analiz.yeniden_kur_etkin_gun`). Arayüz varsayılanı tutmaz. */
+  yeniden_kur_etkin_gun: number
   // BACKLOG E4 — arayüzün "N gün sonra yeniden uyarır" hesabı için. Salt
   // okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla sıfırlanır.
   son_bildirim_ts: string | null

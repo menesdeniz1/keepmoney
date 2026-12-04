@@ -236,6 +236,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "aktif": w.aktif, "kilitli": w.kilitli, "kilitli_fiyat": w.kilitli_fiyat,
         "sustur_bitis": w.sustur_bitis, "set_idler": [s.id for s in w.setler],
         "dusus_yuzdesi": w.dusus_yuzdesi, "yeniden_kur_gun": w.yeniden_kur_gun,
+        "yeniden_kur_etkin_gun": izleme_svc.yeniden_kur_etkin_gun(w),
         "son_bildirim_ts": w.son_bildirim_ts,
         "alim_sonrasi_bitis": izleme_svc.alim_sonrasi_bitisi(w),
         "urun": urun,

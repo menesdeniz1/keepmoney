@@ -382,6 +382,11 @@ class IzlemeYaniti(BaseModel):
     set_idler: list[int] = Field(default_factory=list)
     dusus_yuzdesi: int | None = None
     yeniden_kur_gun: int | None = None
+    # Kontrol noktası 2 — ETKİN yeniden kurma süresi (gün): `yeniden_kur_gun`
+    # varsa o (0 = "hiç"), yoksa `analiz.YENIDEN_KUR_VARSAYILAN_GUN`
+    # (`analiz.yeniden_kur_etkin_gun`; uyarı freni de aynı yardımcıyı
+    # kullanır). Arayüz varsayılanı tutmaz. VARSAYILANI YOK (`hedefte` gibi).
+    yeniden_kur_etkin_gun: int
     # BACKLOG E4 — arayüzün "N gün sonra yeniden uyarır" hesabı için.
     # Salt okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla
     # sıfırlanır (bkz. `IzlemeGuncelleIstegi`).

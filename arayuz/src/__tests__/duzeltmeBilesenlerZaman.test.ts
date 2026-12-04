@@ -102,7 +102,7 @@ describe('uyariGruplama — uyariGrubu', () => {
 
 describe('yenidenKurma — durum', () => {
   const simdi = new Date('2026-12-03T12:00:00Z')
-  const izleme = (ek: Partial<Izleme>) => izlemeFabrika({ yeniden_kur_gun: 7, ...ek })
+  const izleme = (ek: Partial<Izleme>) => izlemeFabrika({ yeniden_kur_etkin_gun: 7, ...ek })
 
   it.each(uceBicim('2026-12-10T12:00:00'))('susturma bitişi (%s)', (_ad, iso) => {
     expect(yenidenKurmaDurumu(izleme({ sustur_bitis: iso }), simdi))

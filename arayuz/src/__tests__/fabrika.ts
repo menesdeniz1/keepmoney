@@ -98,6 +98,9 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     set_idler: [],
     dusus_yuzdesi: null,
     yeniden_kur_gun: null,
+    // Sunucunun bugünkü varsayılanı (`yeniden_kur_gun` null iken etkin gün);
+    // süreye bakan test kendisi ezer.
+    yeniden_kur_etkin_gun: 7,
     son_bildirim_ts: null,
     hedefte: false,
     eski_fiyatla_hedef_alti: false,

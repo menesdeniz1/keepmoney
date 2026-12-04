@@ -79,6 +79,7 @@ def detay(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
         # uyarır" metnini GERÇEK değer ne olursa olsun boş gösterirdi.
         "dusus_yuzdesi": w.dusus_yuzdesi,
         "yeniden_kur_gun": w.yeniden_kur_gun,
+        "yeniden_kur_etkin_gun": svc.yeniden_kur_etkin_gun(w),
         "son_bildirim_ts": w.son_bildirim_ts,
         # E1 — aynı tuzak: unutulursa "Alındı: … · <tarih>" tarihsiz kalırdı.
         "kilit_ts": w.kilit_ts,

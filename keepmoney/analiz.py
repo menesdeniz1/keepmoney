@@ -76,6 +76,19 @@ ZINCIR_BOSLUK_GUN = 14
 # "tarihsel olarak iyi" demez, çekince ekler. Tam 1/3 düşük sayılmaz.
 DUSUK_KAPSAMA_ESIGI = 1 / 3
 
+# Yeniden kurma (BACKLOG E4): HEDEF/YÜZDE uyarısından sonra kullanıcı
+# `Watch.yeniden_kur_gun`ü hiç seçmediyse (None) bu kadar gün beklenir.
+# Tek kaynak (Kontrol noktası 2): `uyari_uretimi` frenini, servis izleme
+# yanıtındaki `yeniden_kur_etkin_gun`ü buradan alır; arayüz sayıyı tutmaz.
+YENIDEN_KUR_VARSAYILAN_GUN = 7
+
+
+def yeniden_kur_etkin_gun(yeniden_kur_gun: int | None) -> int:
+    """İzlemenin ETKİN yeniden kurma süresi (gün): kendi ayarı varsa o
+    (`0` = "hiç" aynen döner), yoksa `YENIDEN_KUR_VARSAYILAN_GUN`."""
+    return (yeniden_kur_gun if yeniden_kur_gun is not None
+            else YENIDEN_KUR_VARSAYILAN_GUN)
+
 
 @dataclass(frozen=True)
 class Okuma:

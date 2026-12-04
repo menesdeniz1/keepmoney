@@ -23,8 +23,8 @@ ardından isabetlerin elle okunması.
 | `arayuz/src/bilesenler/FiyatGrafigi.tsx:154` | "… ilk taramalar sürüyor": tarayıcının çalıştığını bilmeden söylüyordu | `SistemOzeti.tarayici_calisiyor` ← `tarama.tarayici_durumu` (nabız) | kopya→düzeltildi (yanlış iddia) |
 | `keepmoney/cli.py` `tara --gunluk` yardımı | "en az **30** dk arayla yeniden okunur" | `tarama.TEYIT_ARASI` | kopya→düzeltildi |
 | `keepmoney/bot/kartlar.py:85` `baglama_basarisiz` | "bağlantılar **10** dakika geçerlidir" | `ayarlar.telegram_baglama_omru_dk` (bağlantıyı üreten servisle aynı ayar) | kopya→düzeltildi |
-| `arayuz/src/yardimcilar/uyariKurulumu.ts:29,59` `YENIDEN_KUR_VARSAYILAN = 7` (form varsayılanı, özet cümlesi "N gün susar") | Yeniden kurma varsayılanı | `uyari_uretimi.YENIDEN_KUR_VARSAYILAN_GUN` | kopya→bırakıldı: sabit `uyari_uretimi.py`'de ve o modül `servisler.izleme`'yi içe aktarıyor; `servisler/izleme.py`'den içe aktarmak döngüsel içe aktarma hatası veriyor (denendi, `ImportError`). **Öneri:** sabiti saf `analiz.py`'ye taşı; `uyari_uretimi` ve servis oradan okusun, izleme yanıtına `yeniden_kur_etkin_gun` eklensin |
-| `arayuz/src/yardimcilar/yenidenKurma.ts:42-47` | "N gün sonra yeniden uyarır" (son bildirim + gün − şimdi) | Aynı sabit + `_hatirlatma_zamani` kuralının kopyası | kopya→bırakıldı: bir üstteki satırla aynı neden ve öneri; etkin gün sunucudan gelince kalan gün de servis alanı olabilir |
+| `arayuz/src/yardimcilar/uyariKurulumu.ts` (eski `YENIDEN_KUR_VARSAYILAN = 7`; form başlangıcı, özet cümlesi "N gün susar") | Yeniden kurma varsayılanı | `Izleme.yeniden_kur_etkin_gun` ← `izleme.yeniden_kur_etkin_gun` ← `analiz.yeniden_kur_etkin_gun` / `analiz.YENIDEN_KUR_VARSAYILAN_GUN` | kopya→düzeltildi: sabit saf `analiz.py`'ye taşındı (servisten `uyari_uretimi`'ni içe aktarmak döngüsel içe aktarma veriyordu); `uyari_uretimi` freni aynı yardımcıyı kullanıyor, eski adı içe aktarılabilir kaldı |
+| `arayuz/src/yardimcilar/yenidenKurma.ts` | "N gün sonra yeniden uyarır" (son bildirim + gün − şimdi) | Gün sayısı `Izleme.yeniden_kur_etkin_gun` (sunucu); kalan gün arayüzde | kopya→düzeltildi (sayı): varsayılan artık sunucudan. Kalan günün kendisi hâlâ arayüzde hesaplanıyor (son bildirim + etkin gün − şimdi). Bu bir sabit kopyası değil, saat farkı hesabı. **Öneri:** gerekirse `yeniden_uyari_ts` alanı |
 | `arayuz/src/yardimcilar/uyariKurulumu.ts:40` `yuzdeOnizlemesi` | "yaklaşık ₺X ve altı" (medyan × (1 − %/100)) | `uyari_uretimi` YÜZDE eşiğinin formül kopyası | kopya→bırakıldı: henüz kaydedilmemiş girdinin canlı önizlemesi, sunucuda karşılık gelen bir uç yok. **Öneri:** formül saf alan katmanında; gerekirse önizleme ucu |
 | `arayuz/src/yardimcilar/tazelik.ts:13` `TAZELIK_UYARI_MS` (24 saat) | Tazelik satırının uyarı tonu | Yalnız arayüzde; sunucuda "sistem bayat" kararı yok (`BAYATLIK_SAAT` başka kavram: ürün başına) | kopya→bırakıldı: salt ton (renk), metin değişmiyor; düzeltmek yeni sunucu kuralı yazmak demek. **Öneri:** `SistemOzeti.tazelik_uyarisi` |
 | `arayuz/src/yardimcilar/karsilastirma.ts:29` ve `cli.py` `_karsilastirma_satiri` | "2. satıcı %N pahalı", yuvarlanmış fark ≥ 1 ise | İki yüzde aynı eşik, serviste yok | kopya→bırakıldı: iki yüz kendi arasında tutarlı ama kural yüzlerde. **Öneri:** `karsilastir` satırına hazır metin alanı |
@@ -55,13 +55,16 @@ ardından isabetlerin elle okunması.
 - İzleme yanıtı (liste, detay, PATCH ve CLI `liste`/`detay --json`): yeni alan
   `eski_fiyat_aciklamasi`. Bellekte üretiliyor, liste ucunun sorgu sayısı
   değişmedi.
+- İzleme yanıtı (liste, detay, PATCH ve CLI `liste`/`detay --json`): yeni
+  alan `yeniden_kur_etkin_gun`. Kendi ayarı varsa o, yoksa
+  `analiz.YENIDEN_KUR_VARSAYILAN_GUN`. Bellekte üretiliyor, liste ucunun
+  sorgu sayısı değişmedi.
 - Koruma: `tests/test_t4_arayuz_kurallari.py`, `arayuz/src` içinde
-  "N günden eski" metni kalmadığını tarıyor. `YENIDEN_KUR_VARSAYILAN` için
-  koruma eklenmedi, çünkü o kopya yerinde duruyor.
+  "N günden eski" metni, `YENIDEN_KUR_VARSAYILAN` ve
+  `yeniden_kur_gun ??` geri dönüşü kalmadığını tarıyor.
 
 ## Sonuç
 
-Panel, kart, detay, CLI ve botta görünen eşik sayıları artık sunucudan
-geliyor; tek bilinçli istisna `YENIDEN_KUR_VARSAYILAN`. Döngüsel içe aktarma
-yüzünden yerinde bırakıldı, sabitin `analiz.py`'ye taşınması öneriliyor.
-Kalan yüz hesapları gerekçeleri ve önerileriyle yukarıdaki tabloda.
+Panel, kart, detay, CLI ve botta görünen eşik ve süre sabitleri artık
+sunucudan geliyor; bilinen kopyaların hepsi düzeltildi. Kalan yüz
+hesapları, gerekçeleri ve önerileriyle yukarıdaki tabloda.

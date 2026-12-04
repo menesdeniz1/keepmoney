@@ -186,3 +186,56 @@ def test_bot_baglama_basarisiz_omru_ayardan_alir(monkeypatch):
     monkeypatch.setattr(kartlar, "ayarlar",
                         lambda: SimpleNamespace(telegram_baglama_omru_dk=9))
     assert "bağlantılar 9 dakika geçerlidir" in kartlar.baglama_basarisiz()
+
+
+# ── Yeniden kurma varsayılanı (madde 1) ───────────────────────────
+
+def test_yeniden_kur_etkin_gun_saf_kural():
+    from keepmoney import analiz, uyari_uretimi
+
+    assert analiz.yeniden_kur_etkin_gun(None) == analiz.YENIDEN_KUR_VARSAYILAN_GUN == 7
+    assert analiz.yeniden_kur_etkin_gun(30) == 30
+    assert analiz.yeniden_kur_etkin_gun(0) == 0          # "hiç" aynen
+    # Eski ad içe aktarılabilir kalır, değer tek kaynaktan.
+    assert uyari_uretimi.YENIDEN_KUR_VARSAYILAN_GUN == analiz.YENIDEN_KUR_VARSAYILAN_GUN
+
+
+def test_yeniden_kur_etkin_gun_liste_detay_ve_cli(istemci, db, oturum_fabrikasi, capsys):  # noqa: F811
+    """Ayar yoksa varsayılan, varsa kendi değeri; liste, detay ve CLI
+    `detay --json` aynı."""
+    import json
+
+    from keepmoney import cli
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    ayarsiz = _fiyat_yasi_kur(istemci, db, b, "ayarsiz",
+                              okumalar=[(1000.0, simdi)], son_kontrol=simdi)
+    ayarli = _fiyat_yasi_kur(istemci, db, b, "ayarli",
+                             okumalar=[(1000.0, simdi)], son_kontrol=simdi)
+    hic = _fiyat_yasi_kur(istemci, db, b, "hic",
+                          okumalar=[(1000.0, simdi)], son_kontrol=simdi)
+    istemci.patch(f"/api/izlemeler/{ayarli}", headers=b, json={"yeniden_kur_gun": 30})
+    istemci.patch(f"/api/izlemeler/{hic}", headers=b, json={"yeniden_kur_gun": 0})
+
+    beklenen = {ayarsiz: 7, ayarli: 30, hic: 0}
+    liste = {r["id"]: r for r in istemci.get("/api/izlemeler", headers=b).json()}
+    for i, gun in beklenen.items():
+        assert liste[i]["yeniden_kur_etkin_gun"] == gun
+        assert istemci.get(f"/api/izlemeler/{i}",
+                           headers=b).json()["yeniden_kur_etkin_gun"] == gun
+        capsys.readouterr()
+        assert cli.main(["detay", str(i), "--json"], oturum_fabrikasi=oturum_fabrikasi) == 0
+        assert json.loads(capsys.readouterr().out)["yeniden_kur_etkin_gun"] == gun
+    # Kayıtlı ayar alanı değişmedi (yalnızca eklendi).
+    assert liste[ayarsiz]["yeniden_kur_gun"] is None
+
+
+def test_yeniden_kur_etkin_gun_varsayilani_analizden(istemci, db, monkeypatch):  # noqa: F811
+    from keepmoney import analiz
+
+    b = kayit_ol(istemci)
+    simdi = utc_simdi()
+    i = _fiyat_yasi_kur(istemci, db, b, "v", okumalar=[(1000.0, simdi)], son_kontrol=simdi)
+    monkeypatch.setattr(analiz, "YENIDEN_KUR_VARSAYILAN_GUN", 9)
+    assert istemci.get(f"/api/izlemeler/{i}", headers=b).json()["yeniden_kur_etkin_gun"] == 9
