@@ -5,9 +5,12 @@
 
 > **Durum (4 Aralık 2026):** Aşama 1–4 tamam ve `main`'de. Aşama 5'ten V2
 > bitti (#95). Kontrol noktası 2 yapıldı (#96,
-> [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)). Kalan Aşama 5 işleri (V1,
-> V3–V6) tetikleyicisini ya da gerçek veriyi bekliyor; kontrol noktası 1 ve 3
-> gerçek tur verisi ve ilk gerçek uyarıyla yapılır. Görev başına ayrıntı:
+> [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)). V1 (#102, #105), V3
+> (#101), V4'ün sinerji kısmı ve V5'in Amazon/HB/n11 kısmı (#103, #106) da
+> bitti. Bekleyenler: V4'ün gerçek linki olmayan beş sitesi, V5'in
+> Trendyol/HB kanonik URL kuralı (kanıt yok), V6 (tetiklenmedi); kontrol
+> noktası 1 ve 3 bir haftalık tur verisi ve ilk gerçek uyarıyla yapılır.
+> Görev başına ayrıntı:
 > [`DEVIR.md`](DEVIR.md) §4.
 
 Öneriler üç bakıştan çıktı: tarama motoru ve veri, kullanım yüzleri

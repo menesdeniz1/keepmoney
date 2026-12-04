@@ -175,17 +175,20 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   "2 okuma" eşikleri ölçülemedi: sayfalarda dalgalanma yok, kaynak başına
 >   okuma geçmişi tutulmuyor. Yan bulgular (uygulanmadı): Amazon
 >   `#pqv-ingress` h1'i görünmez sayılmıyor, Hepsiburada "Güvenlik" sayfası
->   içerikten engel tanınmıyor, sinerji'de `meta` 1,00 TL yer tutucu okuyor.
->   **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V4, V5, V6
->   (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
-> - **V1 bitti** (`v1-cok-kaynakli-gecmis` dalı, MIMARI K82): günlük seri
+>   içerikten engel tanınmıyor, sinerji'de `meta` 1,00 TL yer tutucu okuyor
+>   (son ikisi sonradan giderildi: #103, #106).
+>   **Hâlâ bekleyenler:** V4'ün kalan beş sitesi (incehesap, itopya,
+>   mediamarkt, cimri, tebilon: o siteden gerçek link yok), V5'in
+>   Trendyol/HB kanonik URL kuralı (bölünme kanıtı yok), V6 (tetiklenmedi)
+>   ve kontrol noktası 1 ile 3 (bir haftalık tur verisi, ilk gerçek uyarı).
+> - **V1 bitti** (#102, MIMARI K82): günlük seri
 >   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
 >   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
 >   yaratmaz. Tek kaynaklı üründe sonuç aynı. İzleme kıvılcımı
 >   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) da aynı kurala
->   bağlandı (V1b, `v1b-kivilcim-set-gecmisi` dalı): üç yüz aynı gün için
->   aynı değeri verir, sorgu sayıları değişmedi. Worker'ın satır dönüşümü
->   henüz `analiz.okuma_satiri`'ya bağlı değil (aynı kural, ayrı kopya).
+>   bağlandı (V1b, #105): üç yüz aynı gün için
+>   aynı değeri verir, sorgu sayıları değişmedi. Worker dahil dört yer satırı
+>   tek dönüşümden (`analiz.okuma_satiri`) geçirir.
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
 >   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
 >   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
@@ -207,13 +210,13 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   chromium` adımında dört koşuda 10 dakikalık zaman aşımına takılıyordu;
 >   neden koşucunun apt aynasının yavaşlamasıydı. #94'ten beri önce yalnızca
 >   tarayıcı iner, sistem bağımlılıkları ancak tarayıcı açılamazsa kurulur.
-> - **M8 örnekleri, V4 (sinerji) ve V5 (Amazon) — `v5-kayitli-sayfalar`
->   dalı:** `tests/sayfalar/` altında 10 küçültülmüş, kişisel veriden
+> - **M8 örnekleri, V4 (sinerji) ve V5 (Amazon) — #103:**
+>   `tests/sayfalar/` altında 10 küçültülmüş, kişisel veriden
 >   arındırılmış örnek (S4; dosya başına ≤ 4 KB, tavan ve kişisel veri
 >   kalıpları testle denetleniyor). `hata_html/`'deki 71 sayfa ağsız
 >   ölçüldü; sonuçlar §4.3–4.4'te. Okuma: 20/71 — engelli 12 · fiyat-yok 31
 >   · ölü 4 · stokta yok 4.
-> - **V5 devamı — `v5b-engel-teklif-yok` dalı:** HB Akamai duvarı engel
+> - **V5 devamı — #106:** HB Akamai duvarı engel
 >   imzası oldu; Amazon "öne çıkan teklif yok" ayrı sebep (`teklif-yok`,
 >   MIMARI K83); n11'in gömülü sayfa verisinden fiyat (kural anahtarı
 >   `gomulu_fiyat`). Aynı 71 sayfa: **okuma 22/71 — engelli 22 · teklif-yok
@@ -222,8 +225,18 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   (`servisler/saglik.py::BASARILI_SEBEPLER`).
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
 >   `okuma_denemeleri`). Sahibinin gerçek veritabanına (`data/keepmoney.sqlite`)
->   HENÜZ UYGULANMADI. Uygulamadan önce yedek al; `main`'deki tarama göç
->   uygulanmadan o veritabanıyla çalışmaz.
+>   4 Aralık 2026'da uygulandı (yedek:
+>   `data/keepmoney.yedek-2026-12-04-m1-oncesi.sqlite`).
+> - **Gerçek veride ilk `tara --gunluk` (4 Aralık 2026):** 40 ürün, ~9 dk;
+>   19 kaynak okundu, 8 başarısız, 13 ertelendi. hepsiburada, trendyol ve
+>   pttavm 403; Amazon'da iki deneme engelli çıkınca kalan kaynaklar o turda
+>   denenmedi (S1). Sinerji'de tükenmiş üründen okunmuş 1,00 TL kaydı elle
+>   temizlendi (yedek: `data/keepmoney.yedek-2026-12-04-sinerji-1tl-oncesi.sqlite`);
+>   ürün yeniden okununca `stok_yok` geldi.
+> - **Telegram:** sahibi botlarını kapattı; `.env`'deki bot anahtarı
+>   boşaltıldı. `tara` sonundaki iletim `yapilandirilmamis` döner, uyarılar
+>   panelde ve `cli uyarilar`'da kalır. Yeniden açmak için
+>   [`CALISTIRMA.md`](CALISTIRMA.md)'deki bot kurulumu.
 > - **Yolda öğrenilenler:** (1) `postgres` işi PR'da koşmaz; M2'nin testleri
 >   açtığı oturumu kapatmadığı için `main`'de 15 dakikada zaman aşımına
 >   düşüyordu. `conftest.py`'deki `motor` fikstürü artık şemayı yıkmadan önce
