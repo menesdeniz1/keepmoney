@@ -36,6 +36,13 @@ MIN_GUN = 5
 # %2'lik pay bilinçli: kuruş farkıyla dibi ıskalayan fiyat pratikte diptir.
 DIP_TOLERANS = 1.02
 
+# Yüzde düşüş ve dip uyarısının istediği en az okuma günü (penceredeki gün,
+# `pencere_gun_sayisi` / `Baglam.gun_sayisi`): medyan az veriyle güvenilmez.
+# T4 — arayüz bu sayıyı kendisi tutuyordu; artık `UrunOzet.yuzde_uyarisi_*`
+# alanlarıyla buradan okur. `uyari_uretimi.py` aynı eşiği henüz sayı olarak
+# yazıyor (eşitlik testle korunur: tests/test_t4_arayuz_kurallari.py).
+UYARI_EN_AZ_GUN = 7
+
 # Sinyal penceresi: dip90/medyan90/yüzdelik ve "N/7 gün" göstergesi bugün
 # DAHİL son bu kadar takvim gününe bakar. Kapı (fiyat_baglami) ile gösterge
 # (pencere_gun_sayisi) aynı sayıyı buradan alır.
@@ -138,6 +145,26 @@ def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
         if mevcut is None or o.fiyat < mevcut:
             out[g] = o.fiyat
     return out
+
+
+def medyan_farki_yuzde(fiyat: float | None, medyan: float | None) -> float | None:
+    """Güncel fiyatın medyana göre yüzde farkı ("medyana göre ↓%10,0").
+
+    T4 — arayüzde beş yerde ayrı ayrı hesaplanıyordu; tek tanım burası.
+    Fiyat ya da medyan yoksa, medyan 0 ise None. YUVARLANMAZ: arayüzün eski
+    `((g - m) / m) * 100` hesabıyla aynı işlem sırası, aynı sayı (sıralama ve
+    gösterim değişmez; gösterim yuvarlaması çağıranın)."""
+    if fiyat is None or medyan is None or medyan == 0:
+        return None
+    return ((fiyat - medyan) / medyan) * 100
+
+
+def kalan_gun(gecmis_gun: int | None, esik: int) -> int | None:
+    """Okuma günü `esik`e ulaşana kadar kalan gün (ulaştıysa 0); gün sayısı
+    bilinmiyorsa None."""
+    if gecmis_gun is None:
+        return None
+    return max(0, esik - gecmis_gun)
 
 
 def _pencere(gunluk: dict[date, float], gun: int, bugun: date) -> list[float]:

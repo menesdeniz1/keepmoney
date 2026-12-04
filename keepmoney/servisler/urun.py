@@ -274,6 +274,33 @@ def _fiyat_yasini_yaz(urun: Product, fiyat_ts: datetime | None,
                        else kaynaklar)
     urun.fiyat_durumu = kod
     urun.fiyat_durumu_metni = fiyat_durumu_metni(kod)
+    ozet_alanlarini_yaz(urun)
+
+
+def ozet_alanlarini_yaz(urun) -> None:
+    """T4 — arayüzün eskiden kendisi hesapladığı kurallar, `UrunOzet`
+    alanı olarak (istek ömürlü düz nitelik; sorgu açmaz, saklanan
+    sütunlardan türetilir). Web, CLI `--json` ve bot aynı değeri görür.
+
+    • `medyan_farki_yuzde` — `analiz.medyan_farki_yuzde` (yuvarlanmaz).
+    • `yuzde_uyarisi_kalan_gun` / `yuzde_uyarisi_kullanilabilir` — yüzde
+      düşüş uyarısının istediği okuma günü (`analiz.UYARI_EN_AZ_GUN`); gün
+      sayısı bilinmiyorsa kalan None, kullanılamaz.
+    • `firsat_icin_kalan_gun` — Fırsatlar listesinin varsayılan eşiğine
+      (`izleme.FIRSAT_VARSAYILAN_EN_AZ_GUN`) kalan gün; gün sayısı yoksa
+      0 gün sayılır.
+    """
+    # Geç içe aktarma: `izleme` bu modülü modül düzeyinde içe aktarıyor.
+    from .izleme import FIRSAT_VARSAYILAN_EN_AZ_GUN
+
+    # `getattr`: testlerin sahte ürün nesnelerinde bu sütunlar olmayabilir.
+    gecmis = getattr(urun, "gecmis_gun", None)
+    urun.medyan_farki_yuzde = analiz.medyan_farki_yuzde(
+        getattr(urun, "guncel_fiyat", None), getattr(urun, "medyan90", None))
+    urun.yuzde_uyarisi_kalan_gun = analiz.kalan_gun(gecmis, analiz.UYARI_EN_AZ_GUN)
+    urun.yuzde_uyarisi_kullanilabilir = urun.yuzde_uyarisi_kalan_gun == 0
+    urun.firsat_icin_kalan_gun = analiz.kalan_gun(gecmis or 0,
+                                                  FIRSAT_VARSAYILAN_EN_AZ_GUN)
 
 
 def _kaynaklar_yuklu_mu(urun: Product) -> bool:
@@ -286,7 +313,8 @@ def _kaynaklar_yuklu_mu(urun: Product) -> bool:
 def fiyat_yasini_isle(db: Session, urunler: Iterable[Product],
                       simdi: datetime | None = None) -> None:
     """Ürünlere `fiyat_ts`, `fiyat_bayat_gun`, `fiyat_yasi_metni`,
-    `fiyat_eski`, `fiyat_durumu` ve `fiyat_durumu_metni` niteliklerini yazar.
+    `fiyat_eski`, `fiyat_durumu` ve `fiyat_durumu_metni` niteliklerini yazar;
+    T4'ün `ozet_alanlarini_yaz` alanları da birlikte yazılır (sorgusuz).
 
     Liste yollarının (izlemeler, fırsatlar) kullandığı giriş noktası: ürün
     sayısından bağımsız olarak EN ÇOK BİR sorgu açar (`fiyat_bilgileri`).
@@ -639,6 +667,11 @@ def _kaynak(k) -> dict:
         "son_kontrol": k.son_kontrol,
         "cikis_url": cikis, "ortaklik": ortaklik_var,
         **_kaynak_pazari(k),
+        # T4 — F6'nın güçlü uyarısı ("tek satıcı belirgin ucuz"): ikinci en
+        # ucuz, en ucuzun `karar.PAZAR_AYKIRI_ORAN` katından fazla. Bot kartı
+        # aynı fonksiyonu çağırır; arayüz eşiği yeniden hesaplamaz.
+        "tek_satici_belirgin_ucuz": karar.ikinci_orantisiz_mi(k.son_fiyat,
+                                                              k.ikinci_fiyat),
         **kaynak_sagligi(k),
     }
 
@@ -709,6 +742,10 @@ def detay(db: Session, urun: Product) -> dict:
         "fiyat_eski": urun.fiyat_eski,
         "fiyat_durumu": urun.fiyat_durumu,
         "fiyat_durumu_metni": urun.fiyat_durumu_metni,
+        "medyan_farki_yuzde": urun.medyan_farki_yuzde,                # T4
+        "yuzde_uyarisi_kullanilabilir": urun.yuzde_uyarisi_kullanilabilir,
+        "yuzde_uyarisi_kalan_gun": urun.yuzde_uyarisi_kalan_gun,
+        "firsat_icin_kalan_gun": urun.firsat_icin_kalan_gun,
         "kaynaklar": [_kaynak(k) for k in urun.sources],
         "saglik_notu": urun_saglik_notu(urun),           # F7
         "gecmis": gunluk_seri(db, urun.id, gecmis, stok_yok),

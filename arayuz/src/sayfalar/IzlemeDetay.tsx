@@ -321,30 +321,27 @@ export default function IzlemeDetay() {
             >
               🏪 {k.satici_sayisi} satıcı
               {k.ikinci_fiyat != null && <> · 2. en ucuz: {tl(k.ikinci_fiyat)}</>}
-              {k.ikinci_fiyat != null &&
-                k.son_fiyat != null &&
-                k.ikinci_fiyat > k.son_fiyat * 1.5 && (
-                  <span className="ml-1 font-medium text-amber-600 dark:text-amber-500">
-                    ⚠️ tek satıcı belirgin ucuz — mağazayı teyit et
-                  </span>
-                )}
+              {/* T4 — "belirgin ucuz" kararı sunucuda (`tek_satici_belirgin_ucuz`). */}
+              {k.tek_satici_belirgin_ucuz && (
+                <span className="ml-1 font-medium text-amber-600 dark:text-amber-500">
+                  ⚠️ tek satıcı belirgin ucuz — mağazayı teyit et
+                </span>
+              )}
               {/*
                 F6 — %10 notu: karar sunucuda (`tek_satici_notu`). Güçlü uyarı
                 (yukarıda) görünüyorsa ikisi birlikte yazılmaz — bot kartıyla aynı.
               */}
-              {k.tek_satici_notu &&
-                !(k.ikinci_fiyat != null && k.son_fiyat != null &&
-                  k.ikinci_fiyat > k.son_fiyat * 1.5) && (
-                  <span
-                    className="ml-1 text-amber-700 dark:text-amber-400"
-                    data-testid={`tek-satici-${k.id}`}
-                  >
-                    · fiyat tek satıcıya bağlı
-                    {k.ikinci_fark_yuzde != null && (
-                      <> (2. satıcı %{ondalik(k.ikinci_fark_yuzde)} pahalı)</>
-                    )}
-                  </span>
-                )}
+              {k.tek_satici_notu && !k.tek_satici_belirgin_ucuz && (
+                <span
+                  className="ml-1 text-amber-700 dark:text-amber-400"
+                  data-testid={`tek-satici-${k.id}`}
+                >
+                  · fiyat tek satıcıya bağlı
+                  {k.ikinci_fark_yuzde != null && (
+                    <> (2. satıcı %{ondalik(k.ikinci_fark_yuzde)} pahalı)</>
+                  )}
+                </span>
+              )}
               {k.satici_sayisi === 1 && (
                 <span className="ml-1">· kıyaslanacak ikinci fiyat yok</span>
               )}

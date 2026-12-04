@@ -112,17 +112,25 @@ describe('izlemeleriSirala — ad (Türkçe)', () => {
 })
 
 describe('izlemeleriSirala — medyan_fark (BACKLOG C3)', () => {
-  it('medyandan en ucuz (en negatif %) en üstte, medyansız/fiyatsız ürün sonda', () => {
+  // T4 — fark sunucuda (`medyan_farki_yuzde`); sıralama yalnızca onu okur.
+  it('medyandan en ucuz (en negatif %) en üstte, farksız ürün sonda', () => {
     const liste = [
-      izleme({ urun: urun({ id: 1, ad: 'A', guncel_fiyat: 900, medyan90: 1000 }) }), // -%10
-      izleme({ urun: urun({ id: 2, ad: 'B', guncel_fiyat: 500, medyan90: 1000 }) }), // -%50
-      izleme({ urun: urun({ id: 3, ad: 'C', guncel_fiyat: 100, medyan90: null }) }), // medyan yok
-      izleme({ urun: urun({ id: 4, ad: 'D', guncel_fiyat: null, medyan90: 1000 }) }), // fiyat yok
+      izleme({ urun: urun({ id: 1, ad: 'A', medyan_farki_yuzde: -10 }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', medyan_farki_yuzde: -50 }) }),
+      izleme({ urun: urun({ id: 3, ad: 'C', medyan_farki_yuzde: null }) }),
+      izleme({ urun: urun({ id: 4, ad: 'D', medyan_farki_yuzde: 12.5 }) }),
     ]
     const sonuc = izlemeleriSirala(liste, 'medyan_fark', undefined).map((i) => i.id)
-    expect(sonuc[0]).toBe(2)
-    expect(sonuc[1]).toBe(1)
-    expect(sonuc.slice(2).sort()).toEqual([3, 4])
+    expect(sonuc).toEqual([2, 1, 4, 3])
+  })
+
+  it('alan null iken fiyat ve medyan dolu olsa da kendisi hesaplamaz (sona gider)', () => {
+    const liste = [
+      izleme({ urun: urun({ id: 1, ad: 'A', guncel_fiyat: 100, medyan90: 1000 }) }),
+      izleme({ urun: urun({ id: 2, ad: 'B', medyan_farki_yuzde: 5 }) }),
+    ]
+    const sonuc = izlemeleriSirala(liste, 'medyan_fark', undefined).map((i) => i.id)
+    expect(sonuc).toEqual([2, 1])
   })
 })
 

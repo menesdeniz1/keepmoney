@@ -5,18 +5,6 @@
  */
 import type { Izleme } from '../api/tipler'
 
-/**
- * `/api/firsatlar`'ın parametresiz çağrıda uyguladığı GERÇEK varsayılan
- * eşik (`FIRSAT_VARSAYILAN_EN_AZ_GUN`, keepmoney/servisler/izleme.py) —
- * `Firsatlar.tsx` bu ucu HİÇBİR PARAMETRE VERMEDEN çağırıyor (istemci.ts),
- * yani bu sabit backend'in şu anki GERÇEK davranışıyla eşleşiyor. Diğer
- * eşiklerin (`analiz.MIN_GUN`) aksine bu sayı hiçbir API alanında GİZLİ
- * DEĞİL — bu SAYFANIN kendi isteğinin bir parçası, D1'in kendi örnek
- * çağrısında da yazılı. Backend'deki varsayılan değişirse burası da
- * güncellenmeli.
- */
-export const FIRSAT_ESIGI_GUN = 7
-
 export type FirsatBosDurumu =
   | { tur: 'hic_urun_yok' }
   | { tur: 'gecmis_yetersiz'; urunSayisi: number; kalanGun: number }
@@ -38,7 +26,6 @@ export type FirsatBosDurumu =
 export function firsatlarBosDurumu(
   izlemeler: Izleme[] | undefined,
   firsatlar: Izleme[] | undefined,
-  esikGun: number = FIRSAT_ESIGI_GUN,
 ): FirsatBosDurumu {
   if (!firsatlar || firsatlar.length > 0) return null
   if (!izlemeler) return null
@@ -46,11 +33,15 @@ export function firsatlarBosDurumu(
 
   const sinyalliler = izlemeler.filter((i) => i.urun.sinyal !== null)
   if (sinyalliler.length === 0) {
-    const enIlerideki = Math.max(0, ...izlemeler.map((i) => i.urun.gecmis_gun ?? 0))
+    // T4 — eşik (`/api/firsatlar`'ın varsayılanı) sunucuda: ürün başına
+    // `firsat_icin_kalan_gun`. En ilerideki ürünün kalanı gösterilir.
+    const kalanlar = izlemeler
+      .map((i) => i.urun.firsat_icin_kalan_gun)
+      .filter((g): g is number => g != null)
     return {
       tur: 'gecmis_yetersiz',
       urunSayisi: izlemeler.length,
-      kalanGun: Math.max(0, esikGun - enIlerideki),
+      kalanGun: kalanlar.length > 0 ? Math.min(...kalanlar) : 0,
     }
   }
 

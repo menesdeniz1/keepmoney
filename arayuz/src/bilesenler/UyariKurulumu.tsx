@@ -10,8 +10,6 @@ import {
   ozetCumlesi,
   taslaktanPatchGovdesi,
   YENIDEN_KUR_SECENEKLERI,
-  YUZDE_ESIGI_GUN,
-  yuzdeKullanilabilirMi,
   yuzdeOnizlemesi,
   type UyariFormu,
 } from '../yardimcilar/uyariKurulumu'
@@ -68,7 +66,8 @@ export default function UyariKurulumu({
   }
 
   const { hedefAcik, hedefMetin, yuzdeAcik, yuzdeMetin, yenidenKurGun, ekMaliyetMetin } = form
-  const yuzdeMumkunMu = yuzdeKullanilabilirMi(urun.gecmis_gun)
+  // T4 — "geçmiş yetersizken yüzde seçeneği pasif": eşik sunucuda.
+  const yuzdeMumkunMu = urun.yuzde_uyarisi_kullanilabilir
   const { taslak, kaydedilecek, hata, ekHata } = formdanTaslak(form, yuzdeMumkunMu)
   const onizleme = yuzdeOnizlemesi(urun.medyan90, taslak.yuzde)
   const ozet = ozetCumlesi(taslak, urun.medyan90)
@@ -158,9 +157,9 @@ export default function UyariKurulumu({
             <span className="font-medium">Yüzde düşüş</span>
             {!yuzdeMumkunMu && (
               <p className="mt-0.5 text-xs text-slate-500">
-                {urun.gecmis_gun != null
+                {urun.yuzde_uyarisi_kalan_gun != null
                   ? `Yeterli geçmiş birikince kullanılabilir (~${
-                      YUZDE_ESIGI_GUN - urun.gecmis_gun
+                      urun.yuzde_uyarisi_kalan_gun
                     } gün kaldı).`
                   : 'Yeterli geçmiş birikince kullanılabilir.'}
               </p>

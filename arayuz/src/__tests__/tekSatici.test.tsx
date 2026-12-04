@@ -75,9 +75,28 @@ describe('İzleme detayı — tek satıcı notu', () => {
   })
 
   it('güçlü uyarı varken not ayrıca yazılmaz', () => {
-    detayCiz(kaynak({ ikinci_fiyat: 16000, ikinci_fark_yuzde: 60 }))
+    detayCiz(kaynak({
+      ikinci_fiyat: 16000, ikinci_fark_yuzde: 60, tek_satici_belirgin_ucuz: true,
+    }))
     expect(screen.queryByTestId('tek-satici-7')).toBeNull()
     expect(screen.getByText(/tek satıcı belirgin ucuz/)).toBeTruthy()
+  })
+
+  // T4 — 1,5 kat eşiği sunucuda (`tek_satici_belirgin_ucuz`); arayüz
+  // fiyatlardan yeniden hesaplamaz.
+  it('güçlü uyarı alanı yanlışsa fiyat 1,5 katı aşsa da yazılmaz, not görünür', () => {
+    detayCiz(kaynak({
+      ikinci_fiyat: 16000, ikinci_fark_yuzde: 60, tek_satici_belirgin_ucuz: false,
+    }))
+    expect(screen.queryByText(/tek satıcı belirgin ucuz/)).toBeNull()
+    expect(screen.getByTestId('tek-satici-7').textContent).toContain(
+      'fiyat tek satıcıya bağlı (2. satıcı %60,0 pahalı)')
+  })
+
+  it('güçlü uyarı alanı doğruysa fiyatlar eşiği aşmasa da yazılır', () => {
+    detayCiz(kaynak({ tek_satici_belirgin_ucuz: true }))
+    expect(screen.getByText(/tek satıcı belirgin ucuz/)).toBeTruthy()
+    expect(screen.queryByTestId('tek-satici-7')).toBeNull()
   })
 })
 

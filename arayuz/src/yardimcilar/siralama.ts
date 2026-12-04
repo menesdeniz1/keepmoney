@@ -130,17 +130,10 @@ export function izlemeleriSirala(
       return sayiylaSirala(izlemeler, (i) => i.id, 'azalan')
 
     case 'medyan_fark':
-      // `IzlemeKarti.tsx`'teki "medyana göre % fark" hesabıyla AYNI —
-      // en negatif (medyandan en ucuz) en üstte, 'son_degisim' ile aynı
-      // ilke: en ilginç/en iyi fırsat önce.
-      return sayiylaSirala(
-        izlemeler,
-        (i) =>
-          i.urun.medyan90 != null && i.urun.guncel_fiyat != null
-            ? ((i.urun.guncel_fiyat - i.urun.medyan90) / i.urun.medyan90) * 100
-            : null,
-        'artan',
-      )
+      // Kartta gösterilen "medyana göre % fark" (T4: sunucunun
+      // `medyan_farki_yuzde`'si) — en negatif (medyandan en ucuz) en üstte,
+      // 'son_degisim' ile aynı ilke: en ilginç/en iyi fırsat önce.
+      return sayiylaSirala(izlemeler, (i) => i.urun.medyan_farki_yuzde, 'artan')
 
     case 'son_kontrol':
       // En son taranan en üstte — 'eklenme' ile aynı yön mantığı (yeni/

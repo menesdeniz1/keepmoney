@@ -168,6 +168,10 @@ class KaynakYaniti(BaseModel):
     # arayüz yeniden hesaplamaz.
     ikinci_fark_yuzde: float | None = None
     tek_satici_notu: bool = False
+    # T4 — F6'nın güçlü uyarısı: ikinci en ucuz, en ucuzun 1,5 katından
+    # fazla (`karar.ikinci_orantisiz_mi`, bot kartıyla aynı). Doğruyken
+    # arayüz %10 notunu ayrıca yazmaz; arayüz eşiği yeniden hesaplamaz.
+    tek_satici_belirgin_ucuz: bool = False
 
     # F7 — kural sağlığı (hesap `servisler/urun.py::kaynak_sagligi`). `guven`
     # yalnızca durum OK/BEKLEMEDE iken dolu; `onaylanabilir` = işaretli
@@ -273,6 +277,18 @@ class UrunOzet(BaseModel):
     # kullanılabilirse None. Metin `urun.FIYAT_DURUMU_METNI`.
     fiyat_durumu: FiyatDurumu | None = None
     fiyat_durumu_metni: str | None = None
+    # T4 — arayüzün eskiden kendisi hesapladığı kurallar
+    # (`servisler/urun.py::ozet_alanlarini_yaz`); yüzler yeniden hesaplamaz.
+    # Güncel fiyatın 90 günlük medyana göre farkı (%, yuvarlanmamış); fiyat
+    # ya da medyan yoksa, medyan 0 ise None.
+    medyan_farki_yuzde: float | None = None
+    # Yüzde düşüş uyarısı için yeterli okuma günü var mı
+    # (`analiz.UYARI_EN_AZ_GUN`) ve eşiğe kalan gün (gün sayısı yoksa None).
+    yuzde_uyarisi_kullanilabilir: bool = False
+    yuzde_uyarisi_kalan_gun: int | None = None
+    # Fırsatlar listesinin varsayılan eşiğine kalan gün
+    # (`izleme.FIRSAT_VARSAYILAN_EN_AZ_GUN`); None: hesaplanmadı.
+    firsat_icin_kalan_gun: int | None = None
 
 
 class KaynakSerisi(BaseModel):

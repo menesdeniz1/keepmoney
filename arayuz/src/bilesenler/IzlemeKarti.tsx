@@ -40,10 +40,8 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
   const kivilcimVerisi = kivilcimlar?.[String(izleme.id)]
 
   // Medyana göre % fark: "bugünün fiyatı 90 günlük ortalamaya göre nasıl".
-  const medyanFarki =
-    urun.medyan90 != null && urun.guncel_fiyat != null
-      ? ((urun.guncel_fiyat - urun.medyan90) / urun.medyan90) * 100
-      : null
+  // T4 — hesap sunucuda (`medyan_farki_yuzde`); burada yalnızca gösterim.
+  const medyanFarki = urun.medyan_farki_yuzde
 
   // "N günlük değişim": SABİT "30 gün" YAZILMIYOR — kıvılcım verisi tarih
   // taşımıyor (A5'in kendi tasarımı: "eksen yok, yer kaplar"), yani 30
