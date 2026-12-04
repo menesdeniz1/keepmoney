@@ -243,3 +243,52 @@ def test_api_ve_cli_ayni_sebep_metnini_gosterir(istemci, fabrika, db, capsys):
     # K79 — CLI karşılaştırma: STOKTA_YOK üyede "hedefte" ile sebep yan yana.
     stoksuz = next(x for x in kars_bloklar if x.startswith(f"{idler['stoksuz']} "))
     assert "hedefte · satın alınamıyor, toplama girmiyor" in stoksuz
+
+
+# ─────────────────── başlık özeti (bulgu 4) ───────────────────
+
+def test_disarida_ozeti_saf_kural():
+    assert set_svc.disarida_ozeti([]) is None
+    assert set_svc.disarida_ozeti([None, None]) is None
+    assert set_svc.disarida_ozeti(["eski_fiyat"]) == "1 üyenin fiyatı eski, toplama girmiyor"
+    assert set_svc.disarida_ozeti(["fiyat_yok", "fiyat_yok"]) == (
+        "2 üyenin fiyatı yok, toplama girmiyor")
+    assert set_svc.disarida_ozeti(["satin_alinamaz"]) == (
+        "1 üye satın alınamıyor, toplama girmiyor")
+    # Karışık: döküm karar sırasıyla (fiyat yok → eski → satın alınamaz).
+    assert set_svc.disarida_ozeti(["eski_fiyat", None, "fiyat_yok", "eski_fiyat"]) == (
+        "3 üye toplama girmiyor: 1 fiyat yok, 2 fiyat eski")
+    assert set_svc.disarida_ozeti(["satin_alinamaz", "eski_fiyat", "fiyat_yok"]) == (
+        "3 üye toplama girmiyor: 1 fiyat yok, 1 fiyat eski, 1 satın alınamıyor")
+
+
+@pytest.mark.parametrize("secim, beklenen", [
+    (("taze", "fiyatsiz"), "1 üyenin fiyatı yok, toplama girmiyor"),
+    (("taze", "eski"), "1 üyenin fiyatı eski, toplama girmiyor"),
+    (("taze", "eski", "fiyatsiz", "kilitli_fiyatsiz"),
+     "3 üye toplama girmiyor: 2 fiyat yok, 1 fiyat eski"),
+    (("taze", "ekli", "kilitli"), None),
+])
+def test_ozet_baslik_metni_sebep_dokumunden(db, secim, beklenen):
+    uyeler = _karisik_uyeler(db)
+    s = _set(db, *(uyeler[ad] for ad in secim))
+    oz = set_svc.ozet(db, s)
+    assert oz["disarida_ozeti"] == beklenen
+    # Mevcut `eksik_uye` alanı ve değeri değişmez.
+    assert oz["eksik_uye"] == sum(1 for ad in secim if BEKLENEN_SEBEP[ad])
+
+
+def test_api_ve_cli_json_baslik_alanini_tasir(istemci, fabrika, db, capsys):
+    b = _api_girisi(istemci)
+    uyeler = _karisik_uyeler(db)
+    s = _set(db, uyeler["taze"], uyeler["eski"])
+    beklenen = "1 üyenin fiyatı eski, toplama girmiyor"
+
+    liste = istemci.get("/api/setler", headers=b).json()[0]
+    tek = istemci.get(f"/api/setler/{s.id}", headers=b).json()
+    assert cli.main(["setler", "--json"], oturum_fabrikasi=fabrika) == 0
+    cli_set = json.loads(capsys.readouterr().out)[0]
+    for kayit in (liste, tek, cli_set):
+        assert kayit["disarida_ozeti"] == beklenen
+        assert kayit["eksik_uye"] == 1
+    assert "disarida_ozeti" in semalar.SetYaniti.model_fields

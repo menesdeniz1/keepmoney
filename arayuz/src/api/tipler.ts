@@ -204,8 +204,8 @@ export interface UrunOzet {
    */
   fiyat_ts: string | null
   /**
-   * "N gün önceki fiyat" metnindeki N: fiyatın okunduğu Türkiye günü bugün
-   * değilse dolu (T2). Arayüz kuralı yeniden HESAPLAMAZ; metni
+   * "N gün önceki fiyat" metnindeki N: fiyatın okunduğu andan bu yana geçen
+   * tam 24 saatlik dilim sayısı; 24 saatten yeniyse null (T2). Arayüz kuralı yeniden HESAPLAMAZ; metni
    * `fiyat_yasi_metni`nden gösterir.
    */
   fiyat_bayat_gun: number | null
@@ -280,6 +280,11 @@ export interface Izleme {
   // Ürün fiyatı + ek maliyet (sunucu, `izleme.etkin_fiyat`) — hedef/acil
   // kararı ve "hedefe kalan" bununla. Fiyat yoksa null.
   etkin_fiyat: number | null
+  /** Bulgu 6 — gösterilecek fiyat durumu metni (sunucu,
+   *  `servisler/izleme.py::fiyat_durumu_gosterim`): hedef satırı zaten
+   *  "fiyat eski" diyorsa null, aksi hâlde `urun.fiyat_durumu_metni`.
+   *  Arayüz aynen gösterir, kendisi bastırmaz. */
+  fiyat_durumu_gosterim: string | null
   urun: UrunOzet
 }
 
@@ -321,6 +326,10 @@ export interface KmSet {
   sablon: string | null
   toplam: number
   eksik_uye: number
+  /** Bulgu 4 — başlığın toplama girmeyen üye özeti (sunucu,
+   *  `servisler/setler.py::disarida_ozeti`); eksik yoksa null. Arayüz
+   *  aynen gösterir, kendisi saymaz. */
+  disarida_ozeti: string | null
   hedefte: boolean
   uye_sayisi: number
   uyeler: SetUyesi[]

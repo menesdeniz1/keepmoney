@@ -141,11 +141,9 @@ def _fiyat_yasli_kart(db, ad, satici, fiyat_gun_once):
 
 
 def test_urun_karti_bayat_fiyatta_yasi_soyler(db):
-    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
-
     metin = _fiyat_yasli_kart(db, "Kulaklık", "Mağaza", 12)
-    n = (tr_bugun() - tr_gun(utc_simdi() - timedelta(days=12))).days
-    assert f"🕰 {n} gün önceki fiyat" in metin
+    # Bulgu 5 — tam 24 saatlik dilim: 12 gün önce okunan fiyat → 12.
+    assert "🕰 12 gün önceki fiyat" in metin
 
 
 def test_urun_karti_taze_fiyatta_yas_satiri_yok(db):
@@ -2008,3 +2006,67 @@ async def test_secimden_sonra_eskiyen_uyari_sahiplenilmez(db, motor, monkeypatch
 
     _saati_sabitle(monkeypatch, _SABAH_TR_0800 - timedelta(days=2))
     assert gonderici._sahiplen(db, uyari_id) is True
+
+
+# ── Bulgu 3: `/liste` Telegram sınırını aşmasın ──────────────────
+
+def _uzun_liste(db, n: int = 60) -> list:
+    """`n` uzun adlı (kırpılan, Markdown özel karakterli) izleme; liste
+    satırları `izleme.izlemeler()` ile fiyat yaşı işlenmiş gelir."""
+    for i in range(n):
+        ad = f"Ürün {i:02d} _özel_ *işaretli* [uzun] " + "çok uzun ad " * 8
+        izleme(db, urun(db, ad, fiyat=1000 + i), hedef=900 if i % 2 else 2000)
+    return izleme_svc.izlemeler(db, db.query(User).first())
+
+
+def test_liste_parcalari_60_uzun_adla_sinirin_altinda_ve_satirlar_ayni(db):
+    izlemeler = _uzun_liste(db)
+    tek = kartlar.liste_metni(izlemeler)
+    assert kartlar._u16(tek) > kartlar.TELEGRAM_MESAJ_SINIRI    # gerçekten aşıyor
+
+    parcalar = kartlar.liste_parcalari(izlemeler)
+    assert len(parcalar) >= 2
+    for p in parcalar:
+        assert kartlar._u16(p) <= kartlar.LISTE_PARCA_SINIRI < kartlar.TELEGRAM_MESAJ_SINIRI
+        # Her parça kendi başına geçerli Markdown v1 (varlık bölünmemiş) ve
+        # adlardan köprü/italik/kod doğmamış.
+        _duz, varliklar = _telegram_md1_coz(p)
+        assert not [v for v in varliklar if v[0] in ("italik", "kod", "baglanti")]
+    # Birleşim tek metinle aynı satırlar; başlık yalnızca ilk parçada.
+    assert [s for p in parcalar for s in p.split("\n")] == tek.split("\n")
+    assert parcalar[0].startswith("📋 *60 ürün izleniyor*")
+    assert all("ürün izleniyor" not in p for p in parcalar[1:])
+    assert all(p.startswith("• #") for p in parcalar[1:])
+
+
+def test_liste_parcalari_kisa_listede_tek_parca_ve_bayt_bayt_ayni(db):
+    izlemeler = _uzun_liste(db, n=3)
+    assert kartlar.liste_parcalari(izlemeler) == [kartlar.liste_metni(izlemeler)]
+    assert kartlar.liste_parcalari([]) == [kartlar.liste_metni([])]
+
+
+def test_metni_parcala_sinirdan_uzun_tek_satiri_varlik_ortasindan_bolmez():
+    """Savunma: liste satırı sınıra yaklaşmaz ama yine de tek satır sınırı
+    aşarsa kalın varlık ve kaçış ortadan bölünmez."""
+    satir = "a" * 30 + " *123456789* " + "b\\_" * 10
+    parcalar = kartlar.metni_parcala(satir, sinir=35)
+    assert "".join(parcalar) == satir
+    for p in parcalar:
+        assert kartlar._u16(p) <= 35
+        _telegram_md1_coz(p)                 # hata = Telegram reddederdi
+        assert not p.endswith("\\")
+
+
+@pytest.mark.asyncio
+async def test_liste_isleyicisi_her_parcayi_sirayla_gonderir(bot_ortami, db):
+    from aiogram.methods import SendMessage
+
+    dp, bot, oturum, _ = bot_ortami
+    izlemeler = _uzun_liste(db)
+    beklenen = kartlar.liste_parcalari(izlemeler)
+    assert len(beklenen) >= 2
+
+    await dp.feed_update(bot, _guncelleme("private", metin="/liste"))
+    assert [type(i) for i in oturum.istekler] == [SendMessage] * len(beklenen)
+    assert [i.text for i in oturum.istekler] == beklenen
+    assert {i.parse_mode for i in oturum.istekler} == {"Markdown"}

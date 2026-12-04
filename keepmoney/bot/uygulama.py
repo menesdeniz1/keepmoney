@@ -250,7 +250,10 @@ async def liste(mesaj: Message) -> None:
             await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
             return
         izlemeler = izleme_svc.izlemeler(db, k)
-        await mesaj.answer(kartlar.liste_metni(izlemeler), parse_mode="Markdown")
+        # Bulgu 3 — uzun liste Telegram sınırını (4096) aşmasın: satır
+        # sınırlarından bölünmüş parçalar sırayla gider.
+        for parca in kartlar.liste_parcalari(izlemeler):
+            await mesaj.answer(parca, parse_mode="Markdown")
 
 
 @ozel.message(Command("durum"))
@@ -625,6 +628,25 @@ async def sil_vazgec(cb: CallbackQuery) -> None:
     await cb.answer("Vazgeçildi; takipten çıkarılmadı")
 
 
+def _tarayici_durumunu_oku() -> str:
+    """`tarayici_durumu` kendi kısa oturumunda: hata (kilitli SQLite, göçü
+    uygulanmamış `tarama_turlari`) `link_ekle`nin oturumunu bozmasın."""
+    with SessionLocal() as db:
+        return tarama_svc.tarayici_durumu(db).ilk_fiyat_metni
+
+
+async def _ilk_fiyat_metni() -> str:
+    """Ekleme onayının ilk fiyat cümlesi. Sorgu bloklayıcı: `ekle` gibi ayrı
+    thread'de. Okunamazsa söz VERMEYEN sabite düşülür
+    (`tarama_svc.ILK_FIYAT_BEKLER`) ve hata loglanır — ürün zaten kaydedildi,
+    onay gitmezse kullanıcı linki yeniden gönderip "zaten izliyorsun" alır."""
+    try:
+        return await asyncio.to_thread(_tarayici_durumunu_oku)
+    except Exception:
+        log.exception("Tarayıcı durumu okunamadı; ekleme onayı söz vermeden gidiyor")
+        return tarama_svc.ILK_FIYAT_BEKLER
+
+
 # Filtre ile ayıklayıcı AYNI deseni kullanır (`kartlar.LINK`).
 #
 # Burada `F.text.regexp(...)` VARDI ve ölçüldü: aiogram onu `re.match` ile
@@ -674,9 +696,10 @@ async def link_ekle(mesaj: Message) -> None:
             await mesaj.answer(f"⚠️ {e}")
             return
 
-        # Y2 — "birkaç dakika içinde" sözü tarayıcının son turuna bağlı.
-        tarayici = tarama_svc.tarayici_durumu(db)
-        await mesaj.answer(kartlar.eklendi_metni(w, hedef, tarayici.ilk_fiyat_metni),
+        # Y2 — "birkaç dakika içinde" sözü tarayıcının nabzına bağlı. Ürün
+        # artık KAYITLI: durum okunamasa da onay HER durumda gider.
+        ilk_fiyat_metni = await _ilk_fiyat_metni()
+        await mesaj.answer(kartlar.eklendi_metni(w, hedef, ilk_fiyat_metni),
                            parse_mode="Markdown",
                            reply_markup=_klavye(
                                kartlar.urun_klavyesi(w.id, w.aktif, kilitli=bool(w.kilitli))))

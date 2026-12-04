@@ -104,6 +104,7 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     kilit_ts: null,
     ek_maliyet: null,
     etkin_fiyat: urun.guncel_fiyat,
+    fiyat_durumu_gosterim: null,
   }
 }
 
@@ -204,6 +205,7 @@ export function kmSet(ek: Partial<KmSet> = {}): KmSet {
     sablon: null,
     toplam: 0,
     eksik_uye: 0,
+    disarida_ozeti: null,
     hedefte: false,
     uye_sayisi: 0,
     uyeler: [],

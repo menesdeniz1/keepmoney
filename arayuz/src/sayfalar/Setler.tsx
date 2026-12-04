@@ -149,7 +149,7 @@ export default function Setler() {
                   <h3 className="font-medium">{s.ad}</h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {s.uye_sayisi} ürün
-                    {s.eksik_uye > 0 && ` · ${s.eksik_uye} tanesi henüz okunamadı`}
+                    {s.disarida_ozeti && ` · ${s.disarida_ozeti}`}
                   </p>
                   {s.uye_sayisi === 0 && (
                     <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">

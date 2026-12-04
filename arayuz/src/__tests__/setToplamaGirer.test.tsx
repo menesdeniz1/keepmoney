@@ -96,3 +96,34 @@ describe('Setler — üye satırı', () => {
     expect(satir('Klavye').queryByText(/toplama girmiyor/)).toBeNull()
   })
 })
+
+describe('Setler — kart başlığı (bulgu 4)', () => {
+  function ciz(set: ReturnType<typeof kmSet>) {
+    vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(
+      JSON.stringify(url === '/api/setler' ? [set] : []),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter><Setler /></MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('başlık sunucunun özetini aynen gösterir, eksik sayısından cümle kurmaz', async () => {
+    // eksik_uye bilerek özetle tutarsız: arayüz saysaydı "2 …" yazardı.
+    ciz(kmSet({
+      id: 1, ad: 'PC', uye_sayisi: 3, eksik_uye: 2,
+      disarida_ozeti: 'sunucunun başlık metni',
+    }))
+    expect(await screen.findByText('3 ürün · sunucunun başlık metni')).toBeTruthy()
+    expect(screen.queryByText(/okunamadı/)).toBeNull()
+  })
+
+  it('özet null ise eksik_uye > 0 olsa da başlıkta ek söz yok', async () => {
+    ciz(kmSet({ id: 1, ad: 'PC', uye_sayisi: 3, eksik_uye: 1, disarida_ozeti: null }))
+    expect(await screen.findByText('3 ürün')).toBeTruthy()
+    expect(screen.queryByText(/okunamadı|toplama girmiyor/)).toBeNull()
+  })
+})

@@ -1,8 +1,9 @@
 /**
  * B1/T2 — "N gün önceki fiyat" ve fiyat durumu metni kartta, tabloda ve
- * detayda yalnızca sunucunun metninden (`fiyat_yasi_metni`,
- * `fiyat_durumu_metni`) görünür; arayüz kuralı yeniden hesaplamaz, metni
- * kendisi kurmaz (CLI ve bot aynı metni yazar).
+ * detayda yalnızca sunucunun metninden (`urun.fiyat_yasi_metni`, izlemenin
+ * `fiyat_durumu_gosterim`i — bulgu 6) görünür; arayüz kuralı yeniden
+ * hesaplamaz, metni kendisi kurmaz ya da bastırmaz (CLI ve bot aynı metni
+ * yazar).
  */
 import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -81,19 +82,21 @@ describe('IzlemeKarti — fiyat yaşı ve durumu', () => {
 
   it('fiyat yokken nedeni gösterir', () => {
     vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
-    sar(<IzlemeKarti izleme={izleme(FIYATSIZ)} />)
+    sar(<IzlemeKarti izleme={izleme(FIYATSIZ, { fiyat_durumu_gosterim: 'bot duvarı' })} />)
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('bot duvarı')
   })
 
   it('eski fiyatta hedef rozeti yoksa "fiyat eski" notu görünür', () => {
     vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
-    sar(<IzlemeKarti izleme={izleme(ESKI)} />)
+    sar(<IzlemeKarti izleme={izleme(ESKI, { fiyat_durumu_gosterim: 'fiyat eski' })} />)
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('fiyat eski')
   })
 
-  it('hedef rozeti "fiyat eski" dediyse not tekrarlanmaz (CLI ve bot gibi)', () => {
+  it('hedef rozeti "fiyat eski" dediyse sunucu notu vermez (CLI ve bot gibi)', () => {
     vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
-    sar(<IzlemeKarti izleme={izleme(ESKI, { hedef_fiyat: 1100, eski_fiyatla_hedef_alti: true })} />)
+    sar(<IzlemeKarti izleme={izleme(ESKI, {
+      hedef_fiyat: 1100, eski_fiyatla_hedef_alti: true, fiyat_durumu_gosterim: null,
+    })} />)
     expect(screen.queryByTestId('fiyat-durumu')).toBeNull()
     expect(screen.getByText('🕰 fiyat eski — hedefte sayılmadı')).toBeTruthy()
   })
@@ -128,22 +131,26 @@ describe('IzlemeTablosu — fiyat yaşı ve durumu', () => {
   })
 
   it('fiyat yokken nedeni fiyat hücresinde', () => {
-    tablo(izleme(FIYATSIZ))
+    tablo(izleme(FIYATSIZ, { fiyat_durumu_gosterim: 'bot duvarı' }))
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('bot duvarı')
   })
 })
 
-describe('FiyatDurumuNotu', () => {
-  it('hedef rozeti "fiyat eski" dediyse eski notu tekrarlanmaz, başka neden kalır', () => {
-    const { rerender } = render(<FiyatDurumuNotu urun={ESKI} eskiSoylendi />)
+describe('FiyatDurumuNotu — sunucu metni aynen (bulgu 6)', () => {
+  it('ürün "fiyat eski" dese de izleme alanı null ise not yok; alan neyse o', () => {
+    // Arayüz ürünün fiyat_durumu_metni'ne bakmaz, kendisi bastırmaz.
+    sar(<IzlemeKarti izleme={izleme(ESKI, { fiyat_durumu_gosterim: null })} />)
     expect(screen.queryByTestId('fiyat-durumu')).toBeNull()
-    rerender(
-      <FiyatDurumuNotu
-        urun={{ fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok' }}
-        eskiSoylendi
-      />,
-    )
-    expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
+  })
+
+  it('metni olduğu gibi yazar', () => {
+    render(<FiyatDurumuNotu metin="sunucunun metni" />)
+    expect(screen.getByTestId('fiyat-durumu').textContent).toBe('sunucunun metni')
+  })
+
+  it('metin null iken hiçbir şey çizmez', () => {
+    const { container } = render(<FiyatDurumuNotu metin={null} />)
+    expect(container.textContent).toBe('')
   })
 })
 
@@ -151,13 +158,25 @@ describe('Fırsatlar — fiyat yaşı ve durumu', () => {
   it('fırsat satırı da sunucunun yaş ve durum metnini gösterir', async () => {
     const stoksuz = izleme({
       ...BAYAT, sinyal: 'dip', fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok',
-    })
+    }, { fiyat_durumu_gosterim: 'stokta yok' })
     vi.spyOn(api, 'firsatlar').mockResolvedValue([stoksuz])
     vi.spyOn(api, 'izlemeler').mockResolvedValue([stoksuz])
     vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
     sar(<Firsatlar />)
     expect(await screen.findByText('102 gün önceki fiyat')).toBeTruthy()
     expect(screen.getByTestId('fiyat-durumu').textContent).toBe('stokta yok')
+  })
+
+  it('fırsat satırı ürün metnine değil izleme alanına bakar (bulgu 6)', async () => {
+    const i = izleme({
+      sinyal: 'dip', fiyat_durumu: 'stokta_yok', fiyat_durumu_metni: 'stokta yok',
+    }, { fiyat_durumu_gosterim: null })
+    vi.spyOn(api, 'firsatlar').mockResolvedValue([i])
+    vi.spyOn(api, 'izlemeler').mockResolvedValue([i])
+    vi.spyOn(api, 'kivilcimlar').mockResolvedValue({})
+    sar(<Firsatlar />)
+    expect(await screen.findByText('Kulaklık')).toBeTruthy()
+    expect(screen.queryByTestId('fiyat-durumu')).toBeNull()
   })
 
   it('fiyat kullanılabilir ve bugün okunmuşsa ek metin yok', async () => {

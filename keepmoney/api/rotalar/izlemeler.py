@@ -89,6 +89,7 @@ def detay(izleme_id: semalar.Kimlik, k: Kullanici, db: DB):
         # F5 — aynı tuzak (A7): unutulursa ek maliyet görünmez.
         "ek_maliyet": w.ek_maliyet,
         "etkin_fiyat": svc.etkin_fiyat(w),
+        "fiyat_durumu_gosterim": svc.fiyat_durumu_gosterim(w, hedef_durumu),
     }
 
 

@@ -266,9 +266,9 @@ class UrunOzet(BaseModel):
     # B1 — fiyatın GERÇEK yaşı. `son_kontrol` fiyat okunmasa da yenilenir;
     # `fiyat_ts` fiyatlı son okumanın zamanıdır (sütun değil, servis
     # türetir: bkz. servisler/urun.py::fiyat_yasini_isle). `fiyat_bayat_gun`
-    # "N gün önceki fiyat" metnindeki N — T2'den beri fiyatın okunduğu
-    # Türkiye gününe göre: bugün okunduysa None, dün okunduysa 1 (son
-    # kontrol günü karara girmez). Yüzler kuralı yeniden hesaplamaz.
+    # "N gün önceki fiyat" metnindeki N — fiyatın okunduğu ANDAN bu yana
+    # geçen tam 24 saatlik dilim sayısı: 24 saatten yeniyse None, 24–48 saat
+    # 1 (son kontrol günü karara girmez). Yüzler kuralı yeniden hesaplamaz.
     fiyat_ts: datetime | None = None
     fiyat_bayat_gun: int | None = None
     # T2 — metinler serviste üretilir, yüzler (web, CLI, bot) aynen gösterir.
@@ -403,6 +403,11 @@ class IzlemeYaniti(BaseModel):
     # bununla. VARSAYILANI YOK (F3'ün `hedefte`si gibi): servis doldurmadan
     # doğrulanan yanıt hata versin, sessizce None demesin.
     etkin_fiyat: float | None
+    # Bulgu 6 — izleme düzeyinde GÖSTERİLECEK fiyat durumu metni
+    # (`servisler/izleme.py::fiyat_durumu_gosterim`): hedef satırı zaten
+    # "fiyat eski" diyorsa None, aksi hâlde `urun.fiyat_durumu_metni`. Web,
+    # CLI ve bot bunu aynen yazar. VARSAYILANI YOK (`hedefte` gibi).
+    fiyat_durumu_gosterim: str | None
     urun: UrunOzet = Field(validation_alias=AliasChoices("urun", "product"))
 
 
@@ -497,6 +502,11 @@ class SetYaniti(BaseModel):
     # Hesaplanan alanlar — DB'de yok, API sözleşmesinde var
     toplam: float = 0.0
     eksik_uye: int = 0
+    # Bulgu 4 — set kartı başlığının toplama girmeyen üye özeti
+    # (`servisler/setler.py::disarida_ozeti`, üyelerin `disarida_sebebi`
+    # dökümünden): "1 üyenin fiyatı eski, toplama girmiyor" ya da "3 üye
+    # toplama girmiyor: 1 fiyat yok, 2 fiyat eski"; eksik yoksa None.
+    disarida_ozeti: str | None = None
     hedefte: bool = False
     uye_sayisi: int = 0
     # ÜYELER DE DÖNER: set kartı yalnızca "3 ürün" yazıyordu, içinde ne

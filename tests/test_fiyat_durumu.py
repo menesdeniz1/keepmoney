@@ -1,8 +1,9 @@
 """T2 — fiyat durumu ve gerçek yaş her yüzde.
 
 Kural ve metin TEK yerde (`servisler/urun.py`):
-  • `fiyat_bayat_gun` — "N gün önceki fiyat"taki N, fiyatın OKUNDUĞU Türkiye
-    gününe göre (son kontrol günü karara girmez); metni `fiyat_yasi_metni`.
+  • `fiyat_bayat_gun` — "N gün önceki fiyat"taki N, fiyatın OKUNDUĞU andan
+    bu yana geçen tam 24 saatlik dilim sayısı (son kontrol günü karara
+    girmez; bulgu 5); metni `fiyat_yasi_metni`.
   • `fiyat_durumu` — fiyat yok ya da kullanılamıyorsa NEDENİN kodu; metni
     `fiyat_durumu_metni` (`FIYAT_DURUMU_METNI`).
 Web (API), CLI ve bot aynı metni servisten gösterir; burada üçü aynı veriyle
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import json
 import typing
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -74,14 +75,56 @@ def _kaynak_durumu_yaz(db, w, durum: str) -> None:
 
 # ─────────────────────────── yaş kuralı ───────────────────────────
 
-def test_fiyat_bayat_gun_bugun_okunan_yok_dun_okunan_bir():
-    bugun = date(2026, 12, 3)
-    # 09:00 UTC = 12:00 TR: bugün okunan → metin yok.
-    assert urun_svc.fiyat_bayat_gun(datetime(2026, 12, 3, 9, 0), bugun) is None
-    assert urun_svc.fiyat_bayat_gun(datetime(2026, 12, 2, 9, 0), bugun) == 1
-    assert urun_svc.fiyat_bayat_gun(None, bugun) is None
+# Bulgu 5 — N, okunduğu andan bu yana geçen TAM 24 saatlik dilim sayısı.
+# 23:55 TR = 20:55 UTC; bakış anları naive UTC.
+_OKUNDU = datetime(2026, 12, 2, 20, 55)
+
+
+@pytest.mark.parametrize("gecen, beklenen", [
+    (timedelta(minutes=10), None),             # 23:55 okundu, 00:05'te bakıldı
+    (timedelta(hours=23, minutes=59), None),
+    (timedelta(hours=24), 1),                  # tam 24 saat
+    (timedelta(hours=30), 1),                  # worker kapalı, 30 saat
+    (timedelta(hours=47), 1),
+    (timedelta(hours=48), 2),
+])
+def test_fiyat_bayat_gun_tam_24_saatlik_dilim(gecen, beklenen):
+    assert urun_svc.fiyat_bayat_gun(_OKUNDU, _OKUNDU + gecen) == beklenen
+
+
+def test_fiyat_bayat_gun_gece_yarisi_takvim_gunu_saymaz():
+    """23:55 TR'de okunan fiyat 00:05 TR'de (Türkiye günü değişti) taze."""
+    from keepmoney.zaman import tr_gun
+
+    bakis = _OKUNDU + timedelta(minutes=10)
+    assert tr_gun(bakis) != tr_gun(_OKUNDU)
+    assert urun_svc.fiyat_bayat_gun(_OKUNDU, bakis) is None
+
+
+def test_fiyat_bayat_gun_bos_ve_metin():
+    assert urun_svc.fiyat_bayat_gun(None, _OKUNDU) is None
     assert urun_svc.fiyat_yasi_metni(None) is None
     assert urun_svc.fiyat_yasi_metni(1) == "1 gün önceki fiyat"
+
+
+def test_gece_yarisini_gecen_taze_fiyat_islenince_metinsiz(db):
+    """Uçtan uca servis: okumadan 10 dk sonra (Türkiye günü değişmiş olsa
+    da) `fiyat_yasini_isle` yaş metni yazmaz."""
+    w = _izleme(db, "gece", okuma_once=timedelta(minutes=10),
+                simdi=_OKUNDU + timedelta(minutes=10))
+    urun_svc.fiyat_yasini_isle(db, [w.product], _OKUNDU + timedelta(minutes=10))
+    assert w.product.fiyat_bayat_gun is None
+    assert w.product.fiyat_yasi_metni is None
+
+
+def test_worker_kapali_30_saat_once_okunan_bir_gun_once(db):
+    """Son kontrol de fiyatla aynı anda kaldı (worker kapalı): 30 saat → 1."""
+    simdi = utc_simdi()
+    w = _izleme(db, "otuz", okuma_once=timedelta(hours=30), simdi=simdi)
+    w.product.son_kontrol = simdi - timedelta(hours=30)
+    db.commit()
+    urun_svc.fiyat_yasini_isle(db, [w.product], simdi)
+    assert w.product.fiyat_yasi_metni == "1 gün önceki fiyat"
 
 
 def test_dun_okunan_fiyat_son_kontrol_de_dunse_bir_gun_once(db):

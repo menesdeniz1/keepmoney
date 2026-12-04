@@ -6,8 +6,8 @@ import { tarihSaat } from '../yardimcilar/bicim'
  * için kart "dün kontrol edildi" derken aylar önceki fiyatı gösterebiliyordu.
  *
  * KURAL VE METİN SUNUCUDA (`servisler/urun.py::fiyat_yasi_metni`; yaş
- * fiyatın okunduğu güne göre): burada yeniden hesaplanmaz ya da kurulmaz;
- * alan doluysa aynen gösterilir (CLI ve bot aynı cümleyi yazar). Kart,
+ * fiyatın okunduğu andan geçen tam 24 saatlik dilimlerle): burada yeniden
+ * hesaplanmaz ya da kurulmaz; alan doluysa aynen gösterilir (CLI ve bot aynı cümleyi yazar). Kart,
  * tablo, detay sayfası ve karşılaştırma AYNI bileşeni kullanır.
  */
 export default function FiyatYasi({

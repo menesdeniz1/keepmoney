@@ -119,7 +119,7 @@ function FirsatSatiri({
       <div className="shrink-0 text-right">
         <div className="font-mono text-base font-semibold">{tl(urun.guncel_fiyat)}</div>
         <FiyatYasi urun={urun} className="block" />
-        <FiyatDurumuNotu urun={urun} className="block" />
+        <FiyatDurumuNotu metin={izleme.fiyat_durumu_gosterim} className="block" />
         {medyanFarki !== null && (
           <div
             className={`text-xs ${

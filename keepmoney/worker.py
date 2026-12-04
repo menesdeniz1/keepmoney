@@ -174,6 +174,12 @@ class Tarayici(UyariUretici):
         # atamaz, o iletimi taramanın sonunda bir kez yapar. Hatası taramayı
         # düşürmez (`_uyari_sonrasini_cagir`).
         self.uyari_sonrasi: Callable[[], None] | None = None
+        # Y2 — zamanlayıcının nabzı: `tur_calistir` her ürünün ardından
+        # (kiralansın ya da kiralanmasın) çağırır; uzun turda nabız eskimesin
+        # (bkz. `servisler.tarama.nabiz_birak`). YALNIZCA zamanlayıcı atar;
+        # CLI `tara` atamaz, tek seferlik tarama nabız bırakmaz. Hatası
+        # taramayı düşürmez (`_nabzi_at`).
+        self.nabiz: Callable[[], None] | None = None
         # M8 — okunamayan sayfanın HTML'i buraya saklanır (`_sayfayi_sakla`).
         # None = saklama yok (varsayılan; CLI `tara` ayarlardan verir).
         self.sayfa_deposu = sayfa_deposu
@@ -489,7 +495,9 @@ class Tarayici(UyariUretici):
         """`KAYIT_SAKLAMA_GUN`den eski denemeleri ve turları siler. Her
         ürün tarayan turun sonunda: iki indeksli aralık silmesi; kararlı
         durumda her seferinde yalnızca 90 gün önceki birkaç dakikalık dilim.
-        Önce denemeler: kalan denemenin turu silinirse bağ NULL olur."""
+        Önce denemeler: kalan denemenin turu silinirse bağ NULL olur.
+        Zamanlayıcının nabız satırı (Y2) her nabızda `baslangic`ını tazeler;
+        canlı worker'ınkini bu silme yakalamaz (bkz. `tarama.nabiz_birak`)."""
         sinir = utc_simdi() - timedelta(days=KAYIT_SAKLAMA_GUN)
         try:
             self.db.execute(delete(OkumaDenemesi).where(OkumaDenemesi.ts < sinir)
@@ -1146,6 +1154,8 @@ class Tarayici(UyariUretici):
 
         M1 — tur `tarama_turlari`na "tur" tetiğiyle yazılır (ürün taradıysa).
 
+        Y2 — `nabiz` (verildiyse) her ürünün ardından çağrılır.
+
         M5 — uyarı üreten her üründen sonra `uyari_sonrasi` (verildiyse)
         çağrılır: zamanlayıcı bekleyen uyarıları tur bitmeden iletir.
         """
@@ -1169,7 +1179,18 @@ class Tarayici(UyariUretici):
                     log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
                 elif sonuc.uretilen_uyari > onceki_uyari:
                     self._uyari_sonrasini_cagir()
+                self._nabzi_at()
         return sonuc
+
+    def _nabzi_at(self) -> None:
+        """Y2 — zamanlayıcının nabız tetiği (verildiyse). Nabız yazımındaki
+        HİÇBİR hata taramayı durdurmaz: loglanır, tur sürer."""
+        if self.nabiz is None:
+            return
+        try:
+            self.nabiz()
+        except Exception:
+            log.exception("Nabız bırakılamadı; tarama sürüyor")
 
     def _uyari_sonrasini_cagir(self) -> None:
         """M5 — ara iletim tetiği. Yalnızca bu ürün uyarı ürettiyse çağrılır:
