@@ -223,7 +223,7 @@ class IncelemeSonucu:
     dosya: str
     host: str
     kural_var: bool
-    sonuc: str                 # fiyat | stok_yok | engelli | olu | fiyat-yok
+    sonuc: str                 # fiyat | stok_yok | teklif-yok | engelli | olu | fiyat-yok
     fiyat: float | None
     guven: str
     baslik: str | None
@@ -261,6 +261,8 @@ def klasoru_incele(klasor: Path | str) -> list[IncelemeSonucu]:
             sonuc = "olu"
         elif c.stok_yok:
             sonuc = "stok_yok"
+        elif c.teklif_yok:
+            sonuc = "teklif-yok"
         elif c.fiyat is None:
             sonuc = "fiyat-yok"
         else:

@@ -8,3 +8,18 @@ fiyat_secici: ".newPrice ins, .price-now"
 # GERÇEK VAKA: ürün linki genel kategori sayfasına düşünce regex oradan
 # alakasız bir fiyat okuyordu. Kapsamı ürün detayına sabitle.
 metin_alani: "#unf-p-id, .proDetail"
+# Fiyat kutusu boş geldiğinde (ÖLÇÜLDÜ: kaydedilen 2 ürün sayfasında
+# `.newPrice` boş) sayfaya gömülü `window.model.product`tan okunur — YALNIZCA
+# o nesnenin `skuUrl` yolu sayfanın kanonik yoluyla aynıysa (ana ürün
+# kanıtı) ve fiyat dizesi "TL" taşıyorsa. Okunan alan `displayPrice`
+# (ör. "2.765 TL"): sayfanın gösterdiği fiyat. Aynı nesnede bir de "SEPETTE"
+# rozetli sepet fiyatı var (`finalPrice`/`instantDiscountedPrice`, ör.
+# 2.543,80) — o OKUNMAZ; kutuda hangisinin göründüğü kaydedilen sayfadan
+# kanıtlanamadı, `displayPrice` adı gereği seçildi. Güven: "meta"
+# (seçiciden zayıf). Kategori sayfasında eşleşme yok, fiyat okunmaz.
+# Bkz. `ayikla._gomulu_fiyat`.
+gomulu_fiyat:
+  betik_oneki: "window.model"
+  yol: "product"
+  url: "skuUrl"
+  fiyat: "displayPrice"

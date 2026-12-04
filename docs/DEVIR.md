@@ -67,7 +67,7 @@ tek tek geri getirildi (bkz. §5).
 
 | Site | Sonuç | Not |
 |---|---|---|
-| n11.com | **5/5** | Kural dosyası ilk kez gerçek sayfayla doğrulandı |
+| n11.com | **5/5** | Kural dosyası ilk kez gerçek sayfayla doğrulandı (Aralık 2026: fiyat kutusu boş gelen 2 kayıtlı sayfa gömülü `window.model`den okunuyor — §4.3) |
 | idefix.com | **2/2** | Kural dosyası yok, varsayılan zincir |
 | gamer.gen.tr | **1/1** | Kural dosyası YOK — varsayılan zincir json-ld'den okudu |
 | trendyol.com | **1/1** | `render: true`, playwright ile 9,2 sn |
@@ -211,6 +211,15 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   kalıpları testle denetleniyor). `hata_html/`'deki 71 sayfa ağsız
 >   ölçüldü; sonuçlar §4.3–4.4'te. Okuma: 20/71 — engelli 12 · fiyat-yok 31
 >   · ölü 4 · stokta yok 4.
+> - **V5 devamı — `v5b-engel-teklif-yok` dalı:** HB Akamai duvarı engel
+>   imzası oldu; Amazon "öne çıkan teklif yok" ayrı sebep (`teklif-yok`,
+>   MIMARI K84); n11'in gömülü sayfa verisinden fiyat (kural anahtarı
+>   `gomulu_fiyat`). Aynı 71 sayfa: **okuma 22/71 — engelli 22 · teklif-yok
+>   18 · stokta yok 4 · ölü 4 · fiyat-yok 1** (n11 kategori sayfası).
+> - **Açık (servisler/'e dokunulmadı):** `servisler/saglik.py::BASARILI_SEBEPLER`
+>   `teklif-yok`u içermiyor; `cli durum` sağlık özeti bu denemeleri hata
+>   sayar ve Amazon'un `en_sik_hata`sı `teklif-yok` görünebilir. Tek satırlık
+>   düzeltme: `BASARILI_SEBEPLER`'e `"teklif-yok"` eklemek.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
 >   `okuma_denemeleri`). Sahibinin gerçek veritabanına (`data/keepmoney.sqlite`)
 >   HENÜZ UYGULANMADI. Uygulamadan önce yedek al; `main`'deki tarama göç
@@ -358,14 +367,12 @@ yine de kaldı: yavaş sayfalara karşı doğru bir koruma ve testi var.)
 > eklenmedi (karusel/diğer satıcı fiyatı okumak yasak). Çapraz doğrulama
 > yapılamadı: korpusta fiyatı okunan tek Amazon sayfası yok.
 >
-> **Sınıflama eksiği (öneri, uygulanmadı):** bu sayfalar bugün "fiyat-yok"
-> diye — kırık seçiciyle AYNI etiketle — sınıflanıyor; sahte ama ayırt
-> edilemez bir arıza gibi görünüyorlar. Önerilen: kural dosyasına
-> `teklifsiz_secici: "#buybox-see-all-buying-choices"` benzeri bir anahtar,
-> `Cikarim`'a ayrı bir bayrak (`teklif_yok`), `hata_sayfalari`/`kaynak_dene`
-> de ayrı sonuç (`teklif-yok`); worker'da (`worker.py`, `karar.py` —
-> bu dalda dokunulmadı) stok_yok gibi BAŞARILI okuma sayılması: hata
-> serisi artmaz, KAYNAK_BOZUK gitmez, fiyat yazılmaz. Örnek:
+> **Sınıflama UYGULANDI (MIMARI K84):** kural anahtarı
+> `teklifsiz_secici: "#buybox-see-all-buying-choices"`, `Cikarim.teklif_yok`.
+> Worker bu sayfaları stokta yok yolundan işler (kaynak `STOKTA_YOK`, fiyat
+> yazılmaz, hata serisi sıfırlanır, KAYNAK_BOZUK yok); deneme ve `tara`
+> ürün satırı sebebi `teklif-yok`. `kaynak_dene --incele` 18 sayfayı
+> `teklif-yok` yazar. M8: stokta yok gibi saklanmaz. Örnek:
 > `tests/sayfalar/amazon_teklifsiz.html`.
 
 **YENİ KANIT (37 linklik koşu):** bu imza tek ürüne özgü DEĞİL. Aynı desen
@@ -404,6 +411,15 @@ gösteriyor. Ürünün pratik cevabı zaten var. Bu bir *merak*, blokaj değil.
 > fiyat yok sayılır, ürün "stokta yok" okunur.
 > `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon` için gerçek sayfa
 > hâlâ YOK — dokunulmadı.
+>
+> **n11 (Aralık 2026):** 2 kayıtlı ürün sayfasında `.newPrice` boş, fiyat
+> yalnızca gömülü `window.model.product`ta. Nesnenin `skuUrl` yolu
+> sayfanın kanonik yoluyla aynı (ana ürün kanıtı); fiyat dizesi "TL".
+> Yeni kural anahtarı `gomulu_fiyat` (yalnız n11'de): seçiciler tutmazsa
+> `displayPrice` okunur, güven `meta`. Aynı nesnedeki "SEPETTE" rozetli
+> sepet fiyatı (`finalPrice`, 2.543,80) okunmaz — kutuda hangisinin
+> göründüğü kaydedilen sayfadan kanıtlanamadı. Kategori sayfası
+> ("Soğutucu & Fan") eşleşmez, fiyat okunmaz.
 
 `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon`, `sinerji` — kural
 dosyaları var ama **hiç gerçek linkle sınanmadı**. Seçiciler tracker'dan
@@ -429,8 +445,10 @@ dokunma.
 > `static.hepsiburada.net/security/HBBlockandCaptcha.html` iframe'i.
 > **Bu duvar hiçbir engel imzasına uymuyor ve "fiyat-yok" sınıflanıyor**
 > — yani throttle cezası ve "bot duvarı" teşhisi devreye girmiyor.
-> Öneri (uygulanmadı, `xfail` testi duruyor): `ayikla.ENGEL_YAPISAL`'a
-> `"hbblockandcaptcha"`. Örnek: `tests/sayfalar/hepsiburada_bot_duvari.html`.
+> **Uygulandı:** `ayikla.ENGEL_YAPISAL`'a `"hbblockandcaptcha"`; 10/10
+> sayfa artık `engelli` (host cezası, "bot duvarı" teşhisi). Korpusta başka
+> hiçbir sayfanın sınıfı değişmedi. Örnek:
+> `tests/sayfalar/hepsiburada_bot_duvari.html`.
 
 ---
 

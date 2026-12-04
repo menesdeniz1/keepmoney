@@ -43,3 +43,12 @@ baslik_secici: "#productTitle"
 # parçayı almak yetmiyor, ASIN alınıp tek biçime yeniden yazılıyor.
 kanonik_yol_kalibi: "/(?:dp|gp/product)/([A-Z0-9]{10})"
 kanonik_yol_bicimi: "/dp/\\1"
+
+# Öne çıkan teklif (buybox) OLMAYAN sayfanın kanıtı (V5, MIMARI K84).
+# ÖLÇÜLDÜ: `hata_html/`'deki 31 Amazon sayfasının 18'inde buybox'ta yalnızca
+# bu düğme ("Satın Alma Seçeneklerini Gör") var, fiyat kutuları boş ve ürünün
+# kendi fiyatı HTML'in hiçbir yerinde yok (gömülü JSON'daki fiyatlar
+# sponsorlu reklamlara ait). Fiyat okunamayan sayfada bu düğme varsa sonuç
+# "teklif yok": arıza değil, stokta yok gibi işlenir. Sponsorlu karusel ya da
+# "Diğer satıcılar" fiyatı ürün fiyatı diye OKUNMAZ.
+teklifsiz_secici: "#buybox-see-all-buying-choices"

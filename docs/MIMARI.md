@@ -1662,3 +1662,60 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   okumaları kaynak kimliği olmadan kurduğu için eski davranıştadır
   (DEVIR §4).
 - Testler: `tests/test_v1_cok_kaynakli_gecmis.py`.
+
+## K84 — Öne çıkan teklifi olmayan Amazon sayfası: "teklif yok", stokta yok yolundan
+
+> Numara: K82 son kayıttı; K83 başka bir dala ayrılmış olabileceği için
+> bu kayıt K84 aldı.
+
+**Sorun:**
+
+- `hata_html/`'deki 31 Amazon sayfasının 18'inde ürünün öne çıkan teklifi
+  (buybox) yoktu: buybox'ta yalnızca "Satın Alma Seçeneklerini Gör"
+  (`#buybox-see-all-buying-choices`), fiyat kutuları boş. Ürünün kendi
+  fiyatı HTML'in hiçbir yerinde yok: gömülü JSON'daki fiyatların hepsi
+  sponsorlu reklamlara (başka ASIN) ait, "Diğer satıcılar" bölümü boş.
+  Amazon'un kendi A+ karşılaştırma tablosu bu ürünü "—" ile gösteriyor.
+- Bu sayfalar "fiyat-yok" sınıflanıyordu: kırık seçiciyle AYNI etiket.
+  Worker hata serisini artırıyor, sonunda KAYNAK_BOZUK uyarısı üretiyordu;
+  oysa düzeltilecek bir şey yoktu.
+
+**Karar (yol haritası V5):**
+
+- Kural dosyası anahtarı `teklifsiz_secici` (Amazon:
+  `#buybox-see-all-buying-choices`). `Cikarim.teklif_yok` ancak fiyat
+  okunamadıysa, sayfa engel/ölü/stokta yok değilse ve seçici sayfadaysa
+  True. Fiyat okunan sayfada asla True olmaz: fiyat kazanır.
+- Worker `teklif_yok`'u `stok_yok` ile AYNI yoldan işler: başarılı okuma,
+  kaynak durumu mevcut `STOKTA_YOK`, fiyatsız `stokta_var=False` satırı,
+  hata serisi ve `bozuk_uyarildi` sıfırlanır, host ödüllendirilir, KAYNAK_BOZUK
+  yok. Ayırt eden tek şey SEBEP: M1 deneme kaydında ve `tara` ürün
+  satırında `teklif-yok`; `hata_sayfalari`/`kaynak_dene --incele` de
+  `teklif-yok` yazar. M8 saklamasında `stok_yok` gibi "okunamayan" sayılmaz
+  (sayfa sınıflandı, saklanmaz).
+- Sponsorlu karusel, "Diğer satıcılar" ya da benzer ürün fiyatı ürün
+  fiyatı diye OKUNMAZ.
+
+**Neden:**
+
+- **Ayrı durum kodu açılmadı:** kullanıcı açısından iki durum aynı — ürün
+  o an bu kaynaktan alınabilir bir fiyatla satılmıyor. Yeni bir
+  `Source.durum` değeri şemaya, API'ye, arayüz rozetlerine, bota ve sağlık
+  özetine dokunurdu; davranışta farkı olmayan bir ayrım için bu bedel
+  ağır. Teşhis için gereken ayrım (arıza mı, satıcı yok mu) deneme
+  sebebinde kalır.
+- **Başka satıcı/sponsorlu fiyat okunmuyor:** sponsorlu fiyat BAŞKA bir
+  ürünün fiyatıdır; "Diğer satıcılar" fiyatı buybox fiyatı değildir
+  (ikinci el, yurt dışı, kargo farkı). İkisi de doğru ürünün geçmişine
+  yanlış değer yazar; dip/medyan ve uyarılar ondan kirlenir. Yanlış
+  fiyattansa fiyatsız gün iyidir.
+
+**Sonuç:**
+
+- 31 sayfalık korpusta: 18 `teklif-yok`, 10 `engelli` (captcha), 3
+  `stok_yok`. Hepsi testli (`tests/test_v5b_engel_teklif_n11.py`).
+- `servisler/saglik.py::BASARILI_SEBEPLER` `teklif-yok`u henüz içermiyor:
+  `cli durum` sağlık özeti bu denemeleri hata sayar (DEVIR §4). Bu dal
+  `servisler/`e dokunmadı.
+- Amazon dışındaki sitelerde davranış değişmez: anahtar tanımlı değilse
+  `teklif_yok` hiç True olmaz.
