@@ -116,7 +116,7 @@ export default function SetUyeSecici({
                   type="checkbox"
                   checked={secili.includes(i.id)}
                   onChange={() => degistir(i.id)}
-                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-700"
+                  className="h-4 w-4 rounded-sm border-slate-300 dark:border-slate-700"
                 />
                 <span className="flex-1 truncate">{i.urun.ad}</span>
                 <span className="font-mono text-xs text-slate-500">
