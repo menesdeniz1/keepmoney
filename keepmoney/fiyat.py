@@ -39,6 +39,26 @@ def parse_tl(s) -> float | None:
     return _sayi_coz(temiz)
 
 
+# Tire ailesi: ASCII tire-eksi, Unicode eksi (U+2212), rakam tiresi, en/em
+# tire, küçük ve tam genişlik tire-eksi. Klavyeden, kopyala-yapıştırdan ya da
+# telefonun otomatik düzeltmesinden hangisi gelirse gelsin "eksi" okunur.
+_EKSI_ISARETLERI = "-−‒–—﹣－"
+_EKSI_ONEKI = re.compile(rf"^[^\d]*[{_EKSI_ISARETLERI}]")
+
+
+def eksi_tutar_mi(s: str) -> bool:
+    """KULLANICININ yazdığı tutar eksi işaretli mi? İlk rakamdan önce bir
+    eksi işareti varsa evet: '-500', ' −45.000,50', '₺-500', 'TL -500'.
+    '45000-' ya da '1.299-1.499' hayır (işaret ilk rakamdan sonra).
+
+    Bilerek `parse_tl`'in DIŞINDA: `parse_tl` mağaza sayfasından fiyat
+    ayıklamanın da temelidir ve orada işareti yorumlamaz ('-500 TL' → 500,
+    '1.299-1.499 TL' → 1499). Reddi oraya koymak ayıklama davranışını
+    değiştirirdi. Kullanıcı girdisini okuyan yüz (CLI) tutarı `parse_tl`'e
+    vermeden önce buna sorar."""
+    return bool(_EKSI_ONEKI.match(str(s)))
+
+
 # Sayı grubu. İlk seçenek boşlukla ayrılmış binlikler ('1 299,90', NBSP ve
 # dar boşluk dahil) — eski "rakam dışı her şeyi sil" davranışının
 # kapsadığı ve korunması gereken biçim. İkincisi sıradan grup, üçüncüsü

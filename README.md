@@ -165,7 +165,12 @@ python -m keepmoney.cli setler                     # set / bütçe durumu
 python -m keepmoney.cli karsilastir 1 --json       # setin adayları yan yana, fiyata göre sıralı
 python -m keepmoney.cli set-olustur "Masa" --butce 60000 --izleme 12 13   # set kur, üyeleriyle
 python -m keepmoney.cli set-ekle 1 14              # sete izleme ekle (set-cikar, set-sil de var)
-python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar
+python -m keepmoney.cli set-guncelle 1 --ad "Masa" --butce yok   # set adı/bütçesi ('yok': bütçeyi kaldır)
+python -m keepmoney.cli uyarilar --okunmamis       # son uyarılar (--izleme 12, --tur DIP HEDEF ile süz)
+python -m keepmoney.cli uyari-okundu 41 42         # uyarıları okundu işaretle (--hepsi de var)
+python -m keepmoney.cli sustur 12 7                # 7 gün bu izleme için uyarı üretme ('yok': kaldır)
+python -m keepmoney.cli kaynak-ara 12              # akakçe'de ara, adayları listele (ağa çıkar, yazmaz)
+python -m keepmoney.cli kaynak-ekle 12 <url>       # seçtiğin adayı ürüne ikinci kaynak olarak bağla
 python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara, bekleyen uyarıları Telegram'a ilet
 python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
 python -m keepmoney.cli tara --gunluk --sure 20    # bugün okunmamış ürünleri tara, 20 dk sonra yeni ürüne başlama
