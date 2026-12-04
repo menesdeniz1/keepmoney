@@ -117,15 +117,6 @@ def test_yonlendirme_dongusu_kirilir():
     assert len(oturum.gidilen) <= aglar.MAKS_YONLENDIRME + 1
 
 
-def test_cloudscraper_ayni_korumayi_kullanir():
-    """Koruma iki yerde kopyalanmasın: cloudscraper de aynı döngüden geçmeli.
-    Eskiden orada tek bir `dogrula(url)` vardı, yönlendirme kütüphaneye
-    bırakılıyordu — yani atlatılabilir bir ikinci kapı."""
-    import inspect
-    kaynak = inspect.getsource(HttpCekici._cloudscraper_cek)
-    assert "_yonlendirmeli_cek" in kaynak
-
-
 # ── gövde sınırı ─────────────────────────────────────────────────
 
 def test_dev_govde_kesilir():
@@ -635,12 +626,10 @@ def test_motor_varsa_uyarmaz(monkeypatch):
     assert kayitlar == []
 
 
-# ── Bot duvarında yükselme (gerçek ölçümden) ─────────────────────
-# İki Shopify mağazası 0,7 saniyede "bot koruması" sonucu verdi. O süre tek
-# bir `requests` çağrısıdır — yani cloudscraper ve Playwright HİÇ denenmemiş.
-# Sebebi: bot duvarı HTTP 200 ve dolu gövdeyle geliyor, `Cekim.basarili` onu
-# geçerli sayıyor ve zincir ilk basamakta duruyordu. Yükselme merdiveninin
-# varlık sebebi tam da bu sayfaları aşmaktı.
+# ── Bot duvarında zincir ─────────────────────────────────────────
+# Bot duvarı HTTP 200 ve dolu gövdeyle geliyor; `Cekim.basarili` onu geçerli
+# sayıyordu. Engel imzası denetlenir ve M2/S1'den beri engel görülünce zincir
+# DURUR: bot duvarı aşılmaz, üst katmana tırmanılmaz.
 
 DUVAR = ('<html><head><title>Mağaza</title></head><body>'
          '<script src="https://ct.captcha-delivery.com/c.js"></script>'
@@ -649,7 +638,7 @@ URUN = ('<html><head><title>Ürün</title></head>'
         '<body><span class="product-price">1.234,00 TL</span></body></html>')
 
 
-def _zincirli(monkeypatch, requests_html, pw_html=None, cs_html=None):
+def _zincirli(monkeypatch, requests_html, pw_html=None):
     """Her katmanın ne döndüğü sabitlenmiş bir çekici + çağrı kaydı."""
     from keepmoney.cekici import Cekim
 
@@ -664,18 +653,17 @@ def _zincirli(monkeypatch, requests_html, pw_html=None, cs_html=None):
         return _f
 
     monkeypatch.setattr(c, "_requests", kat("requests", requests_html))
-    monkeypatch.setattr(c, "_cloudscraper_cek", kat("cloudscraper", cs_html))
     monkeypatch.setattr(c, "_playwright", kat("playwright", pw_html))
     return c, cagrilar
 
 
-def test_bot_duvari_gorulunce_yukselinir(monkeypatch):
-    """200 dönen bir bot duvarı 'başarı' sayılmamalı."""
+def test_bot_duvari_gorulunce_zincir_durur(monkeypatch):
+    """200 dönen bir bot duvarı 'başarı' sayılmamalı; M2/S1'den beri üst
+    katmana da tırmanılmaz (bot duvarı aşılmaz)."""
     c, cagrilar = _zincirli(monkeypatch, requests_html=DUVAR, pw_html=URUN)
     sonuc = c.cek("https://magaza.com/urun")
-    assert sonuc.yontem == "playwright"
-    assert "1.234,00" in sonuc.html
-    assert cagrilar == ["requests", "cloudscraper", "playwright"]
+    assert sonuc.yontem == "requests" and sonuc.html == DUVAR
+    assert cagrilar == ["requests"]
 
 
 def test_temiz_sayfada_yukselme_yapilmaz(monkeypatch):
@@ -686,19 +674,18 @@ def test_temiz_sayfada_yukselme_yapilmaz(monkeypatch):
     assert cagrilar == ["requests"]
 
 
-def test_render_kuralinda_playwright_duvara_toslarsa_devam_eder(monkeypatch):
+def test_render_kuralinda_playwright_duvara_toslarsa_durur(monkeypatch):
     c, cagrilar = _zincirli(monkeypatch, requests_html=URUN, pw_html=DUVAR)
     sonuc = c.cek("https://magaza.com/urun", {"render": True})
-    assert sonuc.yontem == "requests"
-    assert cagrilar[0] == "playwright"
+    assert sonuc.yontem == "playwright"
+    assert cagrilar == ["playwright"]
 
 
 def test_hicbir_katman_gecemezse_govdeli_yanit_doner(monkeypatch):
     """Boş `Cekim` döndürmek, 'engellendik' ile 'ağ koptu' farkını silerdi;
     ikisi çok farklı tepkiler gerektiriyor (biri geri çekilme, biri yeniden
     deneme)."""
-    c, _ = _zincirli(monkeypatch, requests_html=DUVAR, pw_html=DUVAR,
-                     cs_html=DUVAR)
+    c, _ = _zincirli(monkeypatch, requests_html=DUVAR, pw_html=DUVAR)
     sonuc = c.cek("https://magaza.com/urun")
     assert sonuc.html == DUVAR             # üst katman 'engelli' diyebilsin
 
@@ -713,7 +700,7 @@ def test_olu_sayfada_bosuna_yukselinmez(monkeypatch):
         cagrilar.append("requests"),
         Cekim(html="<html><title>Sayfa bulunamadı</title></html>",
               http_kodu=404, yontem="requests"))[1])
-    monkeypatch.setattr(c, "_cloudscraper_cek", lambda u: pytest.fail(
+    monkeypatch.setattr(c, "_playwright", lambda u, k: pytest.fail(
         "ölü sayfada yükselme YAPILMAMALI"))
     c.cek("https://magaza.com/yok")
     assert cagrilar == ["requests"]
@@ -733,16 +720,14 @@ def test_hicbiri_temiz_degilse_denenen_katmanlar_bildirilir(monkeypatch):
     monkeypatch.setattr(ck, "_requests",
                         lambda u: c.Cekim(html=duvar, http_kodu=200,
                                           yontem="requests"))
-    monkeypatch.setattr(ck, "_cloudscraper_cek",
-                        lambda u: c.Cekim(html=duvar, http_kodu=200,
-                                          yontem="cloudscraper"))
     monkeypatch.setattr(ck, "_playwright",
                         lambda u, k: c.Cekim(html=duvar, http_kodu=200,
                                              yontem="playwright"))
 
     sonuc = ck.cek("https://magaza.com/urun", {})
     assert sonuc.yontem == "requests"                       # dönen yanıt
-    assert sonuc.denenenler == ("requests", "cloudscraper", "playwright")
+    # M2/S1: engelde zincir durur; liste yine taşınır.
+    assert sonuc.denenenler == ("requests",)
 
 
 def test_temiz_yanitta_zincir_erken_biter(monkeypatch):
@@ -753,8 +738,6 @@ def test_temiz_yanitta_zincir_erken_biter(monkeypatch):
     monkeypatch.setattr(ck, "_requests",
                         lambda u: c.Cekim(html="<html><body>ok</body></html>",
                                           http_kodu=200, yontem="requests"))
-    monkeypatch.setattr(ck, "_cloudscraper_cek",
-                        lambda u: pytest.fail("temiz yanıt varken denenmemeli"))
     monkeypatch.setattr(ck, "_playwright",
                         lambda u, k: pytest.fail("temiz yanıt varken denenmemeli"))
 

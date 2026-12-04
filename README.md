@@ -200,7 +200,7 @@ keepmoney/
   models.py     🗄  şema — küresel ürün / kişisel izleme ayrımı
   db.py            bağlantı (SQLite → Postgres)
   ayikla.py        HTML → fiyat (güven zinciri) + puan + başlık
-  cekici.py        requests → cloudscraper → Playwright (`render: true` kuralında Playwright önce; cloudscraper isteğe bağlı, varsayılan kurulumda yok)
+  cekici.py        requests → Playwright (`render: true` kuralında Playwright önce); engel görülünce zincir durur
   aglar.py         SSRF kapısı — iç ağ adresleri reddedilir, yönlendirmeler tek tek denetlenir
   robots.py        robots.txt kuralları (host başına önbellek)
   siteler.py       site kuralları (siteler/*.yaml — 12 Türk sitesi)

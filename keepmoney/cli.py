@@ -710,7 +710,10 @@ def k_tara(db: Session, a) -> tuple[object, str]:
     silinen: list[dict] = []
     cekici = a.cekici_fabrikasi()
     try:
-        tarayici = Tarayici(db, cekici)
+        # S5 — engelli kaynağın beklemesini YALNIZCA tek `--izleme <id>` aşar;
+        # tur, `--set` ve çoklu istek aşmaz (kural worker'da).
+        tek_izleme = a.set is None and len(a.izleme or []) == 1
+        tarayici = Tarayici(db, cekici, bekleme_asilsin=tek_izleme)
         if not acik_istek:
             sonuc = tarayici.tur_calistir(a.limit)
         else:

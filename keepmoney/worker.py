@@ -14,6 +14,7 @@ Bağımlılıklar DIŞARIDAN verilir (çekici, throttle, saat) — worker gerçe
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -66,6 +67,12 @@ GECMIS_PENCERE_GUN = 91
 # kısa olursa tarama sürerken kira dolar ve ikinci worker aynı ürünü alır.
 KIRA_SURESI_DK = 10
 
+# S5 — açık istekte engel beklemesi aşılsa bile aynı hosta en az bu kadar
+# ara kalır. Ölçü `DomainHealth.son_kontrol`: o hosta yapılan son okuma
+# denemesi (her yol `_sonucu_kaydet`ten geçer). Süreç belleğine dayanmaz:
+# CLI'daki her `tara` yeni bir süreçtir.
+ACIK_ISTEK_HOST_ARASI = timedelta(hours=1)
+
 
 @dataclass
 class TaramaSonucu:
@@ -86,7 +93,8 @@ class Tarayici(UyariUretici):
     def __init__(self, db: Session, cekici: Cekici,
                  throttle: HostThrottle | None = None,
                  robots: RobotsKapisi | None = None,
-                 durdurma: threading.Event | None = None):
+                 durdurma: threading.Event | None = None,
+                 bekleme_asilsin: bool = False):
         self.db = db
         self.cekici = cekici
         self.throttle = throttle or HostThrottle()
@@ -94,6 +102,10 @@ class Tarayici(UyariUretici):
         # Nazik kapanma: zamanlayıcı SIGTERM'de bunu set eder, `tur_calistir`
         # her ürün arasında bakar. Verilmezse tur her zaman sonuna kadar koşar.
         self.durdurma = durdurma
+        # S5 — engelli kaynağın kalıcı beklemesi aşılsın mı? YALNIZCA tek
+        # `tara --izleme <id>` isteği verir (cli.py); tur, set ve çoklu
+        # istek vermez. Aşınca da host başına `ACIK_ISTEK_HOST_ARASI` kalır.
+        self.bekleme_asilsin = bekleme_asilsin
         # `urun_tara` süresince ürün başına bir kez hesaplanan en düşük hedef
         # (bkz. `_en_dusuk_hedef`).
         self._hedef_onbellegi: dict[int, float | None] = {}
@@ -260,6 +272,29 @@ class Tarayici(UyariUretici):
             kayit.son_durum = sonuc.upper()
         kayit.son_kontrol = utc_simdi()
 
+    # ── engel beklemesi (M2) ─────────────────────────────────────
+
+    @staticmethod
+    def _engel_beklemesi_bitisi(kaynak: Source,
+                                simdi: datetime | None = None) -> datetime | None:
+        """Kaynak ENGELLI ve kalıcı beklemesi sürüyorsa bitiş anı; değilse
+        None. Yalnızca `durum == "ENGELLI"` kaynağa uygulanır."""
+        if kaynak.durum != "ENGELLI":
+            return None
+        bitis = karar.engel_beklemesi_bitisi(kaynak.son_kontrol, kaynak.hata_serisi)
+        if bitis is None or bitis <= (simdi or utc_simdi()):
+            return None
+        return bitis
+
+    def _host_araligi_doldu(self, host: str) -> bool:
+        """S5 — hosta son deneme (`DomainHealth.son_kontrol`) en az
+        `ACIK_ISTEK_HOST_ARASI` önce mi? Kayıt yoksa hiç denenmemiştir."""
+        kayit = (self.db.query(DomainHealth)
+                 .filter(DomainHealth.domain == host).one_or_none())
+        if kayit is None or kayit.son_kontrol is None:
+            return True
+        return utc_simdi() - kayit.son_kontrol >= ACIK_ISTEK_HOST_ARASI
+
     # ── tek kaynak okuma ─────────────────────────────────────────
 
     def kaynak_oku(self, kaynak: Source) -> karar.KaynakOkumasi | None:
@@ -276,6 +311,20 @@ class Tarayici(UyariUretici):
         if self.throttle.ertelenmeli_mi(kaynak.host):
             log.info("%s geri çekilmede, bu tur atlandı", kaynak.host)
             return None
+
+        # M2 — engelli kaynağın KALICI beklemesi (bkz. `karar.engel_beklemesi`).
+        # Süreç içi host cezası her `tara` çağrısında sıfırlanıyordu; bu
+        # bekleme veritabanındaki alanlardan hesaplanır. Atlanan tur hata
+        # değildir: kaynağa dokunulmaz (seri artmaz, `son_kontrol` kaymaz).
+        bitis = self._engel_beklemesi_bitisi(kaynak)
+        if bitis is not None:
+            if not (self.bekleme_asilsin and self._host_araligi_doldu(kaynak.host)):
+                log.info("%s engelli, bekleme %s'e kadar: %s",
+                         kaynak.host, bitis.isoformat(timespec="minutes"),
+                         kaynak.url)
+                return None
+            log.info("%s engel beklemesi açık istekle aşıldı: %s",
+                     kaynak.host, kaynak.url)
 
         # Site sahibinin iradesi. Teknik bir zorunluluk değil ama yok saymak
         # IP'nin kalıcı engellenmesine ve savunulabilir bir konumun kaybına
@@ -706,10 +755,21 @@ class Tarayici(UyariUretici):
             sonuc.uretilen_uyari += self._bozuk_kaynak_uyar(urun)
         # Hiçbir kaynak okunamadıysa bayat fiyata göre (3 saat / 24 saat)
         # aralık seçmek sorunu saatlerce gizler: kısa aralıkla yeniden dene.
-        urun.kontrol_araligi_dk = (self._sonraki_aralik(urun, gecmis)
-                                   if yanit_alinan else ARALIK_MIN_DK)
-        urun.sonraki_kontrol = utc_simdi() + timedelta(
-            minutes=urun.kontrol_araligi_dk)
+        # M2 — İSTİSNA: bütün kaynaklar engel beklemesindeyse 30 dakikada bir
+        # denemek anlamsız (kaynak okunmayacak); ürün en erken biten
+        # beklemeye kurulur.
+        simdi = utc_simdi()
+        bitisler = [self._engel_beklemesi_bitisi(k, simdi) for k in urun.sources]
+        if not yanit_alinan and bitisler and all(b is not None for b in bitisler):
+            en_erken = min(bitisler)
+            urun.kontrol_araligi_dk = max(
+                1, math.ceil((en_erken - simdi).total_seconds() / 60))
+            urun.sonraki_kontrol = en_erken
+        else:
+            urun.kontrol_araligi_dk = (self._sonraki_aralik(urun, gecmis)
+                                       if yanit_alinan else ARALIK_MIN_DK)
+            urun.sonraki_kontrol = simdi + timedelta(
+                minutes=urun.kontrol_araligi_dk)
         self.db.commit()
 
     def tur_calistir(self, limit: int = 100) -> TaramaSonucu:

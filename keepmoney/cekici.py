@@ -7,8 +7,12 @@ uçtan uca test edilebiliyor.
 
 ZİNCİR — ucuzdan pahalıya:
     requests       ~1 sn, ihmal edilebilir kaynak      ← siteler'in çoğu
-    cloudscraper   ~2 sn, Cloudflare atlatma denemesi
     Playwright     ~8 sn + ~250 MB RAM                 ← SON ÇARE
+
+ENGELDE DURULUR (M2, karar S1): 403/429 ya da güçlü engel imzası görülünce
+üst katmana tırmanılmaz; bot duvarı aşılmaz, kaynak engelli sayılır. Üst
+katmana yalnızca sayfa işe yaramadığında AMA engel görülmediğinde geçilir
+(gövde yok/ağ hatası ya da zayıf iz + fiyat yok: JS gerekebilir).
 
 Playwright oranı bu ürünün maliyetini belirleyen tek sayıdır. Bir siteyi
 `render: true` yapmadan önce gerçekten gerekli mi diye bak — varsayılan
@@ -36,7 +40,7 @@ from .ayarlar import ayarlar
 from .gunluk import log as _log
 
 log = _log("keepmoney.cekici")
-from .ayikla import engel_mi
+from .ayikla import engel_mi, guclu_engel_mi
 
 VARSAYILAN_ZAMAN_ASIMI = 25
 
@@ -83,7 +87,7 @@ class Cekim:
     html: str | None = None
     http_kodu: int | None = None
     hata: str | None = None
-    yontem: str = "yok"          # requests | cloudscraper | playwright
+    yontem: str = "yok"          # requests | playwright
     # Zincirde DENENEN tüm katmanlar. `yontem` yalnızca döndürülen yanıtın
     # katmanını söylüyor; hiçbiri temiz değilken gövdesi olan İLK deneme
     # dönüyor, yani `yontem="requests"` görünüyor. Bu, "tarayıcı hiç
@@ -135,13 +139,10 @@ def _kullanilabilir(cekim: Cekim, kural: dict | None = None) -> bool:
 
     `basarili` yalnızca "gövde var ve kod 403/429 değil" demektir. BOT KORUMA
     SAYFALARI HTTP 200 ve dolu bir gövdeyle geliyor; yani `basarili` onları
-    geçerli sayıyor ve zincir ilk basamakta duruyordu. Yükselme merdiveninin
-    (cloudscraper → Playwright) VARLIK SEBEBİ tam da bu sayfaları aşmaktı —
-    ve hiç devreye girmiyordu.
-
-    Gerçek ölçümde görüldü: iki Shopify mağazası 0,7 saniyede "bot koruması"
-    sonucu verdi. O süre tek bir `requests` çağrısıdır; Playwright denenmiş
-    olsaydı saniyeler sürerdi. Yani hiç denenmemişti.
+    geçerli sayıyor ve "temiz sayfa" diye kabul ediliyordu. Engel imzası bu
+    yüzden burada da denetlenir. Engel görülünce zincir DURUR (bkz.
+    `_engel_goruldu`, M2/S1); burada "kullanılamaz" denip engel görülmeyen
+    yanıt (zayıf iz + fiyat yok) bir üst katmana geçer.
 
     MALİYET: engel tespiti sayfayı ayrıştırıyor. `engel_mi` önce ucuz yapısal
     imzalara bakıyor, ayrıştırma yalnızca onlar tutmazsa oluyor. Temiz bir
@@ -157,6 +158,24 @@ def _kullanilabilir(cekim: Cekim, kural: dict | None = None) -> bool:
     if not cekim.basarili:
         return False
     return not engel_mi(cekim.html or "", site_cfg=kural or None)
+
+
+def _engel_goruldu(cekim: Cekim) -> bool:
+    """Zincir burada DURMALI mı (M2, karar S1)?
+
+    403/429 ya da GÜÇLÜ engel imzası (yapısal imza, Cloudflare meydan
+    okuması, başlık/gövde engel metni; bkz. `guclu_engel_mi`). Bot duvarı
+    aşılmaz: üst katmana tırmanmak aynı siteye istek sayısını katlıyor ve
+    bir duvarı aşmaya çalışmak demek.
+
+    ZAYIF iz (gömülü reCAPTCHA) burada SAYILMAZ: `engel_mi` onu yalnızca
+    fiyat çıkarılamadığında engel sayıyor, yani bu "sayfa geldi ama fiyat
+    yok, JS gerekebilir" durumudur ve Playwright'a geçiş korunur. Playwright
+    da fiyatı okuyamazsa dönen gövde worker'da yine engelli sayılır.
+    """
+    if cekim.engellendi:
+        return True
+    return bool(cekim.html) and guclu_engel_mi(cekim.html)
 
 
 def _basliklar(url: str) -> dict:
@@ -192,8 +211,8 @@ def yonlendirmeleri_izle(getir, url: str, basliklar, zaman_asimi: float):
 
     `allow_redirects=True` bırakılsaydı halka açık bir URL 302 ile
     169.254.169.254'e sapıp SSRF kontrolünü tamamen atlatabilirdi: yalnızca
-    ilk adres doğrulanmış olurdu. Bu döngü `requests`, `cloudscraper` VE
-    robots.txt indirmesi tarafından PAYLAŞILIR — korumanın ayrı kopyaları
+    ilk adres doğrulanmış olurdu. Bu döngü `requests` VE robots.txt
+    indirmesi tarafından PAYLAŞILIR — korumanın ayrı kopyaları
     olsaydı biri kaçınılmaz olarak geride kalırdı (nitekim kalmıştı: robots
     yönlendirmeleri doğrulamasız izliyordu).
 
@@ -422,12 +441,11 @@ class _WebSocketSuzgeci:
 
 
 class HttpCekici:
-    """Gerçek çekici. Ağır bağımlılıklar (cloudscraper, playwright) TEMBEL
-    yüklenir — kurulu değillerse zincir sessizce kısalır, çökmez."""
+    """Gerçek çekici. Ağır bağımlılık (playwright) TEMBEL yüklenir — kurulu
+    değilse zincir sessizce kısalır, çökmez."""
 
     def __init__(self, zaman_asimi: int = VARSAYILAN_ZAMAN_ASIMI):
         self.zaman_asimi = zaman_asimi
-        self._cloudscraper = None
         self._pw = None
         self._sayfa = None
         self._gezinme = 0
@@ -435,10 +453,15 @@ class HttpCekici:
         self._ws_suzgec = _WebSocketSuzgeci()
 
     def cek(self, url: str, kural: dict | None = None) -> Cekim:
-        """Zinciri sırayla dener, İŞE YARAR ilk yanıtı döndürür.
+        """Zinciri sırayla dener, İŞE YARAR ilk yanıtı döndürür; ENGEL
+        görülünce durur ve o yanıtı döndürür (M2, karar S1).
 
         "İşe yarar" ile "başarılı" farkı kritik (bkz. `_kullanilabilir`):
         bot koruma sayfaları HTTP 200 ve dolu gövdeyle geliyor.
+
+        Sıra: `render: true` kuralında Playwright → requests (Playwright
+        çöktüyse ya da boş döndüyse statik sayfa yine denenir — bazen JS
+        gerekmiyordur); değilse requests → Playwright.
         """
         denemeler: list[Cekim] = []
 
@@ -447,27 +470,22 @@ class HttpCekici:
         url = siteler.cekim_adresi(url, kural)
 
         if kural.get("render"):
-            c = self._playwright(url, kural)
+            katmanlar = (lambda: self._playwright(url, kural),
+                         lambda: self._requests(url))
+        else:
+            katmanlar = (lambda: self._requests(url),
+                         lambda: self._playwright(url, kural))
+
+        for katman in katmanlar:
+            c = katman()
+            if _engel_goruldu(c):
+                # Bot duvarı aşılmaz: üst katman DENENMEZ. Denenenler listesi
+                # tanı için taşınır (bkz. `denenenler`).
+                tumu = tuple(d.yontem for d in denemeler) + (c.yontem,)
+                return replace(c, denenenler=tumu)
             if _kullanilabilir(c, kural):
                 return c
             denemeler.append(c)
-            # Playwright başarısızsa yine de static dene — bazen JS gerekmiyordur
-
-        c = self._requests(url)
-        if _kullanilabilir(c, kural):
-            return c
-        denemeler.append(c)
-
-        cs = self._cloudscraper_cek(url)
-        if _kullanilabilir(cs, kural):
-            return cs
-        denemeler.append(cs)
-
-        if not kural.get("render"):
-            pw = self._playwright(url, kural)
-            if _kullanilabilir(pw, kural):
-                return pw
-            denemeler.append(pw)
 
         # Hiçbiri temiz değil. Gövdesi OLAN ilk yanıtı döndür: yukarıdaki
         # katman engel/ölü sayfa ayrımını ancak HTML'e bakarak yapabilir.
@@ -489,8 +507,8 @@ class HttpCekici:
     def _yonlendirmeli_cek(self, getir, url: str, yontem: str) -> Cekim:
         """Yönlendirmeleri SSRF denetimiyle izleyip gövdeyi okur.
 
-        Döngünün kendisi `yonlendirmeleri_izle`de; `requests`, `cloudscraper`
-        ve robots.txt indirmesi aynı kopyayı kullanır.
+        Döngünün kendisi `yonlendirmeleri_izle`de; `requests` ve robots.txt
+        indirmesi aynı kopyayı kullanır.
         """
         y = yonlendirmeleri_izle(getir, url, _basliklar, self.zaman_asimi)
         if y is None:
@@ -546,27 +564,6 @@ class HttpCekici:
         """
         ham = sinirli_oku(yanit, MAKS_GOVDE_BAYT, self.zaman_asimi)
         return ham.decode(self._kodlama_sec(yanit, ham), errors="replace")
-
-    def _cloudscraper_cek(self, url: str) -> Cekim:
-        try:
-            import cloudscraper
-        except ImportError:
-            return Cekim(hata="cloudscraper kurulu değil", yontem="cloudscraper")
-        try:
-            if self._cloudscraper is None:
-                self._cloudscraper = cloudscraper.create_scraper(
-                    browser={"browser": "chrome", "platform": "windows",
-                             "desktop": True})
-            # `requests.Session` türevi olduğu için aynı yönlendirme
-            # döngüsünü kullanır. Eskiden burada tek bir `dogrula(url)` vardı
-            # ve gerisi kütüphaneye bırakılıyordu — yani yönlendirmeyle
-            # atlatılabilen açık kapı.
-            return self._yonlendirmeli_cek(
-                self._cloudscraper.get, url, "cloudscraper")
-        except GuvensizHedef as e:
-            return Cekim(hata=f"guvensiz_hedef: {e}", yontem="cloudscraper")
-        except Exception as e:
-            return Cekim(hata=f"{type(e).__name__}: {e}", yontem="cloudscraper")
 
     def _playwright(self, url: str, kural: dict) -> Cekim:
         try:
