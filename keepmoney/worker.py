@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -140,6 +140,12 @@ class Tarayici(UyariUretici):
         self._tur_tetik: str | None = None
         self._tur_baslangic: datetime | None = None
         self._tur_id: int | None = None
+        # M5 — ara iletim tetiği: `tur_calistir` uyarı üreten her ürünün
+        # taraması (kirası bırakılıp commit edildikten) sonra çağırır.
+        # Zamanlayıcı atar (iletimi olay döngüsünde koşturup bekler); CLI
+        # atamaz, o iletimi taramanın sonunda bir kez yapar. Hatası taramayı
+        # düşürmez (`_uyari_sonrasini_cagir`).
+        self.uyari_sonrasi: Callable[[], None] | None = None
 
     # ── seçim ────────────────────────────────────────────────────
 
@@ -943,6 +949,9 @@ class Tarayici(UyariUretici):
         Kira tarama bitince, hatada da, kaldırılır.
 
         M1 — tur `tarama_turlari`na "tur" tetiğiyle yazılır (ürün taradıysa).
+
+        M5 — uyarı üreten her üründen sonra `uyari_sonrasi` (verildiyse)
+        çağrılır: zamanlayıcı bekleyen uyarıları tur bitmeden iletir.
         """
         sonuc = TaramaSonucu()
         with self.tarama_turu("tur", sonuc):
@@ -958,9 +967,23 @@ class Tarayici(UyariUretici):
                     # sürerken) başka bir süreç ürünü sildi: öğe atlanır.
                     log.info("Ürün tur sırasında silinmiş, atlandı")
                     continue
+                onceki_uyari = sonuc.uretilen_uyari
                 if not self.kirala_ve_tara(urun, sonuc):
                     log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
+                elif sonuc.uretilen_uyari > onceki_uyari:
+                    self._uyari_sonrasini_cagir()
         return sonuc
+
+    def _uyari_sonrasini_cagir(self) -> None:
+        """M5 — ara iletim tetiği. Yalnızca bu ürün uyarı ürettiyse çağrılır:
+        her üründen sonra Telegram'a gitmek, kesintide her ürüne bir zaman
+        aşımı bekletirdi. İletimdeki HİÇBİR hata taramayı durdurmaz."""
+        if self.uyari_sonrasi is None:
+            return
+        try:
+            self.uyari_sonrasi()
+        except Exception:
+            log.exception("Ara uyarı iletimi başarısız; tarama sürüyor")
 
     def kirala_ve_tara(self, urun: Product, sonuc: TaramaSonucu,
                        sira_sarti: bool = True) -> bool:

@@ -47,7 +47,9 @@ gibi bir şey isterse arayüzü açma; komut satırı arayüzünü kullan. Çık
   işaretini kaldırır; yalnızca kullanıcı linki kontrol edip işaretin yanlış
   olduğunu söylediyse çalıştır.
 - `tara` gerçek mağaza sitelerine istek atar ve dakikalar sürebilir; yalnızca
-  istendiğinde ve dar kapsamla (`--izleme` ya da `--set`) çalıştır. Telegram'a göndermez.
+  istendiğinde ve dar kapsamla (`--izleme` ya da `--set`) çalıştır. Sonunda
+  bekleyen uyarıları Telegram'a iletir (sessiz saatte ertelenenler bekler; bot
+  token yoksa atlanır); sonuç çıktıda/JSON'da `telegram` alanında.
 - `.env` gerçek sırlar içerir; açma, içeriğini yazdırma.
 
 ## Geliştirme

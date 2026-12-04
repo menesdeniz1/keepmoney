@@ -499,7 +499,11 @@ def _taranabilir(db, u, url=URL, hedef=60000.0, host="magaza.com"):
 
 
 @pytest.fixture
-def telegram_yasak(monkeypatch):
+def gunduz_gercek_telegram_kapali(monkeypatch):
+    """Saati gündüze sabitler (uyarı gece ertelenmesin) ve gerçek Telegram
+    gönderimini kapatır: `tara` S7'den beri sonunda iletim dener, ama bu
+    testlerde token yok (iletim atlanır). Ortamda token olsa bile gönderici
+    çağrılınca test patlar; hiçbir test gerçek Telegram'a ulaşamaz."""
     from keepmoney import uyari_uretimi
     from keepmoney.zaman import sessiz_saat_mi as gercek
 
@@ -511,12 +515,13 @@ def telegram_yasak(monkeypatch):
         return
 
     def patlat(*a, **k):
-        raise AssertionError("CLI Telegram'a göndermemeli")
+        raise AssertionError("CLI testi gerçek Telegram gönderimine ulaşmamalı "
+                             "(token yokken iletim atlanmalı)")
 
     monkeypatch.setattr(gonderici, "bekleyenleri_gonder", patlat)
 
 
-def test_tara_izleme_ozet_ve_telegram_yok(fabrika, db, capsys, telegram_yasak):
+def test_tara_izleme_ozet_ve_tokensiz_uyari_iletilmez(fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     u = kullanici(db)
     w = _taranabilir(db, u)
     _taranabilir(db, u, url="https://magaza.com/baska", hedef=None)   # taranmamalı
@@ -535,7 +540,7 @@ def test_tara_izleme_ozet_ve_telegram_yok(fabrika, db, capsys, telegram_yasak):
     assert all(not a.telegram_gonderildi for a in db.query(Alert).all())
 
 
-def test_tara_tur_duz_metin(fabrika, db, capsys, telegram_yasak):
+def test_tara_tur_duz_metin(fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     u = kullanici(db)
     _taranabilir(db, u)
     cekici = KapanirSahteCekici({})                     # sayfa yok → başarısız
@@ -567,7 +572,7 @@ def _kirala(db, urun_id, dk=5):
 
 
 def test_tara_izleme_kirali_urunu_atlar_json_ayirt_eder(fabrika, db, capsys,
-                                                         telegram_yasak):
+                                                         gunduz_gercek_telegram_kapali):
     """Ürün başka bir worker'da taranırken CLI aynı ürünü taramaz, çökmez;
     kısmi başarı çıkış kodu 0 ve `kirada` alanıyla bildirilir."""
     u = kullanici(db)
@@ -590,7 +595,7 @@ def test_tara_izleme_kirali_urunu_atlar_json_ayirt_eder(fabrika, db, capsys,
 
 
 def test_tara_izleme_kirali_urun_duz_metinde_anlasilir(fabrika, db, capsys,
-                                                       telegram_yasak):
+                                                       gunduz_gercek_telegram_kapali):
     u = kullanici(db)
     w = _taranabilir(db, u)
     _kirala(db, w.product_id)
@@ -602,7 +607,7 @@ def test_tara_izleme_kirali_urun_duz_metinde_anlasilir(fabrika, db, capsys,
 
 
 def test_tara_izleme_sirasi_gelmemis_urunu_de_tarar_ve_kirayi_birakir(
-        fabrika, db, capsys, telegram_yasak):
+        fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     """İsteğe bağlı tarama sıra şartına bakmaz (eski davranış); kira alınır
     ve tarama bitince bırakılır."""
     from datetime import timedelta
@@ -623,7 +628,7 @@ def test_tara_izleme_sirasi_gelmemis_urunu_de_tarar_ve_kirayi_birakir(
     assert db.get(Product, w.product_id).kira_bitis is None
 
 
-def test_tara_tur_json_kirada_alani_bos(fabrika, db, capsys, telegram_yasak):
+def test_tara_tur_json_kirada_alani_bos(fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     kullanici(db)
     kod, veri = jcalistir(fabrika, capsys, "tara", cekici=KapanirSahteCekici({}))
     assert kod == 0 and veri["kirada"] == []
@@ -1116,7 +1121,7 @@ def _set_kur(db, u, *izlemeler, ad="Masa"):
     return s
 
 
-def test_tara_set_yalnizca_uyelerin_urunlerini_okur(fabrika, db, capsys, telegram_yasak):
+def test_tara_set_yalnizca_uyelerin_urunlerini_okur(fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     u = kullanici(db)
     uye1 = _taranabilir(db, u)
     uye2 = _taranabilir(db, u, url=BASKA, hedef=None)
@@ -1136,7 +1141,7 @@ def test_tara_set_yalnizca_uyelerin_urunlerini_okur(fabrika, db, capsys, telegra
 
 
 def test_tara_set_ve_izleme_birlesimi_urunu_bir_kez_tarar(fabrika, db, capsys,
-                                                          telegram_yasak):
+                                                          gunduz_gercek_telegram_kapali):
     u = kullanici(db)
     uye = _taranabilir(db, u)
     # İkinci ürün BAŞKA mağazada: aynı hosta iki istek gerçek hız sınırlayıcının
@@ -1168,7 +1173,7 @@ def test_tara_set_baskasinin_seti_ya_da_olmayan_set_cikis_1(fabrika, db, capsys)
 
 
 def test_tara_izleme_duraklatilmis_izlemenin_urununu_okur_uyari_uretmez(
-        fabrika, db, capsys, telegram_yasak):
+        fabrika, db, capsys, gunduz_gercek_telegram_kapali):
     """Açık istek seçim süzgecinden geçmez; duraklatma yalnızca uyarıyı keser."""
     u = kullanici(db)
     w = _taranabilir(db, u)                             # hedef 60.000 > fiyat
