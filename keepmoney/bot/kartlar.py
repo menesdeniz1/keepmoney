@@ -149,6 +149,92 @@ def liste_metni(izlemeler: list) -> str:
     return "\n".join(satirlar)
 
 
+# Telegram mesaj metni sınırı (karakter; Telegram UTF-16 birimiyle sayar).
+# Aşan mesaj 400 ile reddedilir — `/liste` hiç yanıt vermezdi.
+TELEGRAM_MESAJ_SINIRI = 4096
+# `/liste` parçalarının üst sınırı: Telegram sınırının altında güvenli pay
+# (sayım farkları, ileride satıra eklenecek kısa ekler).
+LISTE_PARCA_SINIRI = 3800
+
+
+def _u16(metin: str) -> int:
+    """Telegram'ın saydığı uzunluk: UTF-16 kod birimi (emoji 2 sayılır)."""
+    return len(metin.encode("utf-16-le")) // 2
+
+
+def _guvenli_kesim(satir: str, sinir: int) -> int:
+    """Tek satırı bölmek gerekirse kesim noktası (savunma; liste satırı ad
+    kırpıldığı için sınıra yaklaşmaz). Sınırı aşmayan en uzun önek; kesim
+    bir kaçışı (`\\x`) ya da açık bir Markdown v1 varlığını (`*…*`,
+    `_…_`, `` `…` ``, `[…](…)`) ortadan bölüyorsa varlığın başına çekilir."""
+    kes = 0
+    while kes < len(satir) and _u16(satir[:kes + 1]) <= sinir:
+        kes += 1
+    acik: tuple[str, int] | None = None     # (kapanış karakteri, açılış yeri)
+    j = 0
+    while j < kes:
+        c = satir[j]
+        if c == "\\" and acik is None:
+            if j + 1 >= kes:                 # kaçış tam kesimde: bölme
+                return j or kes
+            j += 2
+            continue
+        if acik is None:
+            if c in "*_`":
+                acik = (c, j)
+            elif c == "[":
+                acik = (")", j)
+        elif c == acik[0]:
+            acik = None
+        j += 1
+    if acik is not None and acik[1] > 0:
+        return acik[1]
+    return kes
+
+
+def metni_parcala(metin: str, sinir: int = LISTE_PARCA_SINIRI) -> list[str]:
+    """Metni SATIR SINIRLARINDAN, her biri `sinir`i (UTF-16) aşmayan
+    parçalara böler. Sığan metin tek parça ve AYNEN döner. Satır sınırı
+    Markdown v1 varlığını bölmez (varlıklar satır içinde açılıp kapanır);
+    sınırı tek başına aşan satır `_guvenli_kesim` ile bölünür."""
+    if _u16(metin) <= sinir:
+        return [metin]
+    parcalar: list[str] = []
+    birikim: list[str] = []
+    uzunluk = 0
+    for satir in metin.split("\n"):
+        while _u16(satir) > sinir:
+            kes = _guvenli_kesim(satir, sinir)
+            if birikim:
+                parcalar.append("\n".join(birikim))
+                birikim, uzunluk = [], 0
+            parcalar.append(satir[:kes])
+            satir = satir[kes:]
+        ek = _u16(satir) + (1 if birikim else 0)
+        if birikim and uzunluk + ek > sinir:
+            parcalar.append("\n".join(birikim))
+            birikim, uzunluk, ek = [], 0, _u16(satir)
+        birikim.append(satir)
+        uzunluk += ek
+    if birikim:
+        parcalar.append("\n".join(birikim))
+    # Parça sınırında kalan boş satırlar (başlıktan sonraki boşluk gibi)
+    # tek başına mesaj olmasın; Telegram boş mesajı da reddeder.
+    return [p for p in (p.strip("\n") for p in parcalar) if p.strip()]
+
+
+def liste_parcalari(izlemeler: list,
+                    sinir: int = LISTE_PARCA_SINIRI) -> list[str]:
+    """`/liste` metni, Telegram sınırının altında parçalar hâlinde (bulgu 3).
+
+    Kota yükseltilmiş kurulumda (ör. 45 ürün) tek metin 4096'yı aşıyor,
+    Telegram 400 dönüyor ve `/liste` hiç yanıt vermiyordu. Bölme satır
+    sınırlarından; başlık yalnızca ilk parçada (ilk satır); sığan listede
+    tek parça ve `liste_metni` ile BAYT BAYT aynı. İşleyici parçaları sırayla
+    gönderir."""
+    return metni_parcala(liste_metni(izlemeler), sinir)
+
+
 def _fiyat_notu(w, durum: str, hedef_durumu: str | None) -> str:
     """`/liste` satırının durum kısmına fiyatın yaşı ve fiyat durumu (T2).
 

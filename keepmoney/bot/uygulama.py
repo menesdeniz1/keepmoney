@@ -250,7 +250,10 @@ async def liste(mesaj: Message) -> None:
             await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
             return
         izlemeler = izleme_svc.izlemeler(db, k)
-        await mesaj.answer(kartlar.liste_metni(izlemeler), parse_mode="Markdown")
+        # Bulgu 3 — uzun liste Telegram sınırını (4096) aşmasın: satır
+        # sınırlarından bölünmüş parçalar sırayla gider.
+        for parca in kartlar.liste_parcalari(izlemeler):
+            await mesaj.answer(parca, parse_mode="Markdown")
 
 
 @ozel.message(Command("durum"))
