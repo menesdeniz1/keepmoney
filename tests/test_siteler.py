@@ -155,7 +155,7 @@ def test_oncul_projedeki_tum_siteler_tanimli():
 SECICI_ANAHTARLARI = (
     "fiyat_secici", "metin_alani", "baslik_secici",
     "satici_secici", "saticilar_secici", "saticilar_fiyat_secici",
-    "satista_secici",
+    "satista_secici", "tukendi_secici",
 )
 
 # Kodun GERÇEKTEN okuduğu anahtarlar. Listede olmayan bir anahtar ya yazım

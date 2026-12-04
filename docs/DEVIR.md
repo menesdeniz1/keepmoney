@@ -207,8 +207,12 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   chromium` adımında dört koşuda 10 dakikalık zaman aşımına takılıyordu;
 >   neden koşucunun apt aynasının yavaşlamasıydı. #94'ten beri önce yalnızca
 >   tarayıcı iner, sistem bağımlılıkları ancak tarayıcı açılamazsa kurulur.
-> - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
->   arındırılmış örnek sayfalar (S4) konmadı.
+> - **M8 örnekleri, V4 (sinerji) ve V5 (Amazon) — `v5-kayitli-sayfalar`
+>   dalı:** `tests/sayfalar/` altında 10 küçültülmüş, kişisel veriden
+>   arındırılmış örnek (S4; dosya başına ≤ 4 KB, tavan ve kişisel veri
+>   kalıpları testle denetleniyor). `hata_html/`'deki 71 sayfa ağsız
+>   ölçüldü; sonuçlar §4.3–4.4'te. Okuma: 20/71 — engelli 12 · fiyat-yok 31
+>   · ölü 4 · stokta yok 4.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
 >   `okuma_denemeleri`). Sahibinin gerçek veritabanına (`data/keepmoney.sqlite`)
 >   HENÜZ UYGULANMADI. Uygulamadan önce yedek al; `main`'deki tarama göç
@@ -338,6 +342,34 @@ gerektirmiyor — algılanan kalitedeki en büyük sıçrama orada.
 çalıştı ama eleman hiç gelmedi. **Zamanlama hipotezi çürütüldü.** (Düzeltme
 yine de kaldı: yavaş sayfalara karşı doğru bir koruma ve testi var.)
 
+> **V5 SONUCU (Aralık 2026, `hata_html/`'deki 31 Amazon sayfası, ağsız):**
+> 10 captcha kabuğu (engelli) · 3 gerçek "Şu anda mevcut değil" (stok_yok)
+> · **18 öne çıkan teklifi (buybox) OLMAYAN sayfa** (MSI ×6, Logitech Z407
+> ×6, Keychron ×2, HyperX ×3, Ryzen ×1 — fiyat-yok). 18'inin 18'inde
+> buybox'ta yalnızca `#buybox-see-all-buying-choices` ("Satın Alma
+> Seçeneklerini Gör") var; `#corePrice_desktop` ve `#apex_desktop` boş.
+> **Ürünün kendi fiyatı HTML'in HİÇBİR yerinde yok:** gömülü JSON'daki
+> `priceAmount`/`buyingPrice` değerlerinin hepsi sponsorlu reklam nesnesi
+> (`advertiserIdNS`, başka ASIN), ürünün ASIN'inin geçtiği ~200 yerin
+> hiçbirinde fiyat yok, "Diğer satıcılar" (`#mbc`, `olpLinkWidget`) boş.
+> En güçlü kanıt Amazon'un kendi A+ karşılaştırma tablosu: aynı tabloda
+> buybox'ı olan modeller fiyatla ve "Sepete Ekle" ile, bu ürün ise "—" ve
+> "Satın Alma Seçenekleri" ile duruyor. Yani bu bir seçici ya da zamanlama
+> sorunu değil; **Amazon o an ürüne öne çıkan teklif atamamış.** Okunacak
+> güvenilir bir fiyat olmadığı için kurala/ayıklayıcıya HİÇBİR ŞEY
+> eklenmedi (karusel/diğer satıcı fiyatı okumak yasak). Çapraz doğrulama
+> yapılamadı: korpusta fiyatı okunan tek Amazon sayfası yok.
+>
+> **Sınıflama eksiği (öneri, uygulanmadı):** bu sayfalar bugün "fiyat-yok"
+> diye — kırık seçiciyle AYNI etiketle — sınıflanıyor; sahte ama ayırt
+> edilemez bir arıza gibi görünüyorlar. Önerilen: kural dosyasına
+> `teklifsiz_secici: "#buybox-see-all-buying-choices"` benzeri bir anahtar,
+> `Cikarim`'a ayrı bir bayrak (`teklif_yok`), `hata_sayfalari`/`kaynak_dene`
+> de ayrı sonuç (`teklif-yok`); worker'da (`worker.py`, `karar.py` —
+> bu dalda dokunulmadı) stok_yok gibi BAŞARILI okuma sayılması: hata
+> serisi artmaz, KAYNAK_BOZUK gitmez, fiyat yazılmaz. Örnek:
+> `tests/sayfalar/amazon_teklifsiz.html`.
+
 **YENİ KANIT (37 linklik koşu):** bu imza tek ürüne özgü DEĞİL. Aynı desen
 üç üründe birden görüldü — MSI monitör (`B0BSLHZKB6`), Keychron klavye
 (`B0F7RD9D4V`) ve Ryzen 7800X3D (`B0CJML6LQZ`): `#centerCol` var ama içinde
@@ -358,6 +390,23 @@ gösteriyor. Ürünün pratik cevabı zaten var. Bu bir *merak*, blokaj değil.
 
 ### 4.3 Hiç gerçek sayfayla denenmemiş siteler
 
+> **V4 — sinerji SINANDI (Aralık 2026, 3 gerçek sayfa, bot duvarı değil):**
+> eski `.product-price` seçicisi üç sayfanın hiçbirinde yoktu; fiyatlar
+> genel `span.price` ve meta etiketinden tesadüfen geliyordu. JSON-LD
+> (`{...};` — sonda `;`) ayrıştırılamıyordu. Sonuç: **tükenmiş üründe
+> sayfanın 1,00 TL yer tutucu meta fiyatı ürün fiyatı diye okunuyordu.**
+> Düzeltme: `ayikla._ld_bloklari` baştaki geçerli JSON değerlerini alır
+> (`_ld_ardisik_degerler`), kural `fiyat_secici: ".priceWrapper span.price"`.
+> Şimdi: 2 stoktaki ürün JSON-LD'den görünen fiyatla aynı (35.132,72 ·
+> 699,00), tükenmiş ürün `stok_yok` (fiyat yazılmaz), başlıklar doğru.
+> 1,00 TL koruması JSON-LD'ye bağlı kalmasın diye yeni kural anahtarı
+> `tukendi_secici` (`satista_secici`nin tersi): sinerji'de
+> `.productActions .stockAlert` ("Stoğa Gelince Haber Ver") — gerçek
+> sayfalarda tükenmiş üründe 1/1 var, stoktakilerde 0/2. Bulunursa sayfadaki
+> fiyat yok sayılır, ürün "stokta yok" okunur.
+> `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon` için gerçek sayfa
+> hâlâ YOK — dokunulmadı.
+
 `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon`, `sinerji` — kural
 dosyaları var ama **hiç gerçek linkle sınanmadı**. Seçiciler tracker'dan
 geldi veya tahmin. `cimri_com.yaml` bu durumu açıkça yazıyor ve bir test
@@ -375,6 +424,15 @@ bölünmeyi kullanıcının gerçek link listesi göstermişti.
 **Yanlış yazılan bir kural iki AYRI ürünü birleştirir — bölmekten beter,
 çünkü yanlış ürünün fiyatı doğru ürünün geçmişine yazılır.** Kanıt gelmeden
 dokunma.
+
+> **Aralık 2026 (V5):** hâlâ kanıt yok, dokunulmadı. `hata_html/`'deki 10
+> Hepsiburada sayfasının 10'u da 1,8 KB'lık **Akamai bot duvarı**:
+> başlık "Hepsiburada | Güvenlik", gövdede tek bir
+> `static.hepsiburada.net/security/HBBlockandCaptcha.html` iframe'i.
+> **Bu duvar hiçbir engel imzasına uymuyor ve "fiyat-yok" sınıflanıyor**
+> — yani throttle cezası ve "bot duvarı" teşhisi devreye girmiyor.
+> Öneri (uygulanmadı, `xfail` testi duruyor): `ayikla.ENGEL_YAPISAL`'a
+> `"hbblockandcaptcha"`. Örnek: `tests/sayfalar/hepsiburada_bot_duvari.html`.
 
 ---
 

@@ -1,4 +1,20 @@
 domain: "sinerji.gen.tr"
 satici: "Sinerji"
 render: false
-fiyat_secici: ".product-price"
+# V4 — 3 gerçek sayfayla SINANDI (Aralık 2026, `hata_html/`; küçültülmüş
+# örnekler `tests/sayfalar/sinerji_*`). Fiyat önce JSON-LD'den okunur
+# (Product + offers, `availability` dahil); bloğun sonundaki `;` yüzünden
+# ayrıştırılamıyordu, artık okunuyor (bkz. `ayikla._ld_ardisik_degerler`).
+#
+# Eski seçici `.product-price` üç sayfanın HİÇBİRİNDE yoktu; fiyatlar genel
+# `span.price` ve meta etiketinden tesadüfen geliyordu. Gerçek fiyat kutusu
+# `.priceWrapper > span.price` ("₺ 35.132,72"). Tükenmiş üründe bu kutu
+# hiç çizilmiyor, `product:price:amount` meta etiketi 1.00 yer tutucusu
+# taşıyor — o değer fiyat değildir; JSON-LD `OutOfStock` beyanı ürünü
+# "stokta yok" yapar ve fiyat yazılmaz.
+fiyat_secici: ".priceWrapper span.price"
+# JSON-LD'den BAĞIMSIZ tükenme kanıtı: "Stoğa Gelince Haber Ver" düğmesi
+# (`.productActions .stockAlert`). Gerçek sayfalarda yalnızca tükenmiş üründe
+# var (1/1); stoktaki iki üründe yerinde "İndirim Alarmı" duruyor, `.stockAlert`
+# hiç yok (0/2). JSON-LD bozulsa da 1,00 TL yer tutucusu yazılmaz.
+tukendi_secici: ".productActions .stockAlert"
