@@ -632,9 +632,9 @@ ayarı; sahibi açar.
 
 | # | İş | Tetikleyici | Emek |
 |---|---|---|---|
-| V1 | Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
+| V1 | **Bitti (MIMARI K82).** Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
 | V2 | **Bitti (#95, MIMARI K80).** S3 kararına göre seyrek veri uyarı politikası. SAHTE_INDIRIM'e DIP'teki fren ve gün şartı da eklenir | S3 cevaplanınca | K |
-| V3 | F7 eşiklerini ölçmek (2 okuma, %50 ortak belirteç) | M8'den sonra; bugün 70 sayfa var | K |
+| V3 | **Ölçüldü, eşik değişmedi ([`F7_OLCUMU.md`](F7_OLCUMU.md), `betikler/f7_olc.py`).** %50 ortak belirteç 71 sayfada pay içinde: aynı ürün ≥ 0,62, farklı ürün ≤ 0,46. Renk varyantı (üst küme başlık) hiçbir eşikte yanmıyor; karar sahibinde. "2 okuma" eşikleri ölçülemedi: sayfalarda başlık/yöntem dalgalanması yok, okuma geçmişi tutulmuyor | M8'den sonra; bugün 70 sayfa var | K |
 | V4 | Hiç sınanmamış site kuralları (eski F8). **sinerji sınandı ve düzeltildi** (3 gerçek sayfa; seçici hiç tutmuyordu, tükenmiş üründe 1,00 TL yer tutucu okunuyordu — DEVIR §4.3). incehesap, itopya, mediamarkt, cimri, tebilon: gerçek sayfa yok, bekliyor | O siteden ilk gerçek link eklendiğinde | K |
 | V5 | Amazon'da fiyatın HTML'de olmadığı sayfalar; Trendyol/HB kanonik URL kuralı (DEVIR §4.3–4.4). **Amazon ölçüldü:** 18 sayfada öne çıkan teklif (buybox) yok, ürünün kendi fiyatı HTML'in hiçbir yerinde yok → hiçbir şey eklenmedi; ayrı sınıflama (`teklif-yok`) önerildi, uygulanmadı. **Trendyol/HB kanonik:** kanıt yok, dokunulmadı; HB sayfalarının 10/10'u engel sayılmayan Akamai duvarı (öneri DEVIR §4.4) | M8'den sonra; `hata_html/`'de 31 Amazon sayfası hazır | K–O |
 | V6 | Tur içinde mağazaları serpiştirmek (eski M6). Kazanç yalnızca simülasyonla tahmin edildi (~12 → ~7 dk, varsayılan host dağılımı). Tarama ürün başına kira, okuma ve commit birimi olduğu için yeniden yapılanma ister | M1 verisi tur süresinin darboğaz olduğunu gösterirse | O |

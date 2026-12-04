@@ -1589,3 +1589,76 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   sonraki her güncelleme ikisini de tazeler ve okuma en yenisini alır.
 - Uzun bir turun ortasında eklenen ürün ancak o tur bitince alınır;
   "birkaç dakika" sözü o durumda kısa kalabilir (açık, DEVIR §4).
+
+---
+
+## K82 — Çok kaynaklı geçmiş: kaynak başına günlük en düşük, okunmayan kaynak bir gün taşınır
+
+**Sorun:**
+
+- `analiz.gunluk_minimumlar` günün en düşüğünü kaynağa bakmadan alıyordu.
+  A mağazası 1000, B 1200 TL iken bir gün yalnızca B okunabildiyse
+  (engel, hata, sıra gelmedi) ürünün günlük serisi o gün 1200'e çıkıp
+  ertesi gün 1000'e "düşüyordu": olmayan bir hareket. Grafik, dip/medyan/
+  yüzdelik, "son N günün en düşüğü", trend, dip kırılması ve uyarılar bu
+  seriden beslenir. Kırmızı testte A her gün 1000 iken yorum cümlesi
+  "Son 8 günün en düşüğü" diyordu (`en_dusuk_gun` 8, doğrusu 0).
+- `guncel_fiyat` için aynı sorun K-kaydı olmadan worker'da çözülmüştü
+  (`KAYNAK_TAZELIK_SAAT` = 24: bu tur okunamayan ama son başarılı okuması
+  24 saatten yeni ve durumu OK olan kaynağın fiyatı da aday); seri bu
+  kuralı izlemiyordu.
+
+**Karar (yol haritası V1):**
+
+- Kaynak başına günlük en düşük tutulur (`Okuma.source_id`). Ürünün bir
+  günü şunların en düşüğüdür: o gün fiyatı okunan kaynakların günlük en
+  düşüğü ve o gün **hiç satırı olmayan** kaynağın **bir önceki takvim
+  günündeki** en düşüğü.
+- Taşıma **yalnızca bir gün**. İki gün üst üste okunamayan kaynağın fiyatı
+  artık bilinmiyor sayılır; seri o gün gerçekten okunan fiyata geçer.
+- O gün **stokta yok** okunan kaynak taşınmaz: okundu ve alınabilir
+  değildi. Stokta-yok satırları analize `fiyat=None` okuma olarak girer;
+  fiyat hesaplarının hiçbiri onları görmez, yalnızca taşımayı keser.
+- **Engelli / hata veren** kaynak satır bırakmaz; "okunmadı" sayılır, bir
+  gün taşınır.
+- Taşıma **yeni gün yaratmaz**: hiçbir kaynaktan fiyat gelmeyen gün seride
+  yine yoktur. `gun_sayisi`, `kapsam_gun`, `seyrek` ve "N/7 gün" göstergesi
+  okuma günlerine göre kalır.
+- Şema değişmedi: `price_readings.source_id` ve `stokta_var` zaten vardı.
+  Worker'ın sınırlı geçmişi (`_okuma_gecmisi`) pencere dışını artık
+  (gün, kaynak) başına tek satıra indirir; sonuç tam geçmişle yine aynı.
+- Tek kaynaklı üründe (ve `source_id` doldurmayan çağıranlarda: izleme
+  kıvılcımı, set geçmişi) sonuç önceki tanımla aynıdır: taşınacak başka
+  kaynak yok.
+
+**Neden:**
+
+- Bir gün, `KAYNAK_TAZELIK_SAAT`'in (24 saat) gün ölçeğindeki karşılığı:
+  seri, kartta gösterilen `guncel_fiyat`'la aynı tazelik kuralını izler.
+  Daha uzun taşıma, kapanan ya da kalıcı engellenen ucuz mağazanın eski
+  fiyatıyla seriyi günlerce aşağıda tutar ve sahte "dip" üretirdi.
+- Stokta yok, `_taze_onceki_okumalar`'daki `durum != "OK"` dışlamasıyla
+  aynı: o gün o fiyattan alınamıyordu, seri yükseldiyse bu gerçek bir
+  harekettir.
+- Yeni gün yaratmamak değişikliği dar tutar: yalnızca çok kaynaklı ürünün
+  okunan günlerinin değeri değişir, gün sayısına bağlı kapılar (MIN_GUN,
+  UYARI_EN_AZ_GUN, K70 kapsaması) etkilenmez.
+- Taşıma her gün yalnızca kaynağın **kendi** dünkü değerine bakar, taşınmış
+  değere bakmaz; zincirleme taşıma olmaz.
+
+**Sonuç:**
+
+- Çok kaynaklı üründe tek kaynağın bir günlük okunamaması grafiği,
+  sinyalleri ve uyarıları oynatmaz. Seri yalnızca aşağı yönde değişebilir
+  (önceki tanımdan büyük olamaz).
+- Gün içi sıra bilinmez: aynı gün hem fiyatlı hem stokta-yok satırı olan
+  kaynak o gün fiyatlı sayılır ve ertesi gün taşınabilir.
+- Gün ölçeği saatlik kuraldan kaba: dün sabah okunan kaynak bugün akşam
+  `guncel_fiyat`'a (24 saat) aday değilken seride taşınır. Bugünün noktası
+  bu yüzden kart fiyatının altında kalabilir.
+- Mağaza başına çizgiler (`kaynak_serileri`) değişmedi; taşıma yalnızca
+  birleşik seride.
+- `servisler/izleme.py::kivilcimlar` ve `servisler/setler.py::gecmis`
+  okumaları kaynak kimliği olmadan kurduğu için eski davranıştadır
+  (DEVIR §4).
+- Testler: `tests/test_v1_cok_kaynakli_gecmis.py`.
