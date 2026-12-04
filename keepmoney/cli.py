@@ -53,6 +53,7 @@ from .fiyat import ek_dahil_metni, parse_tl, tl
 from .models import Product, Source, User, Watch
 from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
+from .servisler import saglik as saglik_svc
 from .servisler import setler as set_svc
 from .servisler import urun as urun_svc
 from .servisler import uyari as uyari_svc
@@ -719,21 +720,24 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         else:
             # `tur_calistir` ile AYNI yol: kirala → tara → bırak. Sıra şartı
             # yok — kullanıcı ürünü ŞİMDİ taratmak istiyor (--izleme / --set).
+            # M1 — tur kaydının tetiği; ikisi birlikte verilirse "set".
             sonuc = TaramaSonucu()
-            for urun in urunler[:a.limit]:
-                try:
-                    urun_id, urun_ad = urun.id, urun.ad
-                except ObjectDeletedError:
-                    # Satır gitti; kimlik oturumun kimlik eşlemesinden okunur
-                    # (veritabanına gitmez).
-                    kimlik = sa_inspect(urun).identity
-                    urun_id = kimlik[0] if kimlik else None
-                    silinen.append({"urun_id": urun_id,
-                                    "izleme_idler": izleme_idleri.get(urun_id, [])})
-                    continue
-                if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
-                    kirada.append({"urun_id": urun_id, "ad": urun_ad,
-                                   "izleme_idler": izleme_idleri[urun_id]})
+            tetik = "set" if a.set is not None else "izleme"
+            with tarayici.tarama_turu(tetik, sonuc):
+                for urun in urunler[:a.limit]:
+                    try:
+                        urun_id, urun_ad = urun.id, urun.ad
+                    except ObjectDeletedError:
+                        # Satır gitti; kimlik oturumun kimlik eşlemesinden
+                        # okunur (veritabanına gitmez).
+                        kimlik = sa_inspect(urun).identity
+                        urun_id = kimlik[0] if kimlik else None
+                        silinen.append({"urun_id": urun_id,
+                                        "izleme_idler": izleme_idleri.get(urun_id, [])})
+                        continue
+                    if not tarayici.kirala_ve_tara(urun, sonuc, sira_sarti=False):
+                        kirada.append({"urun_id": urun_id, "ad": urun_ad,
+                                       "izleme_idler": izleme_idleri[urun_id]})
     finally:
         kapat = getattr(cekici, "kapat", None)
         if kapat is not None:
@@ -780,6 +784,14 @@ def maskeli_url(url) -> str:
     return make_url(url).render_as_string(hide_password=True)
 
 
+def _saglik_satiri(h: dict) -> str:
+    hata = (f" · en sık hata: {h['en_sik_hata']} ({h['en_sik_hata_sayisi']})"
+            if h["en_sik_hata"] else "")
+    return (f"  {h['host']}: %{round(h['basari_orani'] * 100)} başarı "
+            f"({h['deneme']} deneme) · son başarılı "
+            f"{_zaman(_dt(h['son_basarili_okuma']))}{hata}")
+
+
 def k_durum(db: Session, a) -> tuple[object, str]:
     from .cekici import playwright_var_mi
     from .eposta import gonderim_yapilandirildi
@@ -795,6 +807,11 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         hesap = None
     tazelik = urun_svc.tazelik_ozeti(db, hesap)
     son = tazelik["son_basarili_okuma"]
+    # M1 — kurulum geneli (kaynaklar küresel), `kaynak_durumlari` gibi.
+    saglik = saglik_svc.saglik_ozeti(db)
+    for h in saglik["hostlar"]:
+        h["son_basarili_okuma"] = (h["son_basarili_okuma"].isoformat()
+                                   if h["son_basarili_okuma"] else None)
     goc = _goc_durumu(db)
     son_yedek = son_yedek_tarihi(db.get_bind().url)
     veri = {
@@ -806,6 +823,7 @@ def k_durum(db: Session, a) -> tuple[object, str]:
                     "izleme": db.query(Watch).count()},
         "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
         "son_basarili_okuma": son.isoformat() if son else None,
+        "saglik_ozeti": saglik,
         # B1 — hesabın fiyatı 7 günden eski ürün sayısı; hesap yoksa null.
         "fiyati_eski_urun": tazelik["fiyati_eski_urun"],
         "playwright": playwright_var_mi(),
@@ -826,6 +844,9 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         "Kaynak durumları: " + (", ".join(f"{k}={v}" for k, v in
                                           sorted(veri["kaynak_durumlari"].items())) or "—"),
         f"Son başarılı okuma: {_zaman(son)}",
+        f"Okuma sağlığı ({saglik['pencere_gun']} gün):"
+        + ("" if saglik["hostlar"] else " deneme yok"),
+        *(_saglik_satiri(h) for h in saglik["hostlar"]),
         *([f"Fiyatı {urun_svc.FIYAT_ESKI_GUN} günden eski ürün: {veri['fiyati_eski_urun']}"]
           if veri["fiyati_eski_urun"] is not None else []),
         f"Son yedek: {son_yedek.strftime('%d.%m.%Y') if son_yedek else 'yok'}",

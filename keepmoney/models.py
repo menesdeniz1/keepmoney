@@ -315,6 +315,72 @@ class DomainHealth(Base):
     son_kontrol = Column(DateTime, default=utc_simdi)
 
 
+# M1 — tarama turları ve okuma denemeleri. `DomainHealth` yalnızca toplam
+# sayaç ve SON durumu tutuyor; "hangi mağaza ne zamandır, neden okunmuyor"
+# sorusu için deneme başına satır gerekir. İkisi de KÜRESEL (kullanıcıya ait
+# değil) ve süreli: 90 günden eskisi tur sonunda budanır
+# (`worker.KAYIT_SAKLAMA_GUN`).
+
+class TaramaTuru(Base):
+    """Ürün tarayan her tura bir satır (hiç ürün taramayan tur YAZILMAZ).
+    Sayılar `worker.TaramaSonucu`nun alanlarıdır."""
+    __tablename__ = "tarama_turlari"
+
+    id = Column(Integer, primary_key=True)
+    # tur (zamanlayıcı / CLI `tara`) | izleme (`tara --izleme`) |
+    # set (`tara --set`) | gunluk (M7; henüz yazılmıyor) — `worker.TETIKLER`
+    tetik = Column(String, nullable=False)
+    # İndeksli: budama `baslangic < sınır` ile siliyor.
+    baslangic = Column(DateTime, nullable=False, default=utc_simdi, index=True)
+    # NULL = tur bitmedi (süreç tur ortasında öldü).
+    bitis = Column(DateTime, nullable=True)
+    taranan_urun = Column(Integer, nullable=False, default=0)
+    okunan_kaynak = Column(Integer, nullable=False, default=0)
+    basarisiz_kaynak = Column(Integer, nullable=False, default=0)
+    ertelenen_kaynak = Column(Integer, nullable=False, default=0)
+    fiyat_degisen = Column(Integer, nullable=False, default=0)
+    uretilen_uyari = Column(Integer, nullable=False, default=0)
+    hata_sayisi = Column(Integer, nullable=False, default=0)
+
+
+class OkumaDenemesi(Base):
+    """Bir kaynağa yapılan her okuma denemesine bir satır.
+
+    `sebep`, worker'ın `_sonucu_kaydet`e verdiği sonuç etiketidir (aynı
+    sözlük, `worker.OKUMA_SEBEPLERI`). Host geri çekilmesi ya da engel
+    beklemesi yüzünden HİÇ denenmeyen kaynak satır bırakmaz.
+    """
+    __tablename__ = "okuma_denemeleri"
+
+    id = Column(Integer, primary_key=True)
+    # ON DELETE CASCADE: fiyat okumaları gibi denemeler de kaynağın
+    # parçasıdır, kaynak gidince anlamı kalmaz. Silmeyi veritabanı yapar
+    # (ORM ilişkisi yok): kaynağın binlerce denemesi belleğe çekilmez.
+    source_id = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"),
+                       nullable=False)
+    # ON DELETE SET NULL: tur satırı budanırken sınırı aşan (tur 90 gün
+    # önce başlamış, denemesi sonra yazılmış) deneme silinmesin, bağı kopsun.
+    # İndeksli: tur silinince SET NULL bu sütunu tarıyor. NULL = tur dışı.
+    tur_id = Column(Integer, ForeignKey("tarama_turlari.id", ondelete="SET NULL"),
+                    nullable=True, index=True)
+    # İndeksli: sağlık özeti (`ts >= son 7 gün`) ve budama (`ts < sınır`).
+    ts = Column(DateTime, nullable=False, default=utc_simdi, index=True)
+    # Yanıtı veren çekim katmanı (`Cekim.yontem`: requests | playwright |
+    # yok); robots reddinde istek atılmadığı için NULL.
+    yontem = Column(String, nullable=True)
+    http_kodu = Column(Integer, nullable=True)
+    sebep = Column(String, nullable=False)
+    # Yalnızca ÇEKİM süresi (host beklemesi hariç), milisaniye.
+    sure_ms = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        # "Bu kaynağın son denemeleri": `WHERE source_id=? ORDER BY ts`.
+        # Ayrı `source_id` indeksi yok: bileşiğin en soldaki sütunu kaynak
+        # silinince CASCADE taramasına da yetiyor (bkz. price_readings).
+        Index("ix_okuma_denemeleri_source_ts", "source_id", "ts"),
+    )
+
+
 # ───────────────────────── KİŞİSEL KATMAN ─────────────────────────
 
 # İzleme ↔ set: ÇOKTAN ÇOKA.

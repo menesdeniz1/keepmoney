@@ -16,17 +16,29 @@ from __future__ import annotations
 import logging
 import math
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
+from time import monotonic
 
-from sqlalchemy import case, exists, func, literal_column, update
+from sqlalchemy import case, delete, exists, func, literal_column, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import analiz, ayikla, karar, olcumler, siteler
-from .cekici import Cekici
+from .cekici import Cekici, Cekim
 from .fiyat import ek_maliyetle, tl
-from .models import DomainHealth, PriceReading, Product, Source, Watch, set_uyeleri
+from .models import (
+    DomainHealth,
+    OkumaDenemesi,
+    PriceReading,
+    Product,
+    Source,
+    TaramaTuru,
+    Watch,
+    set_uyeleri,
+)
 from .robots import RobotsKapisi
 from .throttle import HostThrottle
 from .uyari_uretimi import UyariUretici
@@ -73,6 +85,19 @@ KIRA_SURESI_DK = 10
 # CLI'daki her `tara` yeni bir süreçtir.
 ACIK_ISTEK_HOST_ARASI = timedelta(hours=1)
 
+# ── M1: okuma denemeleri ve tarama turları ───────────────────────
+# Tur satırının tetiği. `gunluk` M7'nin (günlük tarama) değeri; henüz yazan yok.
+TETIKLER = ("tur", "izleme", "set", "gunluk")
+# Deneme satırının `sebep` sözlüğü = `_sonucu_kaydet`e verilen sonuç
+# etiketleri; YALNIZCA "reddedildi" yerine `karar.dogrula`nın sebebi yazılır
+# (fiyat-yok | beklemede | bozuk): "reddedildi" tek başına en olası üretim
+# arızasını (fiyat-yok) teyit beklemesinden ayırmıyor. Domain sağlığı ve
+# Prometheus "reddedildi" görmeye devam eder.
+OKUMA_SEBEPLERI = ("ok", "stok_yok", "beklemede", "fiyat-yok", "bozuk",
+                   "engelli", "robots", "hata", "sunucu-hatasi", "olu")
+# Bu süreden eski denemeler ve turlar tur sonunda budanır.
+KAYIT_SAKLAMA_GUN = 90
+
 
 @dataclass
 class TaramaSonucu:
@@ -109,6 +134,11 @@ class Tarayici(UyariUretici):
         # `urun_tara` süresince ürün başına bir kez hesaplanan en düşük hedef
         # (bkz. `_en_dusuk_hedef`).
         self._hedef_onbellegi: dict[int, float | None] = {}
+        # M1 — açık tur kaydı (bkz. `tarama_turu`). `_tur_tetik` None ise
+        # tur kaydı yok (ör. doğrudan `urun_tara`); denemeler `tur_id` NULL.
+        self._tur_tetik: str | None = None
+        self._tur_baslangic: datetime | None = None
+        self._tur_id: int | None = None
 
     # ── seçim ────────────────────────────────────────────────────
 
@@ -244,14 +274,23 @@ class Tarayici(UyariUretici):
 
     # ── gözlemlenebilirlik ───────────────────────────────────────
 
-    def _sonucu_kaydet(self, host: str, sonuc: str) -> None:
-        """Domain sağlığını DB'ye, sayacı Prometheus'a yazar.
+    def _sonucu_kaydet(self, kaynak: Source, sonuc: str, cekim: Cekim | None = None,
+                       sure_ms: int | None = None, ayrinti: str | None = None) -> None:
+        """Domain sağlığını DB'ye, sayacı Prometheus'a, denemeyi
+        `okuma_denemeleri`ne yazar.
 
         İkisi de gerekli: Prometheus anlık/kısa vadeli uyarı için, DB satırı
         kullanıcıya gösterilen "hangi mağaza sorunlu" paneli için (Prometheus
         tarihçesi bu ürün için tutulmuyor).
+
+        M1 — deneme satırının TEK yazım noktası burası: denenen her kaynağın
+        her sonuç yolu buradan geçiyor (ertelenen ve beklemedeki kaynak
+        geçmiyor; onlar deneme değil). `ayrinti` yalnızca "reddedildi"de
+        verilir ve deneme satırına onun yerine yazılır (bkz. `OKUMA_SEBEPLERI`).
         """
+        host = kaynak.host
         olcumler.kaynak_okuma.labels(domain=host, sonuc=sonuc).inc()
+        self._denemeyi_yaz(kaynak, ayrinti or sonuc, cekim, sure_ms)
 
         kayit = (self.db.query(DomainHealth)
                  .filter(DomainHealth.domain == host).one_or_none())
@@ -271,6 +310,96 @@ class Tarayici(UyariUretici):
             kayit.basarisiz = (kayit.basarisiz or 0) + 1
             kayit.son_durum = sonuc.upper()
         kayit.son_kontrol = utc_simdi()
+
+    def _denemeyi_yaz(self, kaynak: Source, sebep: str, cekim: Cekim | None,
+                      sure_ms: int | None) -> None:
+        """Deneme satırını oturuma ekler; ürünün işlemiyle birlikte commit
+        edilir (fiyat okuması ve domain sağlığı gibi). Flush YOK: satır
+        benzersizlik taşımıyor, `autoflush=False` burada sorun çıkarmaz.
+
+        Gözlem kaydıdır: kurulamazsa tarama sürer (yalnızca log)."""
+        try:
+            self.db.add(OkumaDenemesi(
+                source_id=kaynak.id, tur_id=self._tur_id, ts=utc_simdi(),
+                yontem=cekim.yontem if cekim is not None else None,
+                http_kodu=cekim.http_kodu if cekim is not None else None,
+                sebep=sebep, sure_ms=sure_ms))
+        except Exception:
+            log.exception("Okuma denemesi kaydedilemedi: %s", kaynak.url)
+
+    # ── tarama turu kaydı (M1) ───────────────────────────────────
+
+    @contextmanager
+    def tarama_turu(self, tetik: str, sonuc: TaramaSonucu) -> Iterator[TaramaSonucu]:
+        """Bu blokta taranan ürünler TEK tur sayılır: `tarama_turlari`na bir
+        satır yazılır ve blokta yazılan denemeler ona bağlanır.
+
+        Satır İLK ürün kiralanınca açılır (`kirala_ve_tara`): hiç ürün
+        taramayan tur satır bırakmaz. Blok bitince bitiş ve `sonuc` sayıları
+        yazılır, ardından `KAYIT_SAKLAMA_GUN`den eski kayıtlar budanır.
+        Kayıt yazımı taramayı düşürmez: hatası loglanır, tur sürer.
+        """
+        if tetik not in TETIKLER:
+            raise ValueError(f"bilinmeyen tetik: {tetik}")
+        self._tur_tetik, self._tur_baslangic, self._tur_id = tetik, utc_simdi(), None
+        try:
+            yield sonuc
+        finally:
+            tur_id = self._tur_id
+            self._tur_tetik = self._tur_baslangic = self._tur_id = None
+            if tur_id is not None:
+                self._turu_kapat(tur_id, sonuc)
+                self._eski_kayitlari_buda()
+
+    def _turu_ac(self) -> None:
+        """Tur satırını yazar ve HEMEN commit eder: ürün taraması hatayla
+        geri alınsa da tur satırı kalsın. Yazılamazsa bu tur kaydsız sürer
+        (denemeler `tur_id` NULL ile yazılır)."""
+        try:
+            tur = TaramaTuru(tetik=self._tur_tetik, baslangic=self._tur_baslangic)
+            self.db.add(tur)
+            self.db.flush()
+            tur_id = tur.id
+            self.db.commit()
+            self._tur_id = tur_id
+        except Exception:
+            self.db.rollback()
+            log.exception("Tarama turu kaydı açılamadı")
+            self._tur_tetik = None          # bu turda yeniden denenmez
+
+    def _turu_kapat(self, tur_id: int, sonuc: TaramaSonucu) -> None:
+        try:
+            self.db.execute(
+                update(TaramaTuru).where(TaramaTuru.id == tur_id).values(
+                    bitis=utc_simdi(),
+                    taranan_urun=sonuc.taranan_urun,
+                    okunan_kaynak=sonuc.okunan_kaynak,
+                    basarisiz_kaynak=sonuc.basarisiz_kaynak,
+                    ertelenen_kaynak=sonuc.ertelenen_kaynak,
+                    fiyat_degisen=sonuc.fiyat_degisen,
+                    uretilen_uyari=sonuc.uretilen_uyari,
+                    hata_sayisi=len(sonuc.hatalar))
+                .execution_options(synchronize_session=False))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            log.exception("Tarama turu kaydı kapatılamadı: id=%s", tur_id)
+
+    def _eski_kayitlari_buda(self) -> None:
+        """`KAYIT_SAKLAMA_GUN`den eski denemeleri ve turları siler. Her
+        ürün tarayan turun sonunda: iki indeksli aralık silmesi; kararlı
+        durumda her seferinde yalnızca 90 gün önceki birkaç dakikalık dilim.
+        Önce denemeler: kalan denemenin turu silinirse bağ NULL olur."""
+        sinir = utc_simdi() - timedelta(days=KAYIT_SAKLAMA_GUN)
+        try:
+            self.db.execute(delete(OkumaDenemesi).where(OkumaDenemesi.ts < sinir)
+                            .execution_options(synchronize_session=False))
+            self.db.execute(delete(TaramaTuru).where(TaramaTuru.baslangic < sinir)
+                            .execution_options(synchronize_session=False))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            log.exception("Eski okuma denemeleri budanamadı")
 
     # ── engel beklemesi (M2) ─────────────────────────────────────
 
@@ -336,7 +465,9 @@ class Tarayici(UyariUretici):
             kaynak.durum = "ENGELLI"
             self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "robots")
+            # Sayfaya istek atılmadı ama karar verilmiş bir denemedir (sayaç
+            # artıyor, domain sağlığı sayıyor): deneme satırı yöntemsiz yazılır.
+            self._sonucu_kaydet(kaynak, "robots")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
                                        engelli=True)
 
@@ -350,8 +481,13 @@ class Tarayici(UyariUretici):
         kural = siteler.kural(kaynak.url)
         # Yalnızca ÇEKİM süresi (host bekleme süresi hariç): "bu site ne kadar
         # yavaş yanıtlıyor" sorusunun ölçüsü; throttle beklemesi onu gizlerdi.
+        baslangic = monotonic()
         with olcumler.okuma_suresi.labels(domain=kaynak.host).time():
             cekim = self.cekici.cek(kaynak.url, kural)
+        sure_ms = round((monotonic() - baslangic) * 1000)
+
+        def kaydet(sonuc: str, ayrinti: str | None = None) -> None:
+            self._sonucu_kaydet(kaynak, sonuc, cekim, sure_ms, ayrinti)
 
         if cekim.engellendi:
             ceza = self.throttle.cezalandir(kaynak.host)
@@ -360,7 +496,7 @@ class Tarayici(UyariUretici):
             kaynak.durum = "ENGELLI"
             self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "engelli")
+            kaydet("engelli")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
                                        engelli=True)
 
@@ -377,7 +513,7 @@ class Tarayici(UyariUretici):
             kaynak.durum = "HATA"
             self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, sebep)
+            kaydet(sebep)
             if sunucu_hatasi:
                 log.info("%s sunucu hatası (HTTP %s): %s",
                          kaynak.host, cekim.http_kodu, kaynak.url)
@@ -392,14 +528,14 @@ class Tarayici(UyariUretici):
             kaynak.durum = "ENGELLI"
             self._basarisizlik_say(kaynak)
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "engelli")
+            kaydet("engelli")
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host,
                                        engelli=True)
 
         if c.olu:
             kaynak.durum = "OLU"
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "olu")
+            kaydet("olu")
             log.warning("Ölü kaynak: %s", kaynak.url)
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host, olu=True)
 
@@ -420,7 +556,7 @@ class Tarayici(UyariUretici):
             kaynak.bozuk_uyarildi = False
             kaynak.asiri_supheli_seri = 0
             kaynak.son_kontrol = utc_simdi()
-            self._sonucu_kaydet(kaynak.host, "stok_yok")
+            kaydet("stok_yok")
             log.info("Stokta yok: %s", kaynak.url)
             # F6 — sayfa ayrıştırıldı ama pazar tablosu çıkmadı: saklı "5
             # satıcı · 2.si X" artık bu sayfanın bilgisi değil, boşaltılır.
@@ -522,7 +658,7 @@ class Tarayici(UyariUretici):
                 self._basarisizlik_say(kaynak)
             else:
                 kaynak.durum = "HATA" if sebep == "bozuk" else "BEKLEMEDE"
-            self._sonucu_kaydet(kaynak.host, "reddedildi")
+            kaydet("reddedildi", ayrinti=sebep)
             log.info("%s okuması kullanılmadı (%s): %s",
                      kaynak.host, sebep, tl(c.fiyat))
             okuma.ekstra["reddedildi"] = sebep
@@ -533,7 +669,7 @@ class Tarayici(UyariUretici):
         # Kaynak düzeldi: bir dahaki bozulmada kullanıcı yeniden uyarılabilsin.
         kaynak.bozuk_uyarildi = False
         kaynak.son_fiyat = c.fiyat
-        self._sonucu_kaydet(kaynak.host, "ok")
+        kaydet("ok")
         if c.fiyat is not None:
             self.db.add(PriceReading(source_id=kaynak.id,
                                      product_id=kaynak.product_id,
@@ -784,22 +920,25 @@ class Tarayici(UyariUretici):
         Her ürün taranmadan önce KİRALANIR (`_kirala`); kirası alınamayan
         ürünü başka bir worker tarıyordur ya da az önce taramıştır — atlanır.
         Kira tarama bitince, hatada da, kaldırılır.
+
+        M1 — tur `tarama_turlari`na "tur" tetiğiyle yazılır (ürün taradıysa).
         """
         sonuc = TaramaSonucu()
-        for urun in self.taranacak_urunler(limit):
-            if self.durdurma is not None and self.durdurma.is_set():
-                log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
-                         sonuc.taranan_urun)
-                break
-            try:
-                urun_id = urun.id     # çağrıdan sonra nesne expire olmuş olur
-            except ObjectDeletedError:
-                # Liste seçildikten sonra (önceki ürünlerin taraması sürerken)
-                # başka bir süreç ürünü sildi: öğe atlanır, tur sürer.
-                log.info("Ürün tur sırasında silinmiş, atlandı")
-                continue
-            if not self.kirala_ve_tara(urun, sonuc):
-                log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
+        with self.tarama_turu("tur", sonuc):
+            for urun in self.taranacak_urunler(limit):
+                if self.durdurma is not None and self.durdurma.is_set():
+                    log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
+                             sonuc.taranan_urun)
+                    break
+                try:
+                    urun_id = urun.id     # çağrıdan sonra nesne expire olmuş olur
+                except ObjectDeletedError:
+                    # Liste seçildikten sonra (önceki ürünlerin taraması
+                    # sürerken) başka bir süreç ürünü sildi: öğe atlanır.
+                    log.info("Ürün tur sırasında silinmiş, atlandı")
+                    continue
+                if not self.kirala_ve_tara(urun, sonuc):
+                    log.debug("Ürün başka bir worker'da, atlandı: id=%s", urun_id)
         return sonuc
 
     def kirala_ve_tara(self, urun: Product, sonuc: TaramaSonucu,
@@ -824,6 +963,9 @@ class Tarayici(UyariUretici):
         kira = self._kirala(urun_id, sira_sarti=sira_sarti)
         if kira is None:
             return False
+        # M1 — açık turun satırı ilk kiralanan üründe yazılır (boş tur yok).
+        if self._tur_tetik is not None and self._tur_id is None:
+            self._turu_ac()
         try:
             self.urun_tara(urun, sonuc)
         except Exception as e:
