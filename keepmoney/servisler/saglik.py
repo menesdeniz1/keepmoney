@@ -23,9 +23,10 @@ PENCERE_GUN = 7
 # "Başarılı deneme": sayfa sağlam okundu, site yanıt verdi — worker'ın
 # "yanıt alınan" tanımıyla aynı (`Tarayici._kaynaklari_oku`): fiyat kabul
 # edildi (ok), stokta yok, ya da fiyat okundu ve ikinci okuma teyidi
-# bekleniyor (beklemede). Geri kalan her sebep (`worker.OKUMA_SEBEPLERI`)
-# hatadır.
-BASARILI_SEBEPLER = ("ok", "stok_yok", "beklemede")
+# bekleniyor (beklemede), ya da sayfa sağlam ama öne çıkan teklif yok
+# (teklif-yok, MIMARI K84: worker `stok_yok` gibi başarılı okuma sayar).
+# Geri kalan her sebep (`worker.OKUMA_SEBEPLERI`) hatadır.
+BASARILI_SEBEPLER = ("ok", "stok_yok", "beklemede", "teklif-yok")
 
 
 def saglik_ozeti(db: Session, simdi: datetime | None = None) -> dict:
