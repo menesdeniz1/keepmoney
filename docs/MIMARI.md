@@ -1714,8 +1714,7 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 
 - 31 sayfalık korpusta: 18 `teklif-yok`, 10 `engelli` (captcha), 3
   `stok_yok`. Hepsi testli (`tests/test_v5b_engel_teklif_n11.py`).
-- `servisler/saglik.py::BASARILI_SEBEPLER` `teklif-yok`u henüz içermiyor:
-  `cli durum` sağlık özeti bu denemeleri hata sayar (DEVIR §4). Bu dal
-  `servisler/`e dokunmadı.
+- `servisler/saglik.py::BASARILI_SEBEPLER` `teklif-yok`u içerir: `cli durum`
+  sağlık özeti bu denemeleri başarılı sayar (worker'la aynı tanım).
 - Amazon dışındaki sitelerde davranış değişmez: anahtar tanımlı değilse
   `teklif_yok` hiç True olmaz.

@@ -503,3 +503,17 @@ def test_ayiklayici_cokunce_coktu_satiri_yazilir_ve_basarisiz_sayilir(
     assert (h["host"], h["deneme"], h["basarili"], h["basari_orani"]) == (
         "coken.com", 1, 0, 0.0)
     assert (h["en_sik_hata"], h["son_basarili_okuma"]) == ("coktu", None)
+
+
+def test_saglik_ozeti_teklif_yok_basarili_sayilir(db_uretim):
+    """K84 — `teklif-yok` (sayfa sağlam, öne çıkan teklif yok) worker'da
+    başarılı okumadır; sağlık özeti de hata saymaz."""
+    db = db_uretim
+    _, (a,), _ = _urun(db, "A", [_k("a.com")])
+    _deneme_yaz(db, a, "teklif-yok", SAAT)
+    _deneme_yaz(db, a, "fiyat-yok", GUN)
+    db.commit()
+    [h] = saglik_svc.saglik_ozeti(db)["hostlar"]
+    assert (h["deneme"], h["basarili"]) == (2, 1)
+    assert h["en_sik_hata"] == "fiyat-yok"
+    assert abs(h["son_basarili_okuma"] - (utc_simdi() - SAAT)) < timedelta(minutes=1)

@@ -216,10 +216,8 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   MIMARI K84); n11'in gömülü sayfa verisinden fiyat (kural anahtarı
 >   `gomulu_fiyat`). Aynı 71 sayfa: **okuma 22/71 — engelli 22 · teklif-yok
 >   18 · stokta yok 4 · ölü 4 · fiyat-yok 1** (n11 kategori sayfası).
-> - **Açık (servisler/'e dokunulmadı):** `servisler/saglik.py::BASARILI_SEBEPLER`
->   `teklif-yok`u içermiyor; `cli durum` sağlık özeti bu denemeleri hata
->   sayar ve Amazon'un `en_sik_hata`sı `teklif-yok` görünebilir. Tek satırlık
->   düzeltme: `BASARILI_SEBEPLER`'e `"teklif-yok"` eklemek.
+>   `cli durum` sağlık özeti `teklif-yok` denemesini başarılı sayar
+>   (`servisler/saglik.py::BASARILI_SEBEPLER`).
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
 >   `okuma_denemeleri`). Sahibinin gerçek veritabanına (`data/keepmoney.sqlite`)
 >   HENÜZ UYGULANMADI. Uygulamadan önce yedek al; `main`'deki tarama göç
