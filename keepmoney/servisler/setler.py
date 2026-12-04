@@ -523,20 +523,28 @@ def gecmis(db: Session, kullanici: User, set_id: int) -> list[dict]:
 
     # `izleme.py::kivilcimlar` ile AYNI desen: N üye için N ayrı sorgu
     # açmak yerine TEK JOIN'li sorgu, sonra bellekte gün gün ayrıştırma.
-    sinir = tr_gun_baslangici(tr_gun(utc_simdi() - timedelta(days=GECMIS_GUN)))
-    satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat)
+    #
+    # V1b (MIMARI K82): üyenin günlük fiyatı detay grafiğiyle aynı kuraldan
+    # (kaynak başına günlük en düşük, okunmayan kaynak bir gün taşınır,
+    # stokta yok okunan taşınmaz). Sorgu bir gün önceden başlar: pencerenin
+    # ilk gününün taşıması oradan; o gün çıktıda yok.
+    ilk_gun = tr_gun(utc_simdi() - timedelta(days=GECMIS_GUN))
+    sinir = tr_gun_baslangici(ilk_gun)
+    satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat,
+                         PriceReading.source_id, PriceReading.stokta_var)
                 .join(PriceReading, PriceReading.product_id == Watch.product_id)
                 .filter(Watch.id.in_([w.id for w in uyeler]),
-                        PriceReading.ts >= sinir)
+                        PriceReading.ts >= tr_gun_baslangici(
+                            ilk_gun - timedelta(days=1)))
                 .all())
 
     ham: dict[int, list[analiz.Okuma]] = {}
-    for izleme_id, ts, fiyat in satirlar:
-        if not fiyat:
-            continue
-        ham.setdefault(izleme_id, []).append(analiz.Okuma(ts=ts, fiyat=fiyat))
+    for izleme_id, ts, fiyat, kaynak, stokta in satirlar:
+        o = analiz.okuma_satiri(ts, fiyat, kaynak, stokta)
+        if o is not None:
+            ham.setdefault(izleme_id, []).append(o)
 
-    gunluk = {izleme_id: analiz.gunluk_minimumlar(okumalar)
+    gunluk = {izleme_id: analiz.pencere_gunluk_minimumlari(okumalar, sinir)
              for izleme_id, okumalar in ham.items()}
 
     tum_gunler: set[date] = set()

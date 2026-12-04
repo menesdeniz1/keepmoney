@@ -25,7 +25,7 @@ from ..models import (
     Watch,
     WatchSet,
 )
-from ..zaman import utc_simdi
+from ..zaman import tr_gun, tr_gun_baslangici, utc_simdi
 from . import urun as urun_svc
 from .ortak import (
     alanlari_uygula,
@@ -481,24 +481,34 @@ def kivilcimlar(db: Session, kullanici: User,
     Tarih taşınmaz, yalnızca fiyat dizisi: kıvılcımda eksen yok, yer kaplar.
     Geçmişi olmayan izleme sözlükte HİÇ görünmez (boş dizi değil) — arayüz
     tarafında "veri yok" ile "sıfır günlük geçmiş" ayrımını netleştirir.
+
+    V1b (MIMARI K82): değerler detay grafiğiyle aynı kuraldan — kaynak
+    başına günlük en düşük, o gün okunmayan kaynak bir gün taşınır, stokta
+    yok okunan taşınmaz. Sorgu pencereden BİR TÜRKİYE GÜNÜ önce başlar
+    (ilk günün taşıması); o gün çıktıda yok. Sorgu sayısı aynı (tek JOIN).
     """
     sinir = utc_simdi() - timedelta(days=gun)
+    sorgu_siniri = tr_gun_baslangici(tr_gun(sinir) - timedelta(days=1))
 
-    satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat)
+    satirlar = (db.query(Watch.id, PriceReading.ts, PriceReading.fiyat,
+                         PriceReading.source_id, PriceReading.stokta_var)
                .join(PriceReading, PriceReading.product_id == Watch.product_id)
-               .filter(Watch.user_id == kullanici.id, PriceReading.ts >= sinir)
+               .filter(Watch.user_id == kullanici.id,
+                       PriceReading.ts >= sorgu_siniri)
                .all())
 
     ham: dict[int, list[analiz.Okuma]] = {}
-    for izleme_id, ts, fiyat in satirlar:
-        if not fiyat:                     # `if f` deseni: okumalar()'daki gibi
-            continue
-        ham.setdefault(izleme_id, []).append(analiz.Okuma(ts=ts, fiyat=fiyat))
+    for izleme_id, ts, fiyat, kaynak, stokta in satirlar:
+        o = analiz.okuma_satiri(ts, fiyat, kaynak, stokta)
+        if o is not None:
+            ham.setdefault(izleme_id, []).append(o)
 
-    return {
-        izleme_id: [f for _, f in sorted(analiz.gunluk_minimumlar(okumalar).items())]
-        for izleme_id, okumalar in ham.items()
-    }
+    sonuc = {}
+    for izleme_id, okumalar in ham.items():
+        gunluk = analiz.pencere_gunluk_minimumlari(okumalar, sinir)
+        if gunluk:                        # geçmişi olmayan izleme sözlükte yok
+            sonuc[izleme_id] = [f for _, f in sorted(gunluk.items())]
+    return sonuc
 
 
 def izlemeler(db: Session, kullanici: User,

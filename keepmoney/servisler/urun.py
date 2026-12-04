@@ -405,8 +405,9 @@ def okumalar(db: Session, urun_id: int) -> list[analiz.Okuma]:
                 .filter(PriceReading.product_id == urun_id)
                 .order_by(PriceReading.ts)
                 .all())
-    return [analiz.Okuma(ts=ts, fiyat=f or None, source_id=source_id)
-            for source_id, ts, f, stokta in satirlar if f or not stokta]
+    okumalar_ = (analiz.okuma_satiri(ts, f, source_id, stokta)
+                 for source_id, ts, f, stokta in satirlar)
+    return [o for o in okumalar_ if o is not None]
 
 
 def stok_yok_gunleri(db: Session, urun_id: int) -> dict[int, set[date]]:
