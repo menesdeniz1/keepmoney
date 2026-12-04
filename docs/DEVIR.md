@@ -163,21 +163,32 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > - **Bitti ve `main`'de:** Aşama 1'in tamamı (G1–G8) · Aşama 2: M1, M2, M3,
 >   M4, M5, M7, M8 · Aşama 3: T1, T5 · Aşama 4: Y1, Y3, Y4.
 > - **Bitti, PR'ı açık (birleştirme sahibinin):** T2 (#89), T3 (#90), T4
->   (#91), Y2 (bu belgeyi güncelleyen PR). Dördü zincirdir: T2–T4 aynı
+>   (#91), Y2 (#92), inceleme düzeltmeleri (beşinci PR). Beşi zincirdir: T2–T4 aynı
 >   dosyalara dokunduğu için her dal bir öncekinin üstünden açıldı, tabanları
->   `main`. **Sırayla birleştir:** #89 → #90 → #91 → Y2; her birleştirmeden
+>   `main`. **Sırayla birleştir:** #89 → #90 → #91 → #92 → beşinci; her birleştirmeden
 >   sonra sıradaki PR'ın farkı kendi işine iner. `t2-fiyat-durumu` dalındaki
 >   "YARIM" commit'in üstüne devam edildi (ayrıntı #89'da).
 > - **Başlanmadı:** Aşama 5 (tetikleyiciye bağlıdır).
 > - **T2–T4 ve Y2'den açık kalanlar** (görevlerin istemediği, PR'larda
 >   gerekçesiyle yazılı): arayüzde iki sunucu kuralı kopyası duruyor
 >   (`uyariKurulumu.ts` `YENIDEN_KUR_VARSAYILAN`; `tazelik.ts` / `bicim.ts`
->   içindeki "7 günden eski" metinleri) · set kartındaki "N tanesi henüz
->   okunamadı" sözü eski fiyatlı ve satın alınamayan üyeleri de sayıyor ·
->   `FiyatGrafigi` "ilk taramalar sürüyor" diyor ama tarayıcının çalıştığını
->   bilmiyor. (Y2'nin "tarayıcı çalışıyor" kararı artık zamanlayıcının her
->   tikte bıraktığı nabza dayanıyor; tek seferlik CLI `tara` nabız bırakmaz,
->   ondan sonra söz verilmez.)
+>   içindeki "7 günden eski" metinleri) · `FiyatGrafigi` "ilk taramalar
+>   sürüyor" diyor ama tarayıcının çalıştığını bilmiyor (artık
+>   `tarama.tarayici_durumu` bunu söyleyebilir) · uzun bir turun ortasında
+>   eklenen ürün ancak o tur bitince alınır; "birkaç dakika" sözü o durumda
+>   kısa kalabilir.
+> - **Zincirin kod incelemesi (4 Aralık 2026) ve düzeltmeleri** beşinci PR'da
+>   (`inceleme-duzeltmeleri`, Y2'nin üstünde): bot ekleme onayı durum sorgusu
+>   patlasa da gider · "tarayıcı çalışıyor" kararı zamanlayıcının nabzına
+>   dayanır (boş tur ve tek seferlik CLI `tara` artık yanıltmaz) · `/liste`
+>   Telegram sınırının altında parçalara bölünür · set kartı başlığı servisten
+>   gelir, satırlarla çelişmez · fiyat yaşı takvim gününe değil geçen tam 24
+>   saatlik dilime göre · "gösterilecek fiyat durumu" izleme düzeyinde tek
+>   servis alanı (`fiyat_durumu_gosterim`).
+> - **CI notu:** elle tetiklenen tam CI'da `tarayici-motoru` işi beş koşunun
+>   üçünde `playwright install --with-deps chromium` adımında 10 dakikalık
+>   zaman aşımına takıldı (PR koşularında hiç olmadı). Kod kaynaklı değil;
+>   tekrarlarsa adıma zaman aşımı/yeniden deneme eklemek düşünülebilir.
 > - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
 >   arındırılmış örnek sayfalar (S4) konmadı.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
@@ -196,11 +207,14 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   sayfayı `hata_html/<host>/` altına saklar (M8) · bot "Takipten çıkar" onay
 >   ister, `/liste` id gösterir (Y1) · bot `/durum` toplamı duraklatılmış,
 >   alınmış ve fiyatı eski izlemeleri katmaz; web paneline hesap özeti kutusu
->   geldi (T1) · "N gün önceki fiyat" artık fiyatın okunduğu güne göre;
+>   geldi (T1) · "N gün önceki fiyat" artık fiyatın okunduğu ana göre (son
+>   kontrol günü karara girmez; N = geçen tam 24 saatlik dilim);
 >   fiyat yok ya da kullanılamıyorsa nedeni (bekliyor, stokta yok, bot
 >   duvarı, fiyat eski…) web, CLI ve botta aynı metinle (T2) · set üyesi
 >   toplama girmiyorsa satırında sebebiyle yazar, `hedefte` değeri değişmez
->   (T3, K79) · bot ekleme onayı "birkaç dakika içinde" sözünü yalnızca
+>   (T3, K79) · set kartı başlığı "N tanesi henüz okunamadı" yerine sebebi
+>   söyler ("1 üyenin fiyatı eski, toplama girmiyor") · `/liste` uzun listede
+>   birden çok mesaj gönderir · bot ekleme onayı "birkaç dakika içinde" sözünü yalnızca
 >   zamanlayıcının son 10 dakikada nabız bıraktıysa verir (nabız: her tikte
 >   `tarama_turlari`nda yerinde güncellenen tek `tetik = "nabiz"` satırı),
 >   yoksa son turun yaşını söyler; durum okunamazsa onay söz vermeden gider

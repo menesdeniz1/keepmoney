@@ -629,7 +629,7 @@ def eklendi_metni(izleme, hedef: float | None, ilk_fiyat_metni: str) -> str:
 
     Y2 — ilk fiyatın NE ZAMAN okunacağı (`ilk_fiyat_metni`) servisten gelir
     (`servisler.tarama.tarayici_durumu`): "birkaç dakika içinde" sözü yalnızca
-    tarayıcı yakın zamanda tur attıysa verilir. Burada DB'ye dokunulmaz."""
+    zamanlayıcı yakın zamanda nabız bıraktıysa verilir. Burada DB'ye dokunulmaz."""
     ad = _kirp(izleme.product.ad, 60) if izleme.product else "ürün"
     satirlar = [f"✅ Takibe alındı: {_kalin(ad)}"]
     if hedef:
