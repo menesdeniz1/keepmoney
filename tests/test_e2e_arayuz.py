@@ -2197,9 +2197,10 @@ def test_ad_bilinmezken_elle_sorguyla_aranir_ve_secilen_eklenir(sayfa, sunucu):
 # ── Pazar derinliği gösterimi ────────────────────────────────────
 # Koruma katmanının kullandığı sinyal kullanıcıya da gösteriliyor; amaç
 # kararın DENETLENEBİLİR olması. Burada API yanıtı değiştirilerek gerçek
-# derlenmiş paketin bu veriyi doğru yorumlayıp yorumlamadığı sınanıyor —
-# uyarı eşiği arayüzde ayrıca hesaplanıyor ve yanlış hesaplanırsa kullanıcı
-# ya boşuna korkar ya da gerçek tuzağı görmez.
+# derlenmiş paketin bu veriyi doğru gösterip göstermediği sınanıyor. Uyarı
+# eşiği T4'ten beri SUNUCUDA (`tek_satici_belirgin_ucuz`,
+# `karar.ikinci_orantisiz_mi`): arayüz fiyatlardan kendisi hesaplamaz,
+# yalnızca bayrağı gösterir — bu yüzden testler bayrağı da enjekte eder.
 
 def _detay_yanitini_degistir(s: Page, **kaynak_alanlari):
     """`/api/izlemeler/{id}` yanıtına pazar alanlarını enjekte eder."""
@@ -2233,7 +2234,7 @@ def test_aykiri_fiyat_uyarisi_gosteriliyor(sayfa, sunucu):
     """En ucuz, ikinciden orantısız ucuzsa kullanıcı UYARILMALI: fiyat
     geçmişi olmayan üründe elindeki tek işaret bu."""
     _detay_yanitini_degistir(sayfa, satici_sayisi=9, ikinci_fiyat=52000.0,
-                             son_fiyat=4000.0)
+                             son_fiyat=4000.0, tek_satici_belirgin_ucuz=True)
     _detaya_git(sayfa, sunucu)
     expect(_metin(sayfa, "tek satıcı belirgin ucuz").first).to_be_visible()
 
@@ -2241,7 +2242,7 @@ def test_aykiri_fiyat_uyarisi_gosteriliyor(sayfa, sunucu):
 def test_makul_farkta_uyari_cikmiyor(sayfa, sunucu):
     """Yanlış pozitif kullanıcıyı uyarıya karşı duyarsızlaştırır."""
     _detay_yanitini_degistir(sayfa, satici_sayisi=9, ikinci_fiyat=46000.0,
-                             son_fiyat=40000.0)
+                             son_fiyat=40000.0, tek_satici_belirgin_ucuz=False)
     _detaya_git(sayfa, sunucu)
     icerik = sayfa.content()
     assert "9 satıcı" in icerik
