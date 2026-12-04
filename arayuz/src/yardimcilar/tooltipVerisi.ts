@@ -4,8 +4,11 @@
  * tsx` bunu hem fare hover'ında (recharts'ın `Tooltip content`i) hem
  * dokunmatik "sabitle" modunda AYNI şekilde kullanır, ikisi arasında
  * ıraksama olmasın diye.
+ *
+ * T4 — medyan farkı sunucuda hesaplanır (`FiyatNoktasi.medyan_farki_yuzde`,
+ * ürünün canlı bağlamındaki medyanla); burada yalnızca taşınır.
  */
-import type { Kaynak } from '../api/tipler'
+import type { FiyatNoktasi, Kaynak } from '../api/tipler'
 
 export interface TooltipVerisi {
   gun: string
@@ -26,22 +29,17 @@ export function magazaAdi(kaynak: Pick<Kaynak, 'satici' | 'host'>): string {
 }
 
 export function tooltipVerisiOlustur(
-  nokta: { gun: string; fiyat: number | null; stokta: boolean },
+  nokta: Pick<FiyatNoktasi, 'gun' | 'fiyat' | 'stokta' | 'medyan_farki_yuzde'>,
   opts: {
-    medyan90?: number | null
     tumZamanlarDibiTarih?: string | null
     magaza?: string | null
   } = {},
 ): TooltipVerisi {
-  const medyan90 = opts.medyan90
-  const medyanFarki = nokta.fiyat != null && medyan90 != null && medyan90 !== 0
-    ? ((nokta.fiyat - medyan90) / medyan90) * 100
-    : null
   return {
     gun: nokta.gun,
     fiyat: nokta.fiyat,
     stokta: nokta.stokta,
-    medyanFarki,
+    medyanFarki: nokta.medyan_farki_yuzde,
     magaza: opts.magaza ?? null,
     tumZamanlarDibiMi: !!opts.tumZamanlarDibiTarih && nokta.gun === opts.tumZamanlarDibiTarih,
   }

@@ -37,6 +37,9 @@ from tests.test_bayat_fiyat import _api_girisi, _izleme
 
 KOK = Path(__file__).resolve().parents[1]
 ARAYUZ_SRC = KOK / "arayuz" / "src"
+# `urun_svc.detay`in grafik noktası farkı eklenmeden önce bu veriyle ölçülen
+# sorgu sayısı: fark bellekte hesaplanır, sorgu eklenmez.
+DETAY_SORGU_SAYISI = 4
 
 
 @pytest.fixture
@@ -119,12 +122,13 @@ def test_firsat_esigi_firsatlar_ucunun_varsayilaniyla_ayni():
     assert u.firsat_icin_kalan_gun == izleme_svc.FIRSAT_VARSAYILAN_EN_AZ_GUN
 
 
-def test_yuzde_esigi_uyari_uretimindeki_sayiyla_ayni():
-    """Worker'ın yüzde ve dip kuralı (`uyari_uretimi.py`) eşiği henüz sayı
-    olarak yazıyor; alanın eşiği onunla ayrışmasın."""
+def test_yuzde_esigi_uyari_uretimiyle_tek_sabit():
+    """Worker'ın yüzde ve dip kuralı (`uyari_uretimi.py`) aynı sabiti
+    kullanır; orada sayı olarak yazılmış bir gün eşiği kalmaz."""
     kaynak = (KOK / "keepmoney" / "uyari_uretimi.py").read_text(encoding="utf-8")
-    sayilar = {int(n) for n in re.findall(r"gun_sayisi\s*>=\s*(\d+)", kaynak)}
-    assert sayilar == {analiz.UYARI_EN_AZ_GUN}
+    assert re.findall(r"gun_sayisi\s*>=\s*\d", kaynak) == []
+    assert len(re.findall(r"gun_sayisi\s*>=\s*analiz\.UYARI_EN_AZ_GUN", kaynak)) == 2
+    assert analiz.UYARI_EN_AZ_GUN == 7
 
 
 # ─────────────────────── tek satıcı (F6) güçlü uyarı ───────────────────────
@@ -225,6 +229,9 @@ def _arayuz_kaynaklari():
 
 @pytest.mark.parametrize(("kalip", "kural"), [
     (r"guncel_fiyat\s*-\s*[\w.]*medyan90", "medyan farkı (`medyan_farki_yuzde`)"),
+    # Grafik ipucu (`tooltipVerisi.ts`): noktanın fiyatı ile medyan.
+    (r"\.fiyat\s*-\s*[\w.?]*medyan90|/\s*[\w.?]*medyan90\b",
+     "nokta başına medyan farkı (`FiyatNoktasi.medyan_farki_yuzde`)"),
     (r"\*\s*1\.5\b", "F6 güçlü tek satıcı eşiği (`tek_satici_belirgin_ucuz`)"),
     (r"YUZDE_ESIGI_GUN|FIRSAT_ESIGI_GUN", "en az gün eşikleri (T4 alanları)"),
 ])
@@ -234,3 +241,105 @@ def test_arayuzde_tasinan_kural_kalmadi(kalip, kural):
                  for n, satir in enumerate(metin.splitlines(), 1)
                  if re.search(kalip, satir)]
     assert isabetler == [], f"{kural} arayüzde yeniden hesaplanıyor: {isabetler}"
+
+
+# ─────────────────────── grafik noktası: medyan farkı ───────────────────────
+#
+# Grafik ipucu eskiden noktanın fiyatını detayın CANLI bağlamındaki medyanla
+# (`UrunDetay.baglam.medyan90`; `FiyatGrafigi` → `tooltipVerisi`) arayüzde
+# karşılaştırıyordu. Artık sunucu aynı medyanla noktaya yazar.
+
+def _grafikli_urun(db, kaynak_sayisi: int = 2) -> Product:
+    from datetime import timedelta
+
+    from keepmoney.models import PriceReading
+    from keepmoney.zaman import utc_simdi
+
+    simdi = utc_simdi()
+    p = Product(ad="Grafikli", guncel_fiyat=900.0, son_kontrol=simdi)
+    db.add(p)
+    db.commit()
+    kaynaklar = []
+    for n in range(kaynak_sayisi):
+        k = Source(product_id=p.id, url=f"https://m{n}.com/u", host=f"m{n}.com",
+                   durum="OK", son_fiyat=900.0 + n)
+        db.add(k)
+        kaynaklar.append(k)
+    db.commit()
+    for gun in range(10):
+        for n, k in enumerate(kaynaklar):
+            db.add(PriceReading(source_id=k.id, product_id=p.id,
+                                fiyat=900.0 + gun * 37.5 + n * 11,
+                                ts=simdi - timedelta(days=gun, hours=1)))
+    db.commit()
+    return p
+
+
+def _noktalar(d: dict):
+    yield from d["gecmis"]
+    for s in d["seriler"]:
+        yield from s["noktalar"]
+
+
+def test_grafik_noktasi_medyan_farki_baglamin_medyaniyla(db):
+    """İpucundaki sayı taşımadan öncekiyle aynı: noktanın fiyatı, detayın
+    `baglam.medyan90`ı ile arayüzün eski `((f - m) / m) * 100` formülü."""
+    d = urun_svc.detay(db, _grafikli_urun(db))
+    medyan = d["baglam"]["medyan90"]
+    assert medyan
+    noktalar = list(_noktalar(d))
+    assert len(d["seriler"]) == 2 and len(noktalar) > 20
+    for n in noktalar:
+        eski = ((n["fiyat"] - medyan) / medyan) * 100 if n["fiyat"] is not None else None
+        assert n["medyan_farki_yuzde"] == eski, n
+
+
+def test_grafik_noktasi_baglam_yoksa_fark_yok(db):
+    p = _grafikli_urun(db)
+    p.guncel_fiyat = None          # bağlam hesaplanmaz
+    db.commit()
+    d = urun_svc.detay(db, p)
+    assert d["baglam"] is None
+    assert [n["medyan_farki_yuzde"] for n in _noktalar(d)] == [None] * len(list(_noktalar(d)))
+
+
+def test_grafik_noktasi_yeni_alani_tasir_eski_alanlar_ayni():
+    assert set(semalar.FiyatNoktasi.model_fields) == {"gun", "fiyat", "stokta",
+                                                       "medyan_farki_yuzde"}
+
+
+def test_detay_sorgu_sayisi_degismedi(db):
+    from sqlalchemy import event
+
+    p = _grafikli_urun(db)
+    sorgular: list[str] = []
+
+    def yakala(conn, cursor, ifade, *a, **kw):
+        sorgular.append(ifade)
+
+    motor = db.get_bind()
+    event.listen(motor, "before_cursor_execute", yakala)
+    try:
+        urun_svc.detay(db, p)
+    finally:
+        event.remove(motor, "before_cursor_execute", yakala)
+    assert len(sorgular) == DETAY_SORGU_SAYISI, sorgular
+
+
+def test_api_ve_cli_detay_grafik_noktasinda_farki_tasir(istemci, fabrika, db, capsys):
+    from keepmoney.models import User, Watch
+
+    b = _api_girisi(istemci)
+    p = _grafikli_urun(db)
+    k = db.query(User).filter(User.email == "api@ornek.com").one()
+    w = Watch(user_id=k.id, product_id=p.id)
+    db.add(w)
+    db.commit()
+    api = istemci.get(f"/api/izlemeler/{w.id}", headers=b).json()["urun"]
+    assert cli.main(["detay", str(w.id), "--json"], oturum_fabrikasi=fabrika) == 0
+    cli_urun = json.loads(capsys.readouterr().out)["urun"]
+    for urun in (api, cli_urun):
+        m = urun["baglam"]["medyan90"]
+        for n in _noktalar(urun):
+            assert n["medyan_farki_yuzde"] == pytest.approx(
+                ((n["fiyat"] - m) / m) * 100), n

@@ -39,8 +39,8 @@ DIP_TOLERANS = 1.02
 # Yüzde düşüş ve dip uyarısının istediği en az okuma günü (penceredeki gün,
 # `pencere_gun_sayisi` / `Baglam.gun_sayisi`): medyan az veriyle güvenilmez.
 # T4 — arayüz bu sayıyı kendisi tutuyordu; artık `UrunOzet.yuzde_uyarisi_*`
-# alanlarıyla buradan okur. `uyari_uretimi.py` aynı eşiği henüz sayı olarak
-# yazıyor (eşitlik testle korunur: tests/test_t4_arayuz_kurallari.py).
+# alanlarıyla buradan okur; `uyari_uretimi.py`nin yüzde ve dip kuralı da
+# bu sabiti kullanır.
 UYARI_EN_AZ_GUN = 7
 
 # Sinyal penceresi: dip90/medyan90/yüzdelik ve "N/7 gün" göstergesi bugün

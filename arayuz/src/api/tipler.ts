@@ -152,6 +152,9 @@ export interface FiyatNoktasi {
   // gelir); grafik çizgiyi bu noktada keser.
   fiyat: number | null
   stokta: boolean
+  /** T4 — o günün fiyatının ürünün canlı bağlamındaki medyana göre farkı
+   *  (%, sunucuda hesaplanır); bağlam/fiyat yoksa null. */
+  medyan_farki_yuzde: number | null
 }
 
 /** "Bu iyi bir fiyat mı?" — ürünün kalbi. */

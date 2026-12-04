@@ -716,6 +716,12 @@ def detay(db: Session, urun: Product) -> dict:
     # Fiyat yaşı ZATEN okunan geçmişten: ek sorgu yok.
     fiyat_ts = max((o.ts for o in gecmis), default=None)
     _fiyat_yasini_yaz(urun, fiyat_ts)
+    b = baglam(db, urun, gecmis)
+    medyan = b["medyan90"] if b else None
+    seri = _medyan_farki_ekle(gunluk_seri(db, urun.id, gecmis, stok_yok), medyan)
+    seriler = kaynak_serileri(urun, gecmis, stok_yok)
+    for s in seriler:
+        _medyan_farki_ekle(s["noktalar"], medyan)
     return {
         "id": urun.id,
         "ad": urun.ad,
@@ -748,7 +754,17 @@ def detay(db: Session, urun: Product) -> dict:
         "firsat_icin_kalan_gun": urun.firsat_icin_kalan_gun,
         "kaynaklar": [_kaynak(k) for k in urun.sources],
         "saglik_notu": urun_saglik_notu(urun),           # F7
-        "gecmis": gunluk_seri(db, urun.id, gecmis, stok_yok),
-        "seriler": kaynak_serileri(urun, gecmis, stok_yok),
-        "baglam": baglam(db, urun, gecmis),
+        "gecmis": seri,
+        "seriler": seriler,
+        "baglam": b,
     }
+
+
+def _medyan_farki_ekle(noktalar: list[dict], medyan: float | None) -> list[dict]:
+    """T4 — grafik noktasına `medyan_farki_yuzde`: o günün fiyatının detayın
+    canlı bağlamındaki medyana (`baglam.medyan90`) göre farkı; ipucu
+    (`tooltipVerisi.ts`) bunu gösterir, yeniden hesaplamaz. Yalnızca detay
+    yolu ekler; `gunluk_seri`/`kaynak_serileri`nin kendisi değişmez."""
+    for n in noktalar:
+        n["medyan_farki_yuzde"] = analiz.medyan_farki_yuzde(n["fiyat"], medyan)
+    return noktalar

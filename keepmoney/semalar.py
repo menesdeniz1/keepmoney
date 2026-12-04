@@ -213,6 +213,10 @@ class FiyatNoktasi(BaseModel):
     # gelir); istemci çizgiyi bu noktada KESER (connectNulls=false).
     fiyat: float | None
     stokta: bool = True
+    # T4 — o günün fiyatının ürünün canlı bağlamındaki medyana
+    # (`UrunDetay.baglam.medyan90`) göre farkı (%, yuvarlanmamış; kural
+    # `analiz.medyan_farki_yuzde`). Bağlam/fiyat yoksa ya da medyan 0 ise None.
+    medyan_farki_yuzde: float | None = None
 
 
 class BaglamYaniti(BaseModel):

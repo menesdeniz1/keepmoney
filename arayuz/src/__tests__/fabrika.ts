@@ -152,7 +152,7 @@ export function kaynakOnerisi(ek: Partial<KaynakOnerisi> = {}): KaynakOnerisi {
 }
 
 export function fiyatNoktasi(ek: Partial<FiyatNoktasi> = {}): FiyatNoktasi {
-  return { gun: '2026-01-01', fiyat: null, stokta: true, ...ek }
+  return { gun: '2026-01-01', fiyat: null, stokta: true, medyan_farki_yuzde: null, ...ek }
 }
 
 export function kaynakSerisi(ek: Partial<KaynakSerisi> = {}): KaynakSerisi {
