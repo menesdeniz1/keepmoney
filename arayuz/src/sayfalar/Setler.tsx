@@ -358,8 +358,18 @@ export default function Setler() {
                       <span className="font-mono text-xs">
                         {u.fiyat != null
                           ? tl(u.fiyat)
-                          : <span className="text-amber-600">fiyat yok</span>}
+                          : (
+                            // T3 — fiyatsız üyede sunucunun sebep metni
+                            // ("fiyat yok, toplama girmiyor").
+                            <span className="text-amber-600">
+                              {u.disarida_metni ?? 'fiyat yok'}
+                            </span>
+                          )}
                       </span>
+                      {/* T3 — fiyat görünse de toplama girmiyorsa nedeni (sunucudan). */}
+                      {u.fiyat != null && u.disarida_metni && (
+                        <span className="text-xs text-amber-600">{u.disarida_metni}</span>
+                      )}
                       <button
                         onClick={() =>
                           uyeCikar.mutate({ setId: s.id, izlemeId: u.izleme_id })

@@ -1438,3 +1438,51 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 - Set toplamı ve bütçe karşılaştırması kuruş tamsayısıyla yapılır
   (`setler.kurusla_topla`, `butce_icinde_mi`). Float artığı bütçeye tam eşit
   seti "aştı" saydırıyordu.
+
+---
+
+## K79 — Toplama girmeyen set üyesi: `hedefte` değişmez, sebep yanında
+
+**Sorun:**
+
+- Set özetinin üye satırı fiyatı gösteriyordu ama bayat fiyatlı, fiyatsız
+  ya da şu an satın alınamayan üyenin toplama girmediğini söylemiyordu.
+  Satırların toplamı yazan toplamı tutmuyor, neden tutmadığı görünmüyordu.
+- Karşılaştırma satırında çelişki vardı: STOKTA_YOK üyede `hedefte` True
+  iken `toplama_girer` False. `izleme.hedefte_mi` satın alınabilirliğe
+  bakmıyor, `setler.uye_fiyati` bakıyor.
+
+**Karar:**
+
+- Üye satırına (özet ve karşılaştırma) `toplama_girer`, `disarida_sebebi`
+  (`eski_fiyat` | `fiyat_yok` | `satin_alinamaz`) ve `disarida_metni`
+  eklenir. Üçü de `uye_fiyati`'nın karar adımlarından türer: adımlar
+  `setler._uye_fiyati_ve_sebebi`'ne toplandı, `uye_fiyati` onu çağırır
+  (davranışı aynı). Sebep dolu ⇔ `uye_fiyati(w) is None`.
+- Karşılaştırma satırındaki `hedefte` DEĞİŞMEZ. Toplama girmeyen üyede
+  sebep metni her yüzde `hedefte` bilgisinin yanında gösterilir (CLI
+  `karsilastir`: "hedefte · satın alınamıyor, toplama girmiyor"; web:
+  Hedef hücresinde).
+- Metin tek yerde: `setler.DISARIDA_METNI`; web ve CLI `disarida_metni`
+  alanını gösterir, kendisi üretmez (T2'deki `fiyat_durumu_metni` düzeni).
+
+**Neden:**
+
+- `hedefte` ile `toplama_girer` iki ayrı soruya cevap verir. `hedefte`:
+  "bu ürünün fiyatı hedefimin altında mı?" (`izleme.hedef_durumu`, liste
+  ve detayla aynı kural). `toplama_girer`: "bu fiyat set toplamına
+  sayılıyor mu?". Stokta olmayan ürünün son fiyatı hedefin altındaysa
+  birincinin cevabı evet, ikincinin hayırdır; ikisini tek alana sıkıştırmak
+  bilgi kaybettirir.
+- `hedefte`'yi False yapmak mevcut alanın anlamını değiştirirdi: aynı
+  izleme listede "hedefte", karşılaştırmada "hedefte değil" görünürdü ve
+  API/`--json` tüketicileri sessizce farklı bir değer alırdı. Sözleşmede
+  alan eklemek güvenli, var olanın değerini değiştirmek değil.
+
+**Sonuç:**
+
+- Özet satırlarında `toplama_girer` olanların fiyatları kuruşla toplanınca
+  (`kurusla_topla`, K78) özet toplamı çıkar; girmeyenler `eksik_uye`dir.
+  Bu değişmez kural testle korunur (`tests/test_set_toplama_girer.py`).
+- Bot set göstermez; SET_HEDEF uyarısı yalnızca bütün üyeler toplama
+  girdiğinde yazıldığı için orada sebep gösterilecek üye yoktur.

@@ -18,6 +18,9 @@ export type FiyatDurumu =
   | 'hata'
   | 'eski'
   | 'bilinmiyor'
+/** T3 — set üyesinin toplama girmeme sebebi (`semalar.DisaridaSebebi`).
+ *  Gösterilecek metin her zaman sunucudan (`disarida_metni`). */
+export type DisaridaSebebi = 'eski_fiyat' | 'fiyat_yok' | 'satin_alinamaz'
 export type UyariTuru =
   | 'HEDEF'
   | 'YUZDE'
@@ -285,6 +288,11 @@ export interface SetUyesi {
   gecmis_gun: number | null
   // BACKLOG F4 — şablon kontrol listesi bununla eşleştirir.
   kategori: string | null
+  // T3 — `fiyat` görünse de toplama sayılmayabilir; karar ve metin sunucuda
+  // (`servisler/setler.py::uye_fiyati`). Giren üyede sebep ve metin null.
+  toplama_girer: boolean
+  disarida_sebebi: DisaridaSebebi | null
+  disarida_metni: string | null
 }
 
 export interface KmSet {
@@ -331,6 +339,10 @@ export interface KarsilastirmaSatiri {
   etkin_fiyat: number | null
   ek_maliyet: number | null
   toplama_girer: boolean
+  // T3 / K79 — toplama girmeyen satırda neden; `hedefte` bundan etkilenmez,
+  // sebep onun yanında gösterilir. Metin sunucudan.
+  disarida_sebebi: DisaridaSebebi | null
+  disarida_metni: string | null
   satici: string | null
   kaynak_durumu: string | null
   fiyat_yok_sebebi: string | null

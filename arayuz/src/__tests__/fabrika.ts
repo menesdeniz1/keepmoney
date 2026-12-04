@@ -184,6 +184,9 @@ export function setUyesi(ek: Partial<SetUyesi> = {}): SetUyesi {
     yuzdelik: null,
     gecmis_gun: null,
     kategori: null,
+    toplama_girer: true,
+    disarida_sebebi: null,
+    disarida_metni: null,
     ...ek,
   }
 }
@@ -219,6 +222,8 @@ export function karsilastirmaSatiri(ek: Partial<KarsilastirmaSatiri> = {}): Kars
     etkin_fiyat: null,
     ek_maliyet: null,
     toplama_girer: false,
+    disarida_sebebi: null,
+    disarida_metni: null,
     satici: null,
     kaynak_durumu: null,
     fiyat_yok_sebebi: null,
