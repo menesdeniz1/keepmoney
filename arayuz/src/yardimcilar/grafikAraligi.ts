@@ -107,3 +107,16 @@ export function cizgileriAraligaKat(
     enYuksek: Math.max(aralik.enYuksek, ...gecerli),
   }
 }
+
+/**
+ * Kontrol noktası 2 — geçmiş iki günden azken grafiğin yerindeki metin.
+ * "İlk taramalar sürüyor" yalnızca sunucu tarayıcının çalıştığını
+ * söylediğinde (`/api/sistem/ozet.tarayici_calisiyor`, nabız) yazılır;
+ * çalışmıyorsa ya da durum bilinmiyorsa (özet yüklenmedi, hata, sunucu
+ * okuyamadı: null/undefined) iddia etmeyen sürüm.
+ */
+export function grafikVeriYokMetni(tarayiciCalisiyor: boolean | null | undefined): string {
+  return tarayiciCalisiyor === true
+    ? 'Grafik için en az iki günlük veri gerekiyor — ilk taramalar sürüyor.'
+    : 'Grafik için en az iki günlük veri gerekiyor — tarayıcı çalıştıkça veri birikir.'
+}

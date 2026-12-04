@@ -600,11 +600,29 @@ def fiyat_durumu_gosterim(w: Watch, durum: str | None = None) -> str | None:
     return getattr(w.product, "fiyat_durumu_metni", None) if w.product else None
 
 
+def eski_fiyat_aciklamasi(durum: str | None) -> str | None:
+    """Hedef satırı "fiyat eski" diyorsa (`hedef_durumu` == "eski") nedenin
+    açıklaması — web'de rozetin title'ı; değilse None. Eşik sayısı metne
+    `urun.FIYAT_ESKI_GUN`dan girer, arayüz sayıyı kendisi yazmaz (Kontrol
+    noktası 2). `durum`: çağıranın zaten hesapladığı `hedef_durumu`."""
+    if durum != "eski":
+        return None
+    return (f"Fiyat {urun_svc.FIYAT_ESKI_GUN} günden eski: hedefin altında "
+            "görünse de hedefte sayılmadı")
+
+
+def yeniden_kur_etkin_gun(w: Watch) -> int:
+    """İzlemenin ETKİN yeniden kurma süresi (gün) — kural saf alan
+    katmanında (`analiz.yeniden_kur_etkin_gun`; uyarı freni de onu
+    kullanır). Yüzler bu değeri gösterir, varsayılanı kendileri tutmaz."""
+    return analiz.yeniden_kur_etkin_gun(w.yeniden_kur_gun)
+
+
 def izlemeleri_isle(db: Session, izlemeler: list[Watch]) -> None:
     """Yanıt öncesi hazırlık: ürünlere fiyat yaşı (`urun.fiyat_yasini_isle`,
     en çok bir sorgu), izlemelere `hedefte` / `eski_fiyatla_hedef_alti` /
-    `etkin_fiyat` / `fiyat_durumu_gosterim` (`IzlemeYaniti` alanları —
-    istek ömürlü düz nitelik, sütun değil)."""
+    `etkin_fiyat` / `fiyat_durumu_gosterim` / `eski_fiyat_aciklamasi` /
+    `yeniden_kur_etkin_gun` (`IzlemeYaniti` alanları — istek ömürlü düz nitelik, sütun değil)."""
     urun_svc.fiyat_yasini_isle(db, (w.product for w in izlemeler))
     for w in izlemeler:
         durum = hedef_durumu(w)
@@ -612,6 +630,8 @@ def izlemeleri_isle(db: Session, izlemeler: list[Watch]) -> None:
         w.eski_fiyatla_hedef_alti = durum == "eski"
         w.etkin_fiyat = etkin_fiyat(w)
         w.fiyat_durumu_gosterim = fiyat_durumu_gosterim(w, durum)
+        w.eski_fiyat_aciklamasi = eski_fiyat_aciklamasi(durum)
+        w.yeniden_kur_etkin_gun = yeniden_kur_etkin_gun(w)
 
 
 # BACKLOG D1: Keepa'nın Deals'ının uyarlanmışı — "iyi fiyatta" olanlar.

@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timedelta
 
 from ..analiz import Baglam
+from ..ayarlar import ayarlar
 from ..fiyat import kisa_tl, tl
 from ..servisler import izleme as izleme_svc
 from ..servisler import ozet as ozet_svc
@@ -85,7 +86,8 @@ def baglama_basarili(eposta: str) -> str:
 def baglama_basarisiz() -> str:
     return ("⚠️ Bu bağlantı geçersiz ya da süresi dolmuş.\n\n"
             "Siteden **Ayarlar → Telegram'a bağla** ile yeni bir bağlantı "
-            "üret — bağlantılar 10 dakika geçerlidir.")
+            f"üret — bağlantılar {ayarlar().telegram_baglama_omru_dk} dakika "
+            "geçerlidir.")
 
 
 # Grup sohbetinde bağlama denenince verilen yanıt. Düz metin (biçimsiz).

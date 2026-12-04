@@ -6,7 +6,6 @@
 import type { Izleme } from '../api/tipler'
 import { isoZamani, tarih } from './bicim'
 import { yonelmeEkiEkle } from './turkceEk'
-import { YENIDEN_KUR_VARSAYILAN } from './uyariKurulumu'
 
 export type YenidenKurmaDurumu =
   | { tur: 'susturuldu'; tarih: string }
@@ -26,7 +25,7 @@ function isoTarihe(iso: string): Date {
  * bekleme durumu da yoktur — `null` döner.
  */
 export function yenidenKurmaDurumu(
-  izleme: Pick<Izleme, 'sustur_bitis' | 'son_bildirim_ts' | 'yeniden_kur_gun'>,
+  izleme: Pick<Izleme, 'sustur_bitis' | 'son_bildirim_ts' | 'yeniden_kur_etkin_gun'>,
   simdi: Date = new Date(),
 ): YenidenKurmaDurumu {
   if (izleme.sustur_bitis && isoTarihe(izleme.sustur_bitis) > simdi) {
@@ -35,11 +34,13 @@ export function yenidenKurmaDurumu(
 
   if (izleme.son_bildirim_ts == null) return null
 
-  if (izleme.yeniden_kur_gun === 0) {
+  // Etkin süre sunucudan (`yeniden_kur_etkin_gun`: kayıtlı seçim, yoksa
+  // sunucudaki varsayılan; Kontrol noktası 2). 0 = "hiç".
+  const kurGun = izleme.yeniden_kur_etkin_gun
+  if (kurGun === 0) {
     return { tur: 'hic_uyarmaz' }
   }
 
-  const kurGun = izleme.yeniden_kur_gun ?? YENIDEN_KUR_VARSAYILAN
   const rearmZamani = isoTarihe(izleme.son_bildirim_ts).getTime() + kurGun * 86_400_000
   const kalanMs = rearmZamani - simdi.getTime()
   if (kalanMs <= 0) return null // süre zaten doldu, bir sonraki taramada uyarır

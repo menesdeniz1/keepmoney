@@ -51,10 +51,16 @@ export interface SistemOzeti {
   bayat_urun: number
   /** Kurulumdaki fiyatlı son okumanın zamanı (naive UTC); hiç yoksa null. */
   son_basarili_okuma: string | null
-  /** Kullanıcının fiyatı olan ürünlerinden fiyatı 7 günden eski olanlar. */
+  /** Kullanıcının fiyatı olan ürünlerinden fiyatı `fiyat_eski_gun` günden
+   *  eski olanlar. */
   fiyati_eski_urun: number
   /** T1 — hesap özeti; sayılar yalnızca sunucudan (`servisler/ozet.py`). */
   hesap: HesapOzeti
+  /** Kontrol noktası 2 — "fiyatı eski" eşiği (gün; `urun.FIYAT_ESKI_GUN`).
+   *  "N günden eski" metnindeki N buradan. */
+  fiyat_eski_gun: number
+  /** Tarayıcı şu an çalışıyor mu (sunucu, nabız); okunamadıysa null. */
+  tarayici_calisiyor: boolean | null
 }
 
 /**
@@ -211,7 +217,7 @@ export interface UrunOzet {
   fiyat_bayat_gun: number | null
   /** T2 — "N gün önceki fiyat" metni (sunucuda kurulur, aynen gösterilir). */
   fiyat_yasi_metni: string | null
-  /** F3 — fiyatlı son okuma 7 günden eski mi; null: yaş hesaplanmadı. */
+  /** F3 — fiyatlı son okuma `FIYAT_ESKI_GUN` günden eski mi; null: yaş hesaplanmadı. */
   fiyat_eski: boolean | null
   /** T2 — fiyat yok ya da kullanılamıyorsa nedeni; kullanılabilirse null. */
   fiyat_durumu: FiyatDurumu | null
@@ -260,14 +266,18 @@ export interface Izleme {
   set_idler: number[]
   // BACKLOG E1/E3 — hedef_fiyat ile BİRLİKTE kurulabilir (worker.py'nin
   // öncelik sırası: acil → hedef → yüzde → dip, ikisi birbirini
-  // dışlamaz). `yeniden_kur_gun`: `null` = varsayılan (7 gün), `0` = "hiç".
+  // dışlamaz). `yeniden_kur_gun`: `null` = varsayılan (sunucuda), `0` = "hiç".
   dusus_yuzdesi: number | null
   yeniden_kur_gun: number | null
+  /** Kontrol noktası 2 — ETKİN yeniden kurma süresi (gün; 0 = "hiç"):
+   *  `yeniden_kur_gun` varsa o, yoksa sunucudaki varsayılan
+   *  (`analiz.yeniden_kur_etkin_gun`). Arayüz varsayılanı tutmaz. */
+  yeniden_kur_etkin_gun: number
   // BACKLOG E4 — arayüzün "N gün sonra yeniden uyarır" hesabı için. Salt
   // okunur: PATCH'te YOK, yalnızca `yeniden_kur: true` komutuyla sıfırlanır.
   son_bildirim_ts: string | null
   // F3 — "hedefte" kararı SUNUCUDA (`servisler/izleme.py::hedef_durumu`):
-  // hedef var, fiyat var, fiyat ≤ hedef VE fiyat 7 günden eski değil. Arayüz
+  // hedef var, fiyat var, fiyat ≤ hedef VE fiyat eski değil (`urun.FIYAT_ESKI_GUN`). Arayüz
   // kendi karşılaştırmasını yapmaz.
   hedefte: boolean
   // Fiyat hedefin altında ama eski olduğu için hedefte sayılmadı.
@@ -285,6 +295,10 @@ export interface Izleme {
    *  "fiyat eski" diyorsa null, aksi hâlde `urun.fiyat_durumu_metni`.
    *  Arayüz aynen gösterir, kendisi bastırmaz. */
   fiyat_durumu_gosterim: string | null
+  /** Kontrol noktası 2 — "fiyat eski" rozetinin açıklaması, eşik sayısıyla
+   *  (sunucu, `servisler/izleme.py::eski_fiyat_aciklamasi`); hedef satırı
+   *  "fiyat eski" demiyorsa null. Arayüz eşiği kendisi yazmaz. */
+  eski_fiyat_aciklamasi: string | null
   urun: UrunOzet
 }
 
@@ -384,7 +398,7 @@ export interface KarsilastirmaSatiri {
   /** fiyat − hedef (bilgi; "hedefte" kararı `hedefte` alanında). */
   hedefe_uzaklik_tl: number | null
   hedefe_uzaklik_yuzde: number | null
-  // F3 — karar sunucuda: kilitsiz üyede fiyat ≤ hedef VE fiyat 7 günden eski
+  // F3 — karar sunucuda: kilitsiz üyede fiyat ≤ hedef VE fiyat eski (`FIYAT_ESKI_GUN`)
   // değil; kilitli üyede ödenen ≤ hedef. Eski fiyatla hedef altıysa
   // `eski_fiyatla_hedef_alti`.
   hedefte: boolean

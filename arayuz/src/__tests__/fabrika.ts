@@ -98,6 +98,9 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     set_idler: [],
     dusus_yuzdesi: null,
     yeniden_kur_gun: null,
+    // Sunucunun bugünkü varsayılanı (`yeniden_kur_gun` null iken etkin gün);
+    // süreye bakan test kendisi ezer.
+    yeniden_kur_etkin_gun: 7,
     son_bildirim_ts: null,
     hedefte: false,
     eski_fiyatla_hedef_alti: false,
@@ -105,6 +108,7 @@ function izlemeAlanlari(urun: UrunOzet): Omit<Izleme, 'urun'> {
     ek_maliyet: null,
     etkin_fiyat: urun.guncel_fiyat,
     fiyat_durumu_gosterim: null,
+    eski_fiyat_aciklamasi: null,
   }
 }
 
@@ -307,6 +311,9 @@ export function sistemOzeti(ek: Partial<SistemOzeti> = {}): SistemOzeti {
     son_basarili_okuma: null,
     fiyati_eski_urun: 0,
     hesap: hesapOzeti(),
+    // Sunucunun bugünkü eşiği; metindeki sayıya bakan test kendisi ezer.
+    fiyat_eski_gun: 7,
+    tarayici_calisiyor: null,
     ...ek,
   }
 }

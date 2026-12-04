@@ -18,7 +18,7 @@ const FiyatGrafigi = lazy(() => import('../bilesenler/FiyatGrafigi'))
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import YorumKarti from '../bilesenler/YorumKarti'
 import {
-  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, grafikHedefi,
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, goreliZaman, grafikHedefi,
   hedefRozeti, kisaTl, tl,
 } from '../yardimcilar/bicim'
 import { bulunamadiMi, hataMesaji } from '../yardimcilar/hataDurumu'
@@ -117,7 +117,7 @@ export default function IzlemeDetay() {
                   ? 'text-green-600 dark:text-green-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
-              title={hedefDurumu.tur === 'eski' ? ESKI_FIYAT_ACIKLAMASI : undefined}
+              title={hedefDurumu.tur === 'eski' ? izleme.eski_fiyat_aciklamasi ?? undefined : undefined}
             >
               {hedefDurumu.tur === 'hedefte'
                 ? '🎯 hedefte'

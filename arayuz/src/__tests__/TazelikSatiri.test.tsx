@@ -54,7 +54,7 @@ afterEach(() => {
 describe('Panel — tazelik satırı', () => {
   it('taze: son okuma ve eski ürün sayısı, silik tonda', async () => {
     vi.spyOn(api, 'sistemOzeti').mockResolvedValue(
-      ozet({ son_basarili_okuma: onceIso(2 * SAAT), fiyati_eski_urun: 13 }),
+      ozet({ son_basarili_okuma: onceIso(2 * SAAT), fiyati_eski_urun: 13, fiyat_eski_gun: 7 }),
     )
     paneliAc()
     const satir = await screen.findByTestId('tazelik-satiri')
@@ -62,6 +62,16 @@ describe('Panel — tazelik satırı', () => {
       'Son başarılı okuma 2 saat önce · 13 ürünün fiyatı 7 günden eski')
     expect(satir.className).toContain('text-slate-400')
     expect(satir.className).not.toContain('amber')
+  })
+
+  it('"N günden eski" eşiği sunucudan: sunucu 9 derse metin 9 gün der', async () => {
+    vi.spyOn(api, 'sistemOzeti').mockResolvedValue(
+      ozet({ son_basarili_okuma: onceIso(2 * SAAT), fiyati_eski_urun: 2, fiyat_eski_gun: 9 }),
+    )
+    paneliAc()
+    const satir = await screen.findByTestId('tazelik-satiri')
+    expect(satir.textContent).toBe(
+      'Son başarılı okuma 2 saat önce · 2 ürünün fiyatı 9 günden eski')
   })
 
   it('24 saatten eski: uyarı tonunda; eski ürün yoksa sayı yazılmaz', async () => {

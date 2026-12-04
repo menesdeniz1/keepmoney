@@ -236,6 +236,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "aktif": w.aktif, "kilitli": w.kilitli, "kilitli_fiyat": w.kilitli_fiyat,
         "sustur_bitis": w.sustur_bitis, "set_idler": [s.id for s in w.setler],
         "dusus_yuzdesi": w.dusus_yuzdesi, "yeniden_kur_gun": w.yeniden_kur_gun,
+        "yeniden_kur_etkin_gun": izleme_svc.yeniden_kur_etkin_gun(w),
         "son_bildirim_ts": w.son_bildirim_ts,
         "alim_sonrasi_bitis": izleme_svc.alim_sonrasi_bitisi(w),
         "urun": urun,
@@ -244,6 +245,7 @@ def k_detay(db: Session, a) -> tuple[object, str]:
         "ek_maliyet": w.ek_maliyet,
         "etkin_fiyat": izleme_svc.etkin_fiyat(w),
         "fiyat_durumu_gosterim": izleme_svc.fiyat_durumu_gosterim(w, hedef_durumu),
+        "eski_fiyat_aciklamasi": izleme_svc.eski_fiyat_aciklamasi(hedef_durumu),
     })
     veri["kilit_ts"] = _kilit_ts(w)
     u, b = veri["urun"], veri["urun"]["baglam"]
@@ -1411,7 +1413,8 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("--set", type=int, metavar="SET_ID", help="setin üyelerini tara")
     sp.add_argument("--gunluk", action="store_true",
                     help="bugün (Türkiye günü) okunmamış aktif ürünleri tara (tüm "
-                         "hesaplar); teyit bekleyen kaynağın ürünü en az 30 dk "
+                         "hesaplar); teyit bekleyen kaynağın ürünü en az "
+                         f"{int(tarama_svc.TEYIT_ARASI.total_seconds() // 60)} dk "
                          "arayla yeniden okunur; --izleme/--set ile birlikte verilmez")
     sp.add_argument("--sure", type=_pozitif, metavar="DK",
                     help="--gunluk için süre sınırı (dakika): dolunca yeni ürüne "

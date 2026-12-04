@@ -234,6 +234,13 @@ def _arayuz_kaynaklari():
      "nokta başına medyan farkı (`FiyatNoktasi.medyan_farki_yuzde`)"),
     (r"\*\s*1\.5\b", "F6 güçlü tek satıcı eşiği (`tek_satici_belirgin_ucuz`)"),
     (r"YUZDE_ESIGI_GUN|FIRSAT_ESIGI_GUN", "en az gün eşikleri (T4 alanları)"),
+    # Kontrol noktası 2 — "fiyat eski" eşiği (`urun.FIYAT_ESKI_GUN`): sayı
+    # sunucudan (`SistemOzeti.fiyat_eski_gun`, `Izleme.eski_fiyat_aciklamasi`).
+    (r"\d+\s*günden eski", '"N günden eski" eşiği (`fiyat_eski_gun` / `eski_fiyat_aciklamasi`)'),
+    # Kontrol noktası 2 — yeniden kurma varsayılanı (`analiz.
+    # YENIDEN_KUR_VARSAYILAN_GUN`): arayüz `yeniden_kur_etkin_gun`ü kullanır.
+    (r"YENIDEN_KUR_VARSAYILAN|yeniden_kur_gun\s*\?\?",
+     "yeniden kurma varsayılanı (`yeniden_kur_etkin_gun`)"),
 ])
 def test_arayuzde_tasinan_kural_kalmadi(kalip, kural):
     isabetler = [f"{yol.relative_to(KOK)}:{n}"

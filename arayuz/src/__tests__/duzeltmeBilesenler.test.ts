@@ -131,7 +131,7 @@ describe('yonelmeEki — Türkçe ses uyumu', () => {
 
   it('yenidenKurmaMetni "2026\'ya kadar" üretir', () => {
     const durum = yenidenKurmaDurumu(
-      { sustur_bitis: '2026-12-12T10:00:00', son_bildirim_ts: null, yeniden_kur_gun: 7 },
+      { sustur_bitis: '2026-12-12T10:00:00', son_bildirim_ts: null, yeniden_kur_etkin_gun: 7 },
       new Date('2026-01-01T00:00:00Z'),
     )
     expect(yenidenKurmaMetni(durum)).toMatch(/2026'ya kadar$/)
@@ -239,7 +239,7 @@ describe('kaynakStilleri — kararlı atama', () => {
 
 describe('uyarı kurulumu — kayıtlı yüzde korunur', () => {
   const kayitli = {
-    hedef_fiyat: 1000, dusus_yuzdesi: 15, yeniden_kur_gun: 7, ek_maliyet: null,
+    hedef_fiyat: 1000, dusus_yuzdesi: 15, yeniden_kur_etkin_gun: 7, ek_maliyet: null,
   }
 
   function gonderilenYuzde(form: ReturnType<typeof formBaslangici>, mumkun: boolean) {

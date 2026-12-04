@@ -22,12 +22,6 @@ export const YENIDEN_KUR_SECENEKLERI: { deger: number; etiket: string }[] = [
   { deger: 0, etiket: 'hiç' },
 ]
 
-// `Watch.yeniden_kur_gun`da `NULL` = "varsayılan" (E1'in model yorumu).
-// Kullanıcı özellikle bir süre SEÇTİĞİNDE bunu her zaman AÇIK bir değer
-// olarak göndeririz (null değil) — "seçtim" ile "hiç dokunmadım" farklı
-// niyetlerdir.
-export const YENIDEN_KUR_VARSAYILAN = 7
-
 /** Kabul ölçütü: "Yüzde seçilince canlı önizleme". `medyan90 * (1 -
  *  yüzde/100)` — E2'nin worker.py'de kullandığı AYNI formül. */
 export function yuzdeOnizlemesi(
@@ -48,15 +42,22 @@ export interface UyariTaslagi {
   ekMaliyet: number | null
 }
 
-type TaslakKaynagi = Pick<Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_gun' | 'ek_maliyet'>
+type TaslakKaynagi = Pick<
+  Izleme, 'hedef_fiyat' | 'dusus_yuzdesi' | 'yeniden_kur_etkin_gun' | 'ek_maliyet'
+>
 
 /** Mevcut izlemeden başlangıç taslağı çıkarır — sayfa ilk açıldığında
- *  form GERÇEK kayıtlı durumla başlasın diye. */
+ *  form GERÇEK kayıtlı durumla başlasın diye.
+ *
+ *  Yeniden kurma süresi sunucunun ETKİN değeri (`yeniden_kur_etkin_gun`:
+ *  kayıtlı seçim, yoksa sunucudaki varsayılan; Kontrol noktası 2) — arayüz
+ *  varsayılan sayıyı tutmaz. Kullanıcı Kaydet'e bastığında seçili süre her
+ *  zaman AÇIK bir değer olarak gider (null değil), bugünkü davranış. */
 export function taslakBaslangici(izleme: TaslakKaynagi): UyariTaslagi {
   return {
     hedefFiyat: izleme.hedef_fiyat,
     yuzde: izleme.dusus_yuzdesi,
-    yenidenKurGun: izleme.yeniden_kur_gun ?? YENIDEN_KUR_VARSAYILAN,
+    yenidenKurGun: izleme.yeniden_kur_etkin_gun,
     ekMaliyet: izleme.ek_maliyet,
   }
 }

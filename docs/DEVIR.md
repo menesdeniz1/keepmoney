@@ -165,15 +165,20 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   Y1, Y2 (#92), Y3, Y4 · zincirin kod incelemesi düzeltmeleri (#93). Aşama
 >   1–4 tamam. T2 için `t2-fiyat-durumu` dalındaki "YARIM" commit'in üstüne
 >   devam edildi (ayrıntı #89'da).
-> - **Başlanmadı:** Aşama 5 (tetikleyiciye bağlıdır).
-> - **T2–T4 ve Y2'den açık kalanlar** (görevlerin istemediği, PR'larda
->   gerekçesiyle yazılı): arayüzde iki sunucu kuralı kopyası duruyor
->   (`uyariKurulumu.ts` `YENIDEN_KUR_VARSAYILAN`; `tazelik.ts` / `bicim.ts`
->   içindeki "7 günden eski" metinleri) · `FiyatGrafigi` "ilk taramalar
->   sürüyor" diyor ama tarayıcının çalıştığını bilmiyor (artık
->   `tarama.tarayici_durumu` bunu söyleyebilir) · uzun bir turun ortasında
->   eklenen ürün ancak o tur bitince alınır; "birkaç dakika" sözü o durumda
->   kısa kalabilir.
+> - **Aşama 5:** V2 bitti (#95, karar kaydı MIMARI K80: düşük kapsamada DIP
+>   ve SAHTE_INDIRIM yazılmaz; SAHTE_INDIRIM'e gün şartı ve 24 saatlik tür
+>   freni). **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V1, V3,
+>   V4, V5, V6 (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
+> - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
+>   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; bulunan beşi
+>   kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
+>   `analiz.YENIDEN_KUR_VARSAYILAN_GUN`, arayüze `yeniden_kur_etkin_gun` ile
+>   gider · "N günden eski" `urun.FIYAT_ESKI_GUN`'dan · grafik "ilk taramalar
+>   sürüyor" demeyi `/api/sistem/ozet` `tarayici_calisiyor` alanına bağlar ·
+>   CLI `tara --gunluk` yardımı ve bot bağlama süresi kendi sabitlerinden).
+>   Bilerek bırakılanlar gerekçesiyle o belgede.
+> - **Açık kalan:** uzun bir turun ortasında eklenen ürün ancak o tur bitince
+>   alınır; "birkaç dakika" sözü o durumda kısa kalabilir.
 > - **Zincirin kod incelemesi (4 Aralık 2026) ve düzeltmeleri** (#93): bot ekleme onayı durum sorgusu
 >   patlasa da gider · "tarayıcı çalışıyor" kararı zamanlayıcının nabzına
 >   dayanır (boş tur ve tek seferlik CLI `tara` artık yanıltmaz) · `/liste`
@@ -181,10 +186,10 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   gelir, satırlarla çelişmez · fiyat yaşı takvim gününe değil geçen tam 24
 >   saatlik dilime göre · "gösterilecek fiyat durumu" izleme düzeyinde tek
 >   servis alanı (`fiyat_durumu_gosterim`).
-> - **CI notu:** elle tetiklenen tam CI'da `tarayici-motoru` işi beş koşunun
->   üçünde `playwright install --with-deps chromium` adımında 10 dakikalık
->   zaman aşımına takıldı (PR koşularında hiç olmadı). Kod kaynaklı değil;
->   tekrarlarsa adıma zaman aşımı/yeniden deneme eklemek düşünülebilir.
+> - **CI notu:** `tarayici-motoru` işi `playwright install --with-deps
+>   chromium` adımında dört koşuda 10 dakikalık zaman aşımına takılıyordu;
+>   neden koşucunun apt aynasının yavaşlamasıydı. #94'ten beri önce yalnızca
+>   tarayıcı iner, sistem bağımlılıkları ancak tarayıcı açılamazsa kurulur.
 > - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
 >   arındırılmış örnek sayfalar (S4) konmadı.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,

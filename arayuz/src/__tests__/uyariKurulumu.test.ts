@@ -47,20 +47,21 @@ describe('taslakBaslangici', () => {
     const taslak = taslakBaslangici({
       hedef_fiyat: 5000,
       dusus_yuzdesi: 15,
-      yeniden_kur_gun: 30,
+      yeniden_kur_etkin_gun: 30,
       ek_maliyet: null,
     })
     expect(taslak).toEqual({ hedefFiyat: 5000, yuzde: 15, yenidenKurGun: 30, ekMaliyet: null })
   })
 
-  it('yeniden_kur_gun null ise varsayılana (7) düşer', () => {
+  it('süre sunucunun etkin günü: sunucu 9 derse form 9 ile başlar (Kontrol noktası 2)', () => {
     const taslak = taslakBaslangici({
       hedef_fiyat: null,
       dusus_yuzdesi: null,
-      yeniden_kur_gun: null,
+      yeniden_kur_etkin_gun: 9,
       ek_maliyet: null,
     })
-    expect(taslak.yenidenKurGun).toBe(7)
+    expect(taslak.yenidenKurGun).toBe(9)
+    expect(ozetCumlesi({ ...taslak, hedefFiyat: 100 }, null)).toContain('uyarıdan sonra 9 gün susar')
   })
 })
 
@@ -115,7 +116,7 @@ describe('formBaslangici', () => {
   it('taslakBaslangici üzerine kurulu: kayıtlı değerler kutuları işaretler', () => {
     expect(
       formBaslangici({
-        hedef_fiyat: 1299.9, dusus_yuzdesi: 15, yeniden_kur_gun: null, ek_maliyet: null,
+        hedef_fiyat: 1299.9, dusus_yuzdesi: 15, yeniden_kur_etkin_gun: 7, ek_maliyet: null,
       }),
     ).toEqual({
       hedefAcik: true,
@@ -130,7 +131,7 @@ describe('formBaslangici', () => {
   it('kayıtlı değer yoksa kutular kapalı, metinler boş', () => {
     expect(
       formBaslangici({
-        hedef_fiyat: null, dusus_yuzdesi: null, yeniden_kur_gun: 30, ek_maliyet: null,
+        hedef_fiyat: null, dusus_yuzdesi: null, yeniden_kur_etkin_gun: 30, ek_maliyet: null,
       }),
     ).toEqual({
       hedefAcik: false,
@@ -225,7 +226,7 @@ describe('ek maliyet (F5)', () => {
   })
 
   it('taslak ve form mevcut ek maliyetle başlar', () => {
-    const izleme = { hedef_fiyat: null, dusus_yuzdesi: null, yeniden_kur_gun: null, ek_maliyet: 249.9 }
+    const izleme = { hedef_fiyat: null, dusus_yuzdesi: null, yeniden_kur_etkin_gun: 7, ek_maliyet: 249.9 }
     expect(taslakBaslangici(izleme).ekMaliyet).toBe(249.9)
     expect(formBaslangici(izleme).ekMaliyetMetin).toBe('249.9')
   })

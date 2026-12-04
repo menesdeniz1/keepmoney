@@ -159,4 +159,7 @@ def ozet(k: Kullanici, db: DB):
         # BAŞARILI okuması olmayan, en az bir aktif izlemesi olan ürün.
         "bayat_urun": urun_svc.bayat_urun_sayisi(db),
         "hesap": ozet_svc.hesap_ozeti(db, k),
+        "fiyat_eski_gun": urun_svc.FIYAT_ESKI_GUN,
+        # EN SONDA: okunamazsa None döner, uç düşmez (bkz. servis).
+        "tarayici_calisiyor": ozet_svc.tarayici_calisiyor_mu(db),
     }

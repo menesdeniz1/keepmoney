@@ -40,8 +40,10 @@ HATIRLATMA_DK = 240                  # 4 saat
 # BACKLOG E4: kullanıcı `yeniden_kur_gun`u hiç seçmediyse (None) bu
 # varsayılan uygulanır — E1'in kendi şema yorumunda yazılıydı ("varsayılan
 # 7"). Eski `HATIRLATMA_DK` (4 saat) HEDEF/YÜZDE için ÇOK sıktı; Keepa'nın
-# "günde bir" felsefesine yakın bir varsayılana geçildi.
-YENIDEN_KUR_VARSAYILAN_GUN = 7
+# "günde bir" felsefesine yakın bir varsayılana geçildi. Sabit ve etkin gün
+# kuralı saf alan katmanında (`analiz.yeniden_kur_etkin_gun`, Kontrol
+# noktası 2); ad burada da erişilebilir kalsın diye içe aktarılır.
+YENIDEN_KUR_VARSAYILAN_GUN = analiz.YENIDEN_KUR_VARSAYILAN_GUN
 
 # Cooldown içinde olsa bile fiyat bu kadar daha düşerse yeniden bildir.
 # `yeniden_kur_gun == 0` ("hiç") bu istisnayı da KAPSAR — kullanıcı açıkça
@@ -340,8 +342,7 @@ class UyariUretici:
             if self._son_fiyat_uyarisi_ertelenmis(w, simdi):
                 return True
             return gecen > timedelta(hours=3)
-        kur_gun = (w.yeniden_kur_gun if w.yeniden_kur_gun is not None
-                  else YENIDEN_KUR_VARSAYILAN_GUN)
+        kur_gun = analiz.yeniden_kur_etkin_gun(w.yeniden_kur_gun)
         if gecen > timedelta(days=kur_gun):
             return True
         # Cooldown içinde olsa da fiyat belirgin şekilde daha düştüyse bildir

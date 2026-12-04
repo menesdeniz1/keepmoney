@@ -8,7 +8,7 @@ import FiyatYasi from './FiyatYasi'
 import Kivilcim from './Kivilcim'
 import SinyalRozeti from './SinyalRozeti'
 import {
-  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, ESKI_FIYAT_ACIKLAMASI, goreliZaman, hedefRozeti, kisaTl,
+  EK_MALIYET_ACIKLAMASI, ekMaliyetSatiri, goreliZaman, hedefRozeti, kisaTl,
   tl, yuzde,
 } from '../yardimcilar/bicim'
 import { kivilcimDegisimiHesapla } from '../yardimcilar/kivilcimDegisim'
@@ -108,7 +108,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
                   ? 'text-green-600 dark:text-green-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
-              title={durum.tur === 'eski' ? ESKI_FIYAT_ACIKLAMASI : undefined}
+              title={durum.tur === 'eski' ? izleme.eski_fiyat_aciklamasi ?? undefined : undefined}
             >
               {durum.tur === 'hedefte'
                 ? '🎯 hedefte'
