@@ -1540,3 +1540,52 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   yazılmaya devam eder.
 - DIP'in davranışı kapsama koşulu dışında aynı. Testler:
   `tests/test_v2_seyrek_veri_uyari.py`.
+
+---
+
+## K81 — "Tarayıcı çalışıyor" kararı zamanlayıcının nabzından
+
+**Sorun:**
+
+- Bot ve arayüz yeni eklenen ürün için "ilk fiyat birkaç dakika içinde
+  okunacak" diyordu ama tarayıcının açık olup olmadığını bilmiyordu.
+- İlk çözüm son tur kaydının yaşına bakıyordu. Üç yerde yanıltıyordu: boş
+  tur kayıt yazmadığı için yeni kurulumda açık worker "çalışmıyor"
+  görünüyordu; bütün ürünleri seyrek aralıkta olan açık worker da öyle;
+  kapalı worker'la bir kez elle `tara` çalıştırmak ise söz verdiriyordu.
+
+**Karar:**
+
+- Karar NABIZDAN verilir (`servisler/tarama.py`: `nabiz_birak`,
+  `tarayici_durumu`). Zamanlayıcı her tikte, ürün tarasa da taramasa da
+  nabız bırakır: tik başında, turda her ürünün ardından ve tik sonunda.
+  Tek seferlik CLI `tara` nabız bırakmaz.
+- Şema değişmedi: nabız, `tarama_turlari`'nda `tetik = "nabiz"` olan ve
+  yerinde güncellenen tek satırdır. Güncelleme `UPDATE`, satır yoksa
+  `INSERT`; lehçeye özgü upsert yok.
+- Eşik 10 dakika (`TARAYICI_CALISIYOR_ESIGI`): son nabız bundan yeniyse
+  "çalışıyor". Nabız hiç yoksa (eski veritabanı, worker yeni sürümle hiç
+  açılmamış) karar "çalışmıyor"dur; metin "kapalı" demez, yalnızca bilineni
+  söyler.
+- Yüzler bu kararı servisten okur: bot ekleme onayı, `/api/sistem/ozet`
+  `tarayici_calisiyor` alanı (grafiğin "ilk taramalar sürüyor" cümlesi).
+  Durum okunamazsa alan `null` gelir ve yüz iddia etmeyen metni gösterir.
+
+**Neden:**
+
+- Tur kaydı "ürün tarandı" bilgisidir, "süreç ayakta" bilgisi değil; ikisi
+  ayrı sorular.
+- Ayrı tablo ya da sütun bir göç isterdi; tek satır için değmez.
+- Nabız tur içinde ürün başına atıldığı için eşiğin turun tamamını
+  örtmesi gerekmez. 10 dakika, tek bir ürünün en kötü okuma süresini payla
+  örter.
+
+**Sonuç:**
+
+- Kapanan worker için en çok 10 dakika daha "çalışıyor" denir.
+- Worker eski sürümle çalışıyorsa nabız bırakmaz: yeni sürüme geçince
+  worker'ın yeniden başlatılması gerekir.
+- İki worker ilk nabzı aynı anda yazarsa iki satır oluşabilir; zararsız,
+  sonraki her güncelleme ikisini de tazeler ve okuma en yenisini alır.
+- Uzun bir turun ortasında eklenen ürün ancak o tur bitince alınır;
+  "birkaç dakika" sözü o durumda kısa kalabilir (açık, DEVIR §4).

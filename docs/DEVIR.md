@@ -4,14 +4,15 @@ Bu belge projenin devir notudur: projeyi devralan birinin (ya da aylar sonra
 geri dönen yazarın) ihtiyaç duyduğu bağlam. Burada duran şey "ne var" değil,
 **"neden öyle" ve "sırada ne var"**. Kod zaten okunabilir; kaybolan şey karardır.
 
-Dört belge birlikte okunur:
+Beş belge birlikte okunur:
 
 | Belge | Ne anlatır |
 |---|---|
 | **DEVIR.md** (bu) | Durum, sıradaki iş, tuzaklar, çalışma ritmi |
 | [`YOL_HARITASI.md`](YOL_HARITASI.md) | Onaylı plan: aşamalar, görevler, bitti ölçütleri, bekleyen kararlar |
-| [`MIMARI.md`](MIMARI.md) | 74 tasarım kararı ve gerekçesi (K1–K74) |
+| [`MIMARI.md`](MIMARI.md) | 81 tasarım kararı ve gerekçesi (K1–K81) |
 | [`CALISTIRMA.md`](CALISTIRMA.md) | Kurulum, çalıştırma, seçici doğrulama, canlıya alma |
+| [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md) | "Kural tek yerde mi?" denetimi: arayüz, bot ve CLI'da bulunan kopyalar, bilerek bırakılanlar |
 
 ---
 
@@ -46,7 +47,7 @@ tek tek geri getirildi (bkz. §5).
   ve `yigin` yalnızca `main`'e push'ta ve elle tetiklemede. Göç ya da Docker
   dosyası değiştiren PR'da birleştirmeden önce elle tetikle:
   `gh workflow run CI --ref <dal>`
-- **78 mimari karar** belgeli (`MIMARI.md`)
+- **81 mimari karar** belgeli (`MIMARI.md`)
 - 3 Aralık 2026'da satır satır kod analizi yapıldı
   (`KOD_ANALIZI_2026-12-03.md`). Doğrulanmış bulgular H1–H6 PR'larıyla
   (#54–#63) düzeltildi; atlananlar raporun §9'unda gerekçesiyle duruyor.
@@ -170,8 +171,8 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   freni). **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V1, V3,
 >   V4, V5, V6 (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
->   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; bulunan beşi
->   kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
+>   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
+>   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
 >   `analiz.YENIDEN_KUR_VARSAYILAN_GUN`, arayüze `yeniden_kur_etkin_gun` ile
 >   gider · "N günden eski" `urun.FIYAT_ESKI_GUN`'dan · grafik "ilk taramalar
 >   sürüyor" demeyi `/api/sistem/ozet` `tarayici_calisiyor` alanına bağlar ·
@@ -618,7 +619,7 @@ Seçici yazarken gereken döngü budur.
 
 ---
 
-*Son ölçüm (4 Aralık 2026, `e18963b`): hızlı koşu 2243 test yeşil, vitest 482
+*Son ölçüm (4 Aralık 2026, `9b7d386`): hızlı koşu 2850 test yeşil, vitest 529
 test yeşil, `ruff`, `tsc` ve `eslint` temiz; `main`'de CI'ın sekiz işi de
 yeşil. Depo herkese açık (`menesdeniz1/keepmoney`) ve CI bu makineden `gh`
 ile izleniyor. Docker yerelde kurulu değil; imajı CI'daki `imaj` işi `main`'e

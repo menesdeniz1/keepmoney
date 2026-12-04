@@ -3,6 +3,13 @@
 *3 Aralık 2026 · **onaylandı (4 Aralık 2026)** · tamamlanan ilk yol haritası:
 `YOL_HARITASI.2026-12-03-tamamlandi.md`*
 
+> **Durum (4 Aralık 2026):** Aşama 1–4 tamam ve `main`'de. Aşama 5'ten V2
+> bitti (#95). Kontrol noktası 2 yapıldı (#96,
+> [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)). Kalan Aşama 5 işleri (V1,
+> V3–V6) tetikleyicisini ya da gerçek veriyi bekliyor; kontrol noktası 1 ve 3
+> gerçek tur verisi ve ilk gerçek uyarıyla yapılır. Görev başına ayrıntı:
+> [`DEVIR.md`](DEVIR.md) §4.
+
 Öneriler üç bakıştan çıktı: tarama motoru ve veri, kullanım yüzleri
 (CLI, web, Telegram), mühendislik sağlığı. Her bakış kodu bağımsız okudu.
 Buradaki kod iddialarını lead `dosya:satır` düzeyinde tek tek kontrol etti.
@@ -624,7 +631,7 @@ ayarı; sahibi açar.
 | # | İş | Tetikleyici | Emek |
 |---|---|---|---|
 | V1 | Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
-| V2 | S3 kararına göre seyrek veri uyarı politikası. SAHTE_INDIRIM'e DIP'teki fren ve gün şartı da eklenir | S3 cevaplanınca | K |
+| V2 | **Bitti (#95, MIMARI K80).** S3 kararına göre seyrek veri uyarı politikası. SAHTE_INDIRIM'e DIP'teki fren ve gün şartı da eklenir | S3 cevaplanınca | K |
 | V3 | F7 eşiklerini ölçmek (2 okuma, %50 ortak belirteç) | M8'den sonra; bugün 70 sayfa var | K |
 | V4 | Hiç sınanmamış site kuralları (eski F8) | O siteden ilk gerçek link eklendiğinde | K |
 | V5 | Amazon'da fiyatın HTML'de olmadığı sayfalar; Trendyol/HB kanonik URL kuralı (DEVIR §4.3–4.4) | M8'den sonra; `hata_html/`'de 31 Amazon sayfası hazır | K–O |
@@ -654,7 +661,9 @@ ayarı; sahibi açar.
    okunur. S1 (engelde durma) etkisi ve tur süresi ölçülür; V6 ve Aşama 5'in
    sırası buna göre değişebilir.
 2. **Aşama 3 bittiğinde:** Bir yüzde görünen her sayının servis kaynağı
-   tek mi? `arayuz/src` ve `bot/` taranır.
+   tek mi? `arayuz/src` ve `bot/` taranır. **Yapıldı (#96):** yedi yerdeki
+   beş kural kopyası kaynağına bağlandı; denetim ve bilerek bırakılanlar
+   [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)'de.
 3. **İlk gerçek uyarıda:** M5'in gecikmesi ve S3 politikası gerçek veriyle
    gözden geçirilir.
 
