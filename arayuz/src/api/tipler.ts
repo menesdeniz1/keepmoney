@@ -326,6 +326,10 @@ export interface KmSet {
   sablon: string | null
   toplam: number
   eksik_uye: number
+  /** Bulgu 4 — başlığın toplama girmeyen üye özeti (sunucu,
+   *  `servisler/setler.py::disarida_ozeti`); eksik yoksa null. Arayüz
+   *  aynen gösterir, kendisi saymaz. */
+  disarida_ozeti: string | null
   hedefte: boolean
   uye_sayisi: number
   uyeler: SetUyesi[]

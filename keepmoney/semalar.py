@@ -502,6 +502,11 @@ class SetYaniti(BaseModel):
     # Hesaplanan alanlar — DB'de yok, API sözleşmesinde var
     toplam: float = 0.0
     eksik_uye: int = 0
+    # Bulgu 4 — set kartı başlığının toplama girmeyen üye özeti
+    # (`servisler/setler.py::disarida_ozeti`, üyelerin `disarida_sebebi`
+    # dökümünden): "1 üyenin fiyatı eski, toplama girmiyor" ya da "3 üye
+    # toplama girmiyor: 1 fiyat yok, 2 fiyat eski"; eksik yoksa None.
+    disarida_ozeti: str | None = None
     hedefte: bool = False
     uye_sayisi: int = 0
     # ÜYELER DE DÖNER: set kartı yalnızca "3 ürün" yazıyordu, içinde ne

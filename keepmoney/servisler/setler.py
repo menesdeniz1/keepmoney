@@ -5,6 +5,7 @@ bütçe yakalanınca haber verilir. Rakiplerde karşılığı yok.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from datetime import date, timedelta
 
@@ -205,6 +206,39 @@ def disarida_metni(kod: str | None) -> str | None:
     return None if kod is None else DISARIDA_METNI[kod]
 
 
+# Bulgu 4 — set kartı başlığındaki "N üye toplama girmiyor" özeti. Sıra
+# `_uye_fiyati_ve_sebebi`'nin karar sırası (fiyat yok → eski → satın
+# alınamaz). Tek sebepte o sebebin cümlesi, karışıkta nötr özet + döküm.
+_DISARIDA_TEK_SEBEP = {
+    "fiyat_yok": "{n} üyenin fiyatı yok, toplama girmiyor",
+    "eski_fiyat": "{n} üyenin fiyatı eski, toplama girmiyor",
+    "satin_alinamaz": "{n} üye satın alınamıyor, toplama girmiyor",
+}
+_DISARIDA_DOKUM = {
+    "fiyat_yok": "{n} fiyat yok",
+    "eski_fiyat": "{n} fiyat eski",
+    "satin_alinamaz": "{n} satın alınamıyor",
+}
+
+
+def disarida_ozeti(sebepler: Iterable[str | None]) -> str | None:
+    """Set başlığının toplama girmeyen üye özeti — üyelerin
+    `disarida_sebebi` dökümünden; hiçbiri dışarıda değilse None.
+
+    Tek sebep: "1 üyenin fiyatı eski, toplama girmiyor". Karışık: "3 üye
+    toplama girmiyor: 1 fiyat yok, 2 fiyat eski". Web ve CLI `--json` aynı
+    metni gösterir; arayüz kendisi saymaz. Sayısı `eksik_uye` ile aynıdır."""
+    sayim = Counter(k for k in sebepler if k is not None)
+    if not sayim:
+        return None
+    if len(sayim) == 1:
+        ((kod, n),) = sayim.items()
+        return _DISARIDA_TEK_SEBEP[kod].format(n=n)
+    dokum = ", ".join(_DISARIDA_DOKUM[kod].format(n=sayim[kod])
+                      for kod in _DISARIDA_DOKUM if sayim[kod])
+    return f"{sum(sayim.values())} üye toplama girmiyor: {dokum}"
+
+
 def _uye_fiyati_ve_sebebi(w: Watch) -> tuple[float | None, str | None]:
     """`uye_fiyati`'nın karar adımları, sebebiyle birlikte (T3).
 
@@ -279,6 +313,9 @@ def ozet(db: Session, s: WatchSet) -> dict:
         "sablon": s.sablon,
         "toplam": toplam,
         "eksik_uye": eksik,
+        # Bulgu 4 — başlık metni, satırların `disarida_sebebi`nden.
+        "disarida_ozeti": disarida_ozeti(
+            t["disarida_sebebi"] for t in toplama.values()),
         "uye_sayisi": len(uyeler),
         "hedefte": bool(s.hedef_butce and uyeler and eksik == 0
                         and butce_icinde_mi(toplam, s.hedef_butce)),

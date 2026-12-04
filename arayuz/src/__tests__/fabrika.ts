@@ -205,6 +205,7 @@ export function kmSet(ek: Partial<KmSet> = {}): KmSet {
     sablon: null,
     toplam: 0,
     eksik_uye: 0,
+    disarida_ozeti: null,
     hedefte: false,
     uye_sayisi: 0,
     uyeler: [],
