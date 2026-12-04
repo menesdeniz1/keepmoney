@@ -661,8 +661,8 @@ ayarı; sahibi açar.
    okunur. S1 (engelde durma) etkisi ve tur süresi ölçülür; V6 ve Aşama 5'in
    sırası buna göre değişebilir.
 2. **Aşama 3 bittiğinde:** Bir yüzde görünen her sayının servis kaynağı
-   tek mi? `arayuz/src` ve `bot/` taranır. **Yapıldı (#96):** beş kopya
-   kaynağına bağlandı; denetim ve bilerek bırakılanlar
+   tek mi? `arayuz/src` ve `bot/` taranır. **Yapıldı (#96):** yedi yerdeki
+   beş kural kopyası kaynağına bağlandı; denetim ve bilerek bırakılanlar
    [`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)'de.
 3. **İlk gerçek uyarıda:** M5'in gecikmesi ve S3 politikası gerçek veriyle
    gözden geçirilir.

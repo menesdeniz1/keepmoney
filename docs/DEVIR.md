@@ -171,8 +171,8 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   freni). **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V1, V3,
 >   V4, V5, V6 (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
->   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; bulunan beşi
->   kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
+>   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
+>   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca
 >   `analiz.YENIDEN_KUR_VARSAYILAN_GUN`, arayüze `yeniden_kur_etkin_gun` ile
 >   gider · "N günden eski" `urun.FIYAT_ESKI_GUN`'dan · grafik "ilk taramalar
 >   sürüyor" demeyi `/api/sistem/ozet` `tarayici_calisiyor` alanına bağlar ·
