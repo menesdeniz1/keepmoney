@@ -174,9 +174,9 @@ python -m keepmoney.cli kaynak-ekle 12 <url>       # seçtiğin adayı ürüne i
 python -m keepmoney.cli tara --izleme 12           # bu ürünü ŞİMDİ tara, bekleyen uyarıları Telegram'a ilet
 python -m keepmoney.cli tara --set 1               # setin üyelerini ŞİMDİ tara
 python -m keepmoney.cli tara --gunluk --sure 20    # bugün okunmamış ürünleri tara, 20 dk sonra yeni ürüne başlama
-python -m keepmoney.cli aldim 12 43500             # 'aldım' işaretle: fiyat uyarısı durur, sete ödenen fiyatla girer (vazgec geri alır)
-python -m keepmoney.cli ek-maliyet 12 250          # kargo vb. ek maliyet; hedef ve set toplamı buna göre ('yok': kaldır)
-python -m keepmoney.cli kaynak-onayla 12           # "ürün değişmiş olabilir" işaretini, linki kontrol ettikten sonra kaldır
+python -m keepmoney.cli aldim 12 43500             # 'aldım' işaretle (43500 = ödenen toplam, ek maliyet dahil): hedef/düşüş uyarıları durur, sete ödenen fiyatla girer; 14 gün içinde ödediğinin altına inerse bir kez haber verir (vazgec geri alır)
+python -m keepmoney.cli ek-maliyet 12 250          # kargo vb. ek maliyet; hedef, acil fiyat ve set bütçesi fiyat + bu tutarla karşılaştırılır ('yok': kaldır); alınmış izlemede ödenen tutar değişmez
+python -m keepmoney.cli kaynak-onayla 12           # "ürün değişmiş olabilir" / "okuma yöntemi zayıfladı" işaretini, linki kontrol ettikten sonra kaldır; --kaynak <id> verilmezse işaretli TÜM kaynaklar
 python -m keepmoney.cli duraklat 12 13             # izlemeleri duraklat
 python -m keepmoney.cli surdur 12                  # duraklatılmış izlemeyi sürdür
 python -m keepmoney.cli sil 12 --evet              # takipten çıkar
@@ -205,9 +205,12 @@ keepmoney/
   ── UYGULAMA ───────────────────────────────────────────
   servisler/       use-case'ler: kullanici · izleme · urun · setler · uyari · disa_aktar ·
                    tarama (günlük seçim, tarayıcı nabzı) · ozet (hesap özeti) ·
-                   iletim (Telegram kuyruğu) · saglik (okuma sağlığı)
+                   iletim (Telegram kuyruğu) · saglik (okuma sağlığı) ·
+                   ortak (paylaşılan para/doğrulama yardımcıları)
   worker.py     🔁 tarama motoru — çek, çıkar, doğrula, yaz
-  uyari_uretimi.py 🔔 taramanın son adımı — hedef, yüzde, dip, sahte indirim, set uyarıları
+  uyari_uretimi.py
+                🔔 taramanın son adımı — hedef/acil, yüzde, dip, sahte indirim,
+                   alım sonrası, set ve kaynak bozuk uyarıları
   ── ALTYAPI ────────────────────────────────────────────
   models.py     🗄  şema — küresel ürün / kişisel izleme ayrımı
   db.py            bağlantı (SQLite → Postgres)
@@ -215,11 +218,12 @@ keepmoney/
   cekici.py        requests → Playwright (`render: true` kuralında Playwright önce); engel görülünce zincir durur
   aglar.py         SSRF kapısı — iç ağ adresleri reddedilir, yönlendirmeler tek tek denetlenir
   robots.py        robots.txt kuralları (host başına önbellek)
-  siteler.py       site kuralları (siteler/*.yaml — 12 Türk sitesi)
+  siteler.py       site kuralları (siteler/*.yaml — 13 kural: 11 mağaza + akakçe ve cimri)
   throttle.py      site kuyruğu + üstel geri çekilme
   eposta.py        parola sıfırlama ve adres doğrulama e-postası (SMTP)
   toplayici.py     akakçe araması — aday önerir, KULLANICI seçer
-  hata_sayfalari.py okunamayan sayfanın HTML'ini saklar, ağsız inceleme için
+  hata_sayfalari.py
+                   okunamayan sayfanın HTML'ini saklar, ağsız inceleme için
   yedek.py         otomatik günlük SQLite yedeği (doğrulanmış kopya)
   affiliate.py     ortaklık linkleri — kanonik URL'ye dokunmaz
   ── SUNUM ──────────────────────────────────────────────
