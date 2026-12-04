@@ -62,7 +62,7 @@ export default function Duzen() {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/80
-                         backdrop-blur dark:border-slate-800 dark:bg-slate-950/80">
+                         backdrop-blur-sm dark:border-slate-800 dark:bg-slate-950/80">
         <div className="mx-auto flex max-w-5xl items-center gap-4 px-4 py-3">
           <span className="text-lg font-semibold tracking-tight">KeepMoney</span>
 

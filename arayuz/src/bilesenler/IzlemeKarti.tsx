@@ -64,7 +64,7 @@ export default function IzlemeKarti({ izleme }: { izleme: Izleme }) {
       // kart 1099px'e taşıyordu, TÜM kartlar (sinyalsiz olanlar dahil)
       // aynı genişliğe zorlanmıştı çünkü grid sütunları paylaşılıyor.
       className="block min-w-0 rounded-lg border border-slate-200 bg-white p-4
-                 transition hover:border-slate-300 hover:shadow-sm
+                 transition hover:border-slate-300 hover:shadow-xs
                  dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
     >
       <div className="flex items-start justify-between gap-3">
