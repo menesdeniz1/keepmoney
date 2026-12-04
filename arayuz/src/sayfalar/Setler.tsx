@@ -366,7 +366,7 @@ export default function Setler() {
                         }
                         title="Setten çıkar (ürün silinmez)"
                         aria-label={`${u.ad} setten çıkar`}
-                        className="rounded p-1 text-slate-400 hover:text-red-600"
+                        className="rounded-sm p-1 text-slate-400 hover:text-red-600"
                       >
                         <X size={14} />
                       </button>
