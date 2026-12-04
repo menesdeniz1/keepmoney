@@ -161,13 +161,10 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > **Yol Haritası 2 durumu (4 Aralık 2026):**
 >
 > - **Bitti ve `main`'de:** Aşama 1'in tamamı (G1–G8) · Aşama 2: M1, M2, M3,
->   M4, M5, M7, M8 · Aşama 3: T1, T5 · Aşama 4: Y1, Y3, Y4.
-> - **Bitti, PR'ı açık (birleştirme sahibinin):** T2 (#89), T3 (#90), T4
->   (#91), Y2 (#92), inceleme düzeltmeleri (beşinci PR). Beşi zincirdir: T2–T4 aynı
->   dosyalara dokunduğu için her dal bir öncekinin üstünden açıldı, tabanları
->   `main`. **Sırayla birleştir:** #89 → #90 → #91 → #92 → beşinci; her birleştirmeden
->   sonra sıradaki PR'ın farkı kendi işine iner. `t2-fiyat-durumu` dalındaki
->   "YARIM" commit'in üstüne devam edildi (ayrıntı #89'da).
+>   M4, M5, M7, M8 · Aşama 3: T1, T2 (#89), T3 (#90), T4 (#91), T5 · Aşama 4:
+>   Y1, Y2 (#92), Y3, Y4 · zincirin kod incelemesi düzeltmeleri (#93). Aşama
+>   1–4 tamam. T2 için `t2-fiyat-durumu` dalındaki "YARIM" commit'in üstüne
+>   devam edildi (ayrıntı #89'da).
 > - **Başlanmadı:** Aşama 5 (tetikleyiciye bağlıdır).
 > - **T2–T4 ve Y2'den açık kalanlar** (görevlerin istemediği, PR'larda
 >   gerekçesiyle yazılı): arayüzde iki sunucu kuralı kopyası duruyor
@@ -177,8 +174,7 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   `tarama.tarayici_durumu` bunu söyleyebilir) · uzun bir turun ortasında
 >   eklenen ürün ancak o tur bitince alınır; "birkaç dakika" sözü o durumda
 >   kısa kalabilir.
-> - **Zincirin kod incelemesi (4 Aralık 2026) ve düzeltmeleri** beşinci PR'da
->   (`inceleme-duzeltmeleri`, Y2'nin üstünde): bot ekleme onayı durum sorgusu
+> - **Zincirin kod incelemesi (4 Aralık 2026) ve düzeltmeleri** (#93): bot ekleme onayı durum sorgusu
 >   patlasa da gider · "tarayıcı çalışıyor" kararı zamanlayıcının nabzına
 >   dayanır (boş tur ve tek seferlik CLI `tara` artık yanıltmaz) · `/liste`
 >   Telegram sınırının altında parçalara bölünür · set kartı başlığı servisten
