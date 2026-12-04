@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .. import affiliate, analiz, karar
 from ..fiyat import tl
 from ..models import PriceReading, Product, Source, User, Watch
-from ..zaman import tr_bugun, tr_gun, utc_simdi
+from ..zaman import tr_gun, utc_simdi
 
 # ─────────────────────────── Fiyatın yaşı (B1) ───────────────────────────
 #
@@ -46,19 +46,22 @@ def _fiyatli():
 
 
 def fiyat_bayat_gun(fiyat_ts: datetime | None,
-                    bugun: date | None = None) -> int | None:
-    """"N gün önceki fiyat" metnindeki N; fiyat BUGÜN okunduysa ya da hiç
-    fiyatlı okuma yoksa None.
+                    simdi: datetime | None = None) -> int | None:
+    """"N gün önceki fiyat" metnindeki N; fiyat son 24 saat içinde okunduysa
+    ya da hiç fiyatlı okuma yoksa None.
 
-    T2 — yaş fiyatın OKUNDUĞU ANA göre: N = bugünün Türkiye günü − fiyatın
-    okunduğu Türkiye günü. B1'de N yalnızca fiyat günü son kontrol gününden
-    önceyse doluydu; worker kapalıyken (son kontrol de fiyatla aynı eski
-    günde kalır) dün okunmuş fiyat bugünkü gibi metinsiz görünüyordu.
-    `son_kontrol` artık bu karara girmez.
+    T2 — yaş fiyatın OKUNDUĞU ANA göre. N = okunduğu andan `simdi`ye kadar
+    geçen TAM 24 saatlik dilim sayısı (`floor(geçen süre / 24 saat)`).
+    Takvim günü farkı sayılmaz: 23:55'te okunan fiyat 00:05'te "1 gün önceki
+    fiyat" olurdu; 24 saat aralıklı sağlıklı ürünler her gece yarısından
+    sonraki taramaya kadar bu notu taşırdı. `son_kontrol` bu karara girmez
+    (worker kapalıyken 30 saat önce okunmuş fiyat "1 gün önceki fiyat" der).
+
+    Saf: `simdi` naive UTC (`zaman.utc_simdi`); None = şu an.
     """
     if fiyat_ts is None:
         return None
-    n = ((bugun or tr_bugun()) - tr_gun(fiyat_ts)).days
+    n = ((simdi or utc_simdi()) - fiyat_ts) // timedelta(hours=24)
     return n if n >= 1 else None
 
 
@@ -265,8 +268,7 @@ def _fiyat_yasini_yaz(urun: Product, fiyat_ts: datetime | None,
     # ORM nesnesinden okurken bunları da görür. models.py'ye dokunulmadı.
     # `kaynaklar` None ise ürünün yüklü kaynakları okunur.
     urun.fiyat_ts = fiyat_ts
-    urun.fiyat_bayat_gun = fiyat_bayat_gun(
-        fiyat_ts, tr_gun(simdi) if simdi is not None else None)
+    urun.fiyat_bayat_gun = fiyat_bayat_gun(fiyat_ts, simdi)
     urun.fiyat_yasi_metni = fiyat_yasi_metni(urun.fiyat_bayat_gun)
     urun.fiyat_eski = fiyat_eski_mi(fiyat_ts, simdi)
     kod = fiyat_durumu(urun.guncel_fiyat, urun.fiyat_eski,

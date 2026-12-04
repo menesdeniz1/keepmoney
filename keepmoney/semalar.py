@@ -266,9 +266,9 @@ class UrunOzet(BaseModel):
     # B1 — fiyatın GERÇEK yaşı. `son_kontrol` fiyat okunmasa da yenilenir;
     # `fiyat_ts` fiyatlı son okumanın zamanıdır (sütun değil, servis
     # türetir: bkz. servisler/urun.py::fiyat_yasini_isle). `fiyat_bayat_gun`
-    # "N gün önceki fiyat" metnindeki N — T2'den beri fiyatın okunduğu
-    # Türkiye gününe göre: bugün okunduysa None, dün okunduysa 1 (son
-    # kontrol günü karara girmez). Yüzler kuralı yeniden hesaplamaz.
+    # "N gün önceki fiyat" metnindeki N — fiyatın okunduğu ANDAN bu yana
+    # geçen tam 24 saatlik dilim sayısı: 24 saatten yeniyse None, 24–48 saat
+    # 1 (son kontrol günü karara girmez). Yüzler kuralı yeniden hesaplamaz.
     fiyat_ts: datetime | None = None
     fiyat_bayat_gun: int | None = None
     # T2 — metinler serviste üretilir, yüzler (web, CLI, bot) aynen gösterir.

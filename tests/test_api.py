@@ -3127,22 +3127,22 @@ def _fiyat_yasi_kur(istemci, db, b, yol, *, okumalar, son_kontrol,
     return i
 
 
-def test_fiyat_bayat_gun_kurali_turkiye_gunune_gore():
-    """Saf kural: Türkiye günü belirleyici, UTC günü değil; N bugüne göre
-    (T2: fiyatın okunduğu güne göre, son kontrol karara girmez)."""
-    from datetime import date, datetime
+def test_fiyat_bayat_gun_kurali_tam_24_saatlik_dilim():
+    """Saf kural: N = okunduğu andan bu yana geçen TAM 24 saatlik dilim
+    sayısı; Türkiye ya da UTC takvim günü belirleyici değil (bulgu 5)."""
+    from datetime import datetime
 
     from keepmoney.servisler.urun import fiyat_bayat_gun
 
-    bugun = date(2026, 12, 3)
-    # 20:59 UTC = 23:59 TR (2 Aralık); 21:01 UTC = 00:01 TR (3 Aralık).
-    # UTC'de aynı gün, Türkiye'de farklı gün.
-    assert fiyat_bayat_gun(datetime(2026, 12, 2, 20, 59), bugun) == 1
-    assert fiyat_bayat_gun(datetime(2026, 12, 2, 21, 1), bugun) is None
-    # UTC'de farklı gün (1 Aralık 21:01 UTC), Türkiye'de 2 Aralık → 1.
-    assert fiyat_bayat_gun(datetime(2026, 12, 1, 21, 1), bugun) == 1
-    assert fiyat_bayat_gun(datetime(2026, 12, 1, 20, 59), bugun) == 2
-    assert fiyat_bayat_gun(None, bugun) is None
+    # 20:59 UTC = 23:59 TR (2 Aralık); bakış 21:01 UTC = 00:01 TR (3 Aralık):
+    # Türkiye'de gün değişti ama yalnızca 2 dakika geçti → None.
+    assert fiyat_bayat_gun(datetime(2026, 12, 2, 20, 59),
+                           datetime(2026, 12, 2, 21, 1)) is None
+    assert fiyat_bayat_gun(datetime(2026, 12, 1, 21, 1),
+                           datetime(2026, 12, 2, 21, 1)) == 1
+    assert fiyat_bayat_gun(datetime(2026, 11, 30, 21, 0),
+                           datetime(2026, 12, 2, 21, 1)) == 2
+    assert fiyat_bayat_gun(None, datetime(2026, 12, 2, 21, 1)) is None
 
 
 def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
