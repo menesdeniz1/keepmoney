@@ -1486,3 +1486,56 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   Bu değişmez kural testle korunur (`tests/test_set_toplama_girer.py`).
 - Bot set göstermez; SET_HEDEF uyarısı yalnızca bütün üyeler toplama
   girdiğinde yazıldığı için orada sebep gösterilecek üye yoktur.
+
+---
+
+## K80 — Seyrek veride DIP ve SAHTE_INDIRIM yazılmaz; SAHTE_INDIRIM DIP'in freniyle
+
+**Sorun:**
+
+- K70 düşük kapsamada (okunan gün / kapsanan takvim günü < 1/3) yorum
+  cümlesine çekince ekledi, uyarı üretimini bilerek değiştirmedi. 63 güne
+  yayılmış 8 okumada dip "kırılınca" DIP uyarısı gidiyordu; aradaki
+  günlerde daha düşük fiyat olmuş olabilir.
+- SAHTE_INDIRIM, DIP'in koşullarından hiçbirini taşımıyordu: en az okuma
+  günü yoktu (bağlamın kendi kapısı `MIN_GUN` = 5 yetiyordu), 24 saatlik
+  tür freni ve K77'nin "aynı düşüş bir kez" freni yoktu.
+
+**Karar (yol haritası S3-a, V2):**
+
+- DIP ve SAHTE_INDIRIM'in ortak koşulları tek yardımcıda:
+  `uyari_uretimi.UyariUretici._tarihsel_uyari_serbest`. Sırayla: bağlam var
+  ve en az `analiz.UYARI_EN_AZ_GUN` (7) okuma günü; `baglam.dusuk_kapsama`
+  değil; son `DIP_BEKLEME_SAAT` (24) içinde aynı türde uyarı yok
+  (`_yakin_uyari_var`, tür başına); aynı düşüş son 24 saatte HEDEF/YUZDE ile
+  bildirilmemiş (`_ayni_fiyat_icin_bildirildi`, K77). Tetikleyici olay
+  (dip kırıldı / şişirilmiş fiyattan düşüş) dalda kalır.
+- Kapsama bilinmiyorsa (`kapsam_gun == 0`) kapsama koşulu engellemez;
+  `dusuk_kapsama`'nın tanımı değişmedi.
+- HEDEF/ACİL, YUZDE, ALIM_SONRASI, SET_HEDEF ve kaynak sağlığı uyarıları
+  değişmedi. Yüzlerdeki sinyal, rozet ve çekince cümlesi (F4) değişmedi.
+  Yeni kullanıcı metni yok.
+
+**Neden:**
+
+- İkisi de "bu fiyat geçmişe göre şöyle" iddiasıdır. Geçmişin çoğu
+  görülmediyse iddia kurulamaz; K70'in cümleye koyduğu çekince bildirimde
+  yoktu ve bildirim, cümleden daha güçlü bir söz verir.
+- Koşullar kopyalansaydı iki dal zamanla ayrışırdı (K77'nin freni yalnızca
+  DIP'e eklenmişti). Tek yardımcı bunu önler.
+- Fren tür başına: bir DIP uyarısı SAHTE_INDIRIM'i durdurmaz. İki tür
+  pratikte aynı fiyatta oluşmaz (biri dipte, öteki medyanın %10 üstünde);
+  ortak fren yalnızca birbirini yanlışlıkla susturabilirdi.
+- Alternatif (b) (hedefsiz izlemede "son doğrulanmış okumadan beri %X
+  düşüş" varsayılanı) reddedildi: yeni bir gürültü kaynağı olur.
+
+**Sonuç:**
+
+- Düşük kapsamada DIP ve SAHTE_INDIRIM yazılmaz; ürün yeterince sık
+  okununca kendiliğinden geri gelir.
+- SAHTE_INDIRIM: 5-6 okuma gününde artık yazılmaz; aynı izlemeye 24 saat
+  içinde ikinci kez yazılmaz; son 24 saatte aynı ya da daha düşük fiyat
+  HEDEF/YUZDE ile bildirildiyse (aynı turda yazılan HEDEF/YUZDE dahil)
+  yazılmaz.
+- DIP'in davranışı kapsama koşulu dışında aynı. Testler:
+  `tests/test_v2_seyrek_veri_uyari.py`.
