@@ -251,7 +251,7 @@ export default function IzlemeDetay() {
                             : [...izleme.set_idler, s.id],
                         })
                       }
-                      className="h-4 w-4 rounded border-slate-300 dark:border-slate-700"
+                      className="h-4 w-4 rounded-sm border-slate-300 dark:border-slate-700"
                     />
                     <span>{s.ad}</span>
                     {s.hedef_butce != null && (

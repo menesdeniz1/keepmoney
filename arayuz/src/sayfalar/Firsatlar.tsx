@@ -105,7 +105,7 @@ function FirsatSatiri({
     <Link
       to={`/izleme/${izleme.id}`}
       className="flex min-w-0 items-center gap-3 rounded-lg border border-slate-200 bg-white
-                 p-3 transition hover:border-slate-300 hover:shadow-sm
+                 p-3 transition hover:border-slate-300 hover:shadow-xs
                  dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
     >
       <div className="min-w-0 flex-1">
