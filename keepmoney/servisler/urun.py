@@ -412,9 +412,9 @@ def okumalar(db: Session, urun_id: int) -> list[analiz.Okuma]:
 def stok_yok_gunleri(db: Session, urun_id: int) -> dict[int, set[date]]:
     """BACKLOG B4 — kaynak başına, "tarandı ve stokta yoktu" günleri.
 
-    `okumalar()`in `if f` süzgeci bu satırları (fiyat=None) zaten atıyor —
-    doğru davranış, medyan/dip hesabı stok-yok satırlarını hiç görmemeli.
-    Ama grafiğin "hiç taranmadı" ile "tarandı, stokta yoktu"yu ayırabilmesi
+    `okumalar()` bu satırları `fiyat=None` olarak verir (V1/K82: çok
+    kaynaklı seride "okundu, alınamıyordu" bilgisi gerekir); medyan/dip
+    hesabına fiyat olarak girmezler. Grafiğin "hiç taranmadı" ile "tarandı, stokta yoktu"yu ayırabilmesi
     için AYRI bir sorgu gerekiyor: ilki boşluk hiç göstermez, ikincisi
     çizgiyi keser (bkz. gunluk_seri/kaynak_serileri).
     """
