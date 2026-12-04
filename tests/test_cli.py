@@ -364,10 +364,9 @@ def _fiyatli_izleme(db, u, url, fiyat_gun_once, son_kontrol_gun_once=0):
 
 
 def _beklenen_gun(gun_once: int) -> int:
-    from datetime import timedelta
-
-    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
-    return (tr_bugun() - tr_gun(utc_simdi() - timedelta(days=gun_once))).days
+    """Bulgu 5 — N, okunduğu andan geçen tam 24 saatlik dilim sayısı:
+    `gun_once` tam gün önce okunan fiyatta N = `gun_once`."""
+    return gun_once
 
 
 def test_liste_bayat_fiyatta_yas_metni_ve_json_alanlari(fabrika, db, capsys):

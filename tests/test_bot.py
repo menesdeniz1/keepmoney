@@ -141,11 +141,9 @@ def _fiyat_yasli_kart(db, ad, satici, fiyat_gun_once):
 
 
 def test_urun_karti_bayat_fiyatta_yasi_soyler(db):
-    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
-
     metin = _fiyat_yasli_kart(db, "Kulaklık", "Mağaza", 12)
-    n = (tr_bugun() - tr_gun(utc_simdi() - timedelta(days=12))).days
-    assert f"🕰 {n} gün önceki fiyat" in metin
+    # Bulgu 5 — tam 24 saatlik dilim: 12 gün önce okunan fiyat → 12.
+    assert "🕰 12 gün önceki fiyat" in metin
 
 
 def test_urun_karti_taze_fiyatta_yas_satiri_yok(db):

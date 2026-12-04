@@ -3154,7 +3154,7 @@ def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
     • hiç fiyatlı okuma yok → ikisi de None."""
     from datetime import timedelta
 
-    from keepmoney.zaman import tr_bugun, tr_gun, utc_simdi
+    from keepmoney.zaman import utc_simdi
 
     b = kayit_ol(istemci)
     simdi = utc_simdi()
@@ -3176,11 +3176,12 @@ def test_fiyat_yasi_liste_detay_ve_firsatlarda(istemci, db):
     for i in (bayat, taze, ayni_gun, fiyatsiz):
         _urun_kur(db, i, sinyal="dip", yuzdelik=50, gecmis_gun=10)
 
-    beklenen_n = (tr_bugun() - tr_gun(eski)).days
+    # Bulgu 5 — N, okunduğu andan geçen tam 24 saatlik dilim sayısı.
+    beklenen_n = 10
     beklenen = {
         bayat: (eski, beklenen_n),
         taze: (simdi, None),
-        ayni_gun: (bes_gun, (tr_bugun() - tr_gun(bes_gun)).days),
+        ayni_gun: (bes_gun, 5),
         fiyatsiz: (None, None),
     }
 
