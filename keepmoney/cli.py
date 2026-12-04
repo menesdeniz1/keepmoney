@@ -894,6 +894,13 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                      "izleme_idler": izleme_idleri.get(u.id, [])}
                     for u in urunler]
     cekici = a.cekici_fabrikasi()
+    # Çekici ve robots denetimi structlog'la günlük yazar; CLI günlüğü
+    # yapılandırmadığı için structlog varsayılanı STDOUT'a basar ve `--json`
+    # çıktısı tek geçerli belge olmaktan çıkardı (gerçek taramada
+    # `robots_beyan_yok` satırı JSON'un önüne düştü). Tarama boyunca günlük
+    # stderr'e (`k_kaynak_ara` ile aynı çare).
+    gercek_stdout = sys.stdout
+    sys.stdout = sys.stderr
     try:
         # S5 — engelli kaynağın beklemesini YALNIZCA tek `--izleme <id>` aşar;
         # tur, `--set`, `--gunluk` ve çoklu istek aşmaz (kural worker'da).
@@ -957,6 +964,7 @@ def k_tara(db: Session, a) -> tuple[object, str]:
         kapat = getattr(cekici, "kapat", None)
         if kapat is not None:
             kapat()
+        sys.stdout = gercek_stdout
     if gunluk is not None:
         # Seçimde bütün kaynakları engel beklemesinde bulunan ürünler
         # taranmadı; satırları yine görünür (ad ve zaman seçimde yok).
