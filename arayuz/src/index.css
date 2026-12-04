@@ -1,6 +1,238 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+/* Koyu tema: Tailwind 3'teki gibi işletim sisteminin tercihi
+   (`prefers-color-scheme`). v4'ün varsayılanı da bu; ayrıca bir
+   `@custom-variant dark` tanımı gerekmiyor. */
+
+@theme {
+  /* Sinyal renkleri analiz katmanıyla birebir: dip / ucuz / pahali */
+  --color-dip: #16a34a;
+  --color-ucuz: #ca8a04;
+  --color-pahali: #dc2626;
+
+  /* Satır yükseklikleri v3'teki gibi MUTLAK (rem). v4 bunları oran olarak
+     veriyor (`text-sm` → 1.4286); oran miras kalınca `text-sm` bir ebeveynin
+     içindeki `text-[11px]` rozet 20px yerine 15.7px yüksekliğe iniyor
+     (ör. üst menüdeki okunmamış bildirim sayacı). */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl--line-height: 2.5rem;
+}
+
+/* Renk paleti: v4 renkleri OKLCH'de ve daha doygun (ör. red-600 #dc2626 →
+   ≈#e7000b; ilerleme çubuğu ve sinyal rozetlerinde gözle görülüyor). Arayüzde
+   kullanılan aileler v3'ün sRGB değerleriyle sabitleniyor. gray, yalın
+   `border` ve yer tutucu uyumluluk kuralları için. Yeni bir aile
+   kullanılırsa v4 değeriyle gelir. */
+@theme {
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
+
+  --color-gray-50: #f9fafb;
+  --color-gray-100: #f3f4f6;
+  --color-gray-200: #e5e7eb;
+  --color-gray-300: #d1d5db;
+  --color-gray-400: #9ca3af;
+  --color-gray-500: #6b7280;
+  --color-gray-600: #4b5563;
+  --color-gray-700: #374151;
+  --color-gray-800: #1f2937;
+  --color-gray-900: #111827;
+  --color-gray-950: #030712;
+
+  --color-red-50: #fef2f2;
+  --color-red-100: #fee2e2;
+  --color-red-200: #fecaca;
+  --color-red-300: #fca5a5;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #dc2626;
+  --color-red-700: #b91c1c;
+  --color-red-800: #991b1b;
+  --color-red-900: #7f1d1d;
+  --color-red-950: #450a0a;
+
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+  --color-amber-900: #78350f;
+  --color-amber-950: #451a03;
+
+  --color-yellow-50: #fefce8;
+  --color-yellow-100: #fef9c3;
+  --color-yellow-200: #fef08a;
+  --color-yellow-300: #fde047;
+  --color-yellow-400: #facc15;
+  --color-yellow-500: #eab308;
+  --color-yellow-600: #ca8a04;
+  --color-yellow-700: #a16207;
+  --color-yellow-800: #854d0e;
+  --color-yellow-900: #713f12;
+  --color-yellow-950: #422006;
+
+  --color-green-50: #f0fdf4;
+  --color-green-100: #dcfce7;
+  --color-green-200: #bbf7d0;
+  --color-green-300: #86efac;
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-600: #16a34a;
+  --color-green-700: #15803d;
+  --color-green-800: #166534;
+  --color-green-900: #14532d;
+  --color-green-950: #052e16;
+
+  --color-emerald-50: #ecfdf5;
+  --color-emerald-100: #d1fae5;
+  --color-emerald-200: #a7f3d0;
+  --color-emerald-300: #6ee7b7;
+  --color-emerald-400: #34d399;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-emerald-700: #047857;
+  --color-emerald-800: #065f46;
+  --color-emerald-900: #064e3b;
+  --color-emerald-950: #022c22;
+
+  --color-blue-50: #eff6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-200: #bfdbfe;
+  --color-blue-300: #93c5fd;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #1d4ed8;
+  --color-blue-800: #1e40af;
+  --color-blue-900: #1e3a8a;
+  --color-blue-950: #172554;
+
+  --color-indigo-50: #eef2ff;
+  --color-indigo-100: #e0e7ff;
+  --color-indigo-200: #c7d2fe;
+  --color-indigo-300: #a5b4fc;
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #6366f1;
+  --color-indigo-600: #4f46e5;
+  --color-indigo-700: #4338ca;
+  --color-indigo-800: #3730a3;
+  --color-indigo-900: #312e81;
+  --color-indigo-950: #1e1b4b;
+}
+
+/* v3 davranışı: `hover:` her ortamda `:hover`. v4 onu yalnızca
+   `(hover: hover)` medya sorgusunun içinde üretiyor; dokunmatik
+   ekranlarda görünüm değişmesin diye eski hâli korunuyor. */
+@custom-variant hover (&:hover);
+
+/* ── Tailwind 3 varsayılanlarını geri getiren uyumluluk kuralları ──
+   v4'ün preflight'ı bu noktalarda v3'ten farklı. Görünüm aynı kalsın diye
+   v3 değerleri burada; kaldırılırsa ilgili öğelere açık sınıf eklenmeli. */
+@layer base {
+  /* Yalın `border`: v4'te varsayılan kenarlık rengi `currentColor`,
+     v3'te gray-200 idi. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+
+  /* Yer tutucu: v4'te metin renginin yarı saydamı, v3'te gray-400. */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+
+  /* Düğme imleci: v4'te tarayıcı varsayılanı (ok), v3'te el. */
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Form alanları: v4 hepsinin arka planını saydam, köşesini sıfır yapıyor;
+     v3 yalnızca düğmelere dokunuyordu. Arka plan sınıfı olmayan alanlar
+     tarayıcının alan rengini (açıkta beyaz, koyuda koyu gri) korusun. */
+  input:not([type='button'], [type='reset'], [type='submit']),
+  select,
+  optgroup,
+  textarea {
+    background-color: revert;
+    border-radius: revert;
+  }
+
+  /* v4 preflight'ı `*` üzerinde margin ve padding'i sıfırlıyor; v3 yalnızca
+     belirli öğeleri sıfırlıyordu. Geri gelen tarayıcı varsayılanları:
+     tablo hücrelerinin 1px dolgusu (kaynak tablosu başlığı 1px kısalıyordu)
+     ve `<dialog>`un `margin: auto`'su (sıfırlanınca onay penceresi ortada
+     değil sol üst köşede açılıyor). */
+  /* 1px tarayıcının UA stil sayfasından değil, tablonun varsayılan
+     `cellpadding` ipucundan geliyor; `revert` onu geri getirmiyor. */
+  th,
+  td {
+    padding: 1px;
+  }
+
+  dialog {
+    margin: revert;
+  }
+}
+
+/* `space-y-*`: v4 boşluğu "son olmayan" çocukların ALTINA koyuyor
+   (`:where(.space-y-3 > :not(:last-child))`), v3 "ilk olmayan görünür"
+   çocukların ÜSTÜNE koyuyordu. Fark, ilk çocuk `sr-only` gibi akış dışı
+   olduğunda ya da çocukların kendi `mt-*`/`mb-*` sınıfları olduğunda
+   görünüyor. v3 seçicisi aynen geri getiriliyor; ikinci kural v4'ün
+   (özgüllüğü sıfır) kuralını etkisizleştiriyor ama özgüllüğü (0,0,1)
+   olduğu için çocuğun kendi margin sınıflarını ezmiyor — v3'teki gibi. */
+@utility space-y-* {
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-top: calc(var(--spacing) * --value(number));
+    margin-bottom: 0;
+  }
+  :where(&) > :not(km-yok) {
+    margin-block: 0;
+  }
+}
+
+/* `divide-y` ve `divide-<renk>`: aynı yön değişikliği (v4 çizgiyi son
+   olmayanın ALTINA, v3 ilk olmayanın ÜSTÜNE çiziyordu). Tabloda
+   (`border-collapse`) bu satırları 1px kaydırıyor (kaynak tablosu). */
+@utility divide-y {
+  & > :not([hidden]) ~ :not([hidden]) {
+    border-top-width: 1px;
+    border-bottom-width: 0;
+  }
+  :where(&) > :not(km-yok) {
+    border-bottom-width: 0;
+  }
+}
+
+@utility divide-* {
+  & > :not([hidden]) ~ :not([hidden]) {
+    border-color: --value(--color-*);
+  }
+}
 
 :root { color-scheme: light dark; }
 body { @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100; }

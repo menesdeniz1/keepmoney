@@ -102,7 +102,7 @@ export default function UyariKurulumu({
             type="checkbox"
             checked={hedefAcik}
             onChange={(e) => degistir({ hedefAcik: e.target.checked })}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700"
+            className="mt-0.5 h-4 w-4 rounded-sm border-slate-300 dark:border-slate-700"
           />
           <span className="flex-1">
             <span className="font-medium">Hedef fiyat</span>
@@ -152,7 +152,7 @@ export default function UyariKurulumu({
             checked={yuzdeAcik}
             disabled={!yuzdeMumkunMu}
             onChange={(e) => degistir({ yuzdeAcik: e.target.checked })}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-700"
+            className="mt-0.5 h-4 w-4 rounded-sm border-slate-300 dark:border-slate-700"
           />
           <span className="flex-1">
             <span className="font-medium">Yüzde düşüş</span>
