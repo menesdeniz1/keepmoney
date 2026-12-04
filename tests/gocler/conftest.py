@@ -25,6 +25,7 @@ durduğunu doğrula; geri almayı da veri varken dene (neden: bkz.
 """
 from __future__ import annotations
 
+import logging
 import pathlib
 
 import pytest
@@ -32,6 +33,26 @@ import sqlalchemy as sa
 from alembic.config import Config
 
 KOK = pathlib.Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _gunlukleri_koru():
+    """`migrations/env.py`nin `fileConfig`i o an var olan bütün logger'ları
+    KAPATIYOR (`disable_existing_loggers`) ve kök işleyicileri değiştiriyor.
+    Bu dizin alfabetik olarak `test_ayarlar.py`den ÖNCE koşuyor; durum geri
+    yüklenmezse oradaki `caplog` testleri uyarıyı göremiyordu. Göç testleri
+    eskiden yalnızca sonda koşan `test_gocler.py`de olduğu için görünmüyordu."""
+    yonetici = logging.Logger.manager
+    once = {ad: g.disabled for ad, g in yonetici.loggerDict.items()
+            if isinstance(g, logging.Logger)}
+    kok = logging.getLogger()
+    seviye, isleyiciler = kok.level, list(kok.handlers)
+    yield
+    for ad, g in yonetici.loggerDict.items():
+        if isinstance(g, logging.Logger):
+            g.disabled = once.get(ad, False)
+    kok.setLevel(seviye)
+    kok.handlers[:] = isleyiciler
 
 
 @pytest.fixture
