@@ -1331,9 +1331,10 @@ class Tarayici(UyariUretici):
                    .filter(PriceReading.product_id == product_id,
                            PriceReading.ts >= sinir)
                    .order_by(PriceReading.ts).all())
+        satirlar = (analiz.okuma_satiri(ts, f, s, stokta)
+                    for ts, f, s, stokta in pencere)
         return (self._eski_gunluk_minimumlar(product_id, sinir)
-                + [analiz.Okuma(ts=ts, fiyat=f or None, source_id=s)
-                   for ts, f, s, stokta in pencere if f or not stokta])
+                + [o for o in satirlar if o is not None])
 
     @staticmethod
     def _gecmis_penceresi_baslangici() -> datetime:
