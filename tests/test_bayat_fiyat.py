@@ -224,13 +224,13 @@ def test_cli_liste_ve_detay_eski_fiyatta_hedefte_demez(fabrika, db, capsys):
 def test_bot_liste_durum_ve_kart_eski_fiyatta_hedefte_demez(db):
     _izleme(db, "A eski", okuma_once=ESKI)
     _izleme(db, "B uzak", fiyat=1500.0, okuma_once=TAZE)
-    _izleme(db, "C taze", okuma_once=TAZE)
+    c_taze = _izleme(db, "C taze", okuma_once=TAZE)
     izlemeler = izleme_svc.izlemeler(db, _kullanici(db))
 
     liste = kartlar.liste_metni(izlemeler)
     satirlar = [s for s in liste.splitlines() if s.startswith("• ")]
     # Hedefte olan (yalnızca taze) başta; eski ürün adıyla sıralanır.
-    assert satirlar[0].startswith("• C taze") and satirlar[0].endswith("🎯")
+    assert satirlar[0].startswith(f"• #{c_taze.id} C taze") and satirlar[0].endswith("🎯")
     eski_satiri = next(s for s in satirlar if "A eski" in s)
     assert "🎯" not in eski_satiri
     assert "🕰 fiyat eski" in eski_satiri

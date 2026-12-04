@@ -578,7 +578,7 @@ def test_liste_metninde_de_kacirilir(db):
     metin = kartlar.liste_metni([w])
     duz, varliklar = _telegram_md1_coz(metin)
     assert not [v for v in varliklar if v[0] in ("italik", "kod", "baglanti")]
-    assert f"• {ad} — " in duz, "ad ekranda değişmiş görünüyor"
+    assert f"• #{w.id} {ad} — " in duz, "ad ekranda değişmiş görünüyor"
 
 
 def test_md_kacir_tum_ozel_karakterleri_kapsar():
