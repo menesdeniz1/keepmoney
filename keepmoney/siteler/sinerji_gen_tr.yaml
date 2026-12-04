@@ -13,3 +13,8 @@ render: false
 # taşıyor — o değer fiyat değildir; JSON-LD `OutOfStock` beyanı ürünü
 # "stokta yok" yapar ve fiyat yazılmaz.
 fiyat_secici: ".priceWrapper span.price"
+# JSON-LD'den BAĞIMSIZ tükenme kanıtı: "Stoğa Gelince Haber Ver" düğmesi
+# (`.productActions .stockAlert`). Gerçek sayfalarda yalnızca tükenmiş üründe
+# var (1/1); stoktaki iki üründe yerinde "İndirim Alarmı" duruyor, `.stockAlert`
+# hiç yok (0/2). JSON-LD bozulsa da 1,00 TL yer tutucusu yazılmaz.
+tukendi_secici: ".productActions .stockAlert"

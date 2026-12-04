@@ -383,6 +383,11 @@ gösteriyor. Ürünün pratik cevabı zaten var. Bu bir *merak*, blokaj değil.
 > (`_ld_ardisik_degerler`), kural `fiyat_secici: ".priceWrapper span.price"`.
 > Şimdi: 2 stoktaki ürün JSON-LD'den görünen fiyatla aynı (35.132,72 ·
 > 699,00), tükenmiş ürün `stok_yok` (fiyat yazılmaz), başlıklar doğru.
+> 1,00 TL koruması JSON-LD'ye bağlı kalmasın diye yeni kural anahtarı
+> `tukendi_secici` (`satista_secici`nin tersi): sinerji'de
+> `.productActions .stockAlert` ("Stoğa Gelince Haber Ver") — gerçek
+> sayfalarda tükenmiş üründe 1/1 var, stoktakilerde 0/2. Bulunursa sayfadaki
+> fiyat yok sayılır, ürün "stokta yok" okunur.
 > `incehesap`, `itopya`, `mediamarkt`, `cimri`, `tebilon` için gerçek sayfa
 > hâlâ YOK — dokunulmadı.
 

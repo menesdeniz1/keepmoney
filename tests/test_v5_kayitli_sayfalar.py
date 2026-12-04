@@ -15,8 +15,15 @@ import re
 from pathlib import Path
 
 import pytest
+from sqlalchemy.orm import sessionmaker
 
 from keepmoney import ayikla, siteler
+
+# Şema `motor` fikstüründe kurulur; modeller ondan ÖNCE içe aktarılmalı.
+from keepmoney.models import PriceReading, Product, Source, User, Watch
+from keepmoney.throttle import HostThrottle
+from keepmoney.worker import Tarayici
+from tests.test_worker import SahteCekici
 
 SAYFALAR = Path(__file__).resolve().parent / "sayfalar"
 
@@ -63,25 +70,112 @@ def test_sinerji_stoktaki_urun_json_ld_fiyatini_okur():
                         "Ram (KF560C30BBEAK2-32TR)")
 
 
-def test_sinerji_fiyat_kutusu_seciciyle_de_ayni_fiyat():
-    """JSON-LD olmasa da kural dosyasındaki seçici görünen fiyatı okur
-    (eski `.product-price` seçicisi gerçek sayfada HİÇ yoktu)."""
-    html = (SAYFALAR / "sinerji_stokta.html").read_text(encoding="utf-8")
+def _ld_ve_meta_fiyatsiz(dosya: str) -> str:
+    html = (SAYFALAR / dosya).read_text(encoding="utf-8")
     html = re.sub(r"<script type=\"application/ld\+json\">.*?</script>", "",
                   html, flags=re.DOTALL)
-    html = re.sub(r"<meta[^>]*price[^>]*>", "", html)
-    assert ayikla.fiyat_ayikla(html, siteler.kural("sinerji.gen.tr")) == (
-        35132.72, "secici")
+    return re.sub(r"<meta[^>]*price[^>]*>", "", html)
+
+
+# Fiyat kutusundan ÖNCE gelen, farklı fiyatlı bir `span.price` (ör. öneri
+# kartı). Gerçek sayfada yok — sentetik tuzak: genel `span.price` seçicisi
+# (`ayikla.GENEL_SECICILER`) belge sırasıyla ÖNCE bunu yakalar. Yalnızca
+# kural seçicisi (`.priceWrapper span.price`) doğru kutuyu seçer.
+_TUZAK = '<div class="oneri"><span class="price">₺ 99,00</span></div>'
+
+
+def test_sinerji_kural_secicisi_dogru_fiyat_kutusunu_secer():
+    """JSON-LD ve meta olmadan fiyatı KURAL seçicisi okur (eski
+    `.product-price` gerçek sayfada HİÇ yoktu; fiyat genel `span.price`'tan
+    tesadüfen geliyordu). Tuzak, kural seçicisi bozulur ya da silinirse bu
+    testi kırmızıya çevirir."""
+    html = _ld_ve_meta_fiyatsiz("sinerji_stokta.html").replace(
+        '<div class="productInfo">', _TUZAK + '<div class="productInfo">')
+    kural_ = siteler.kural("sinerji.gen.tr")
+    assert ayikla.fiyat_ayikla(html, kural_) == (35132.72, "secici")
+    # Kanıt: kural seçicisi olmadan (ya da eskisiyle) aynı sayfa tuzağı okur.
+    kuralsiz = {k: v for k, v in kural_.items() if k != "fiyat_secici"}
+    assert ayikla.fiyat_ayikla(html, kuralsiz) == (99.0, "secici")
+    assert ayikla.fiyat_ayikla(
+        html, {**kural_, "fiyat_secici": ".product-price"}) == (99.0, "secici")
 
 
 def test_sinerji_tukenmis_urunun_yer_tutucu_fiyati_stok_yok_olur():
     """Tükenmiş üründe sayfa `product:price:amount=1.00` taşıyor. Eskiden
     bu 1,00 TL ürün fiyatı diye okunuyordu (JSON-LD bozuk sayılıp
-    düşürüldüğü için `OutOfStock` beyanı görülmüyordu). Şimdi beyan
-    okunur: `stok_yok` → worker fiyat YAZMAZ."""
+    düşürüldüğü için `OutOfStock` beyanı görülmüyordu)."""
     c = _cikar("sinerji_tukendi.html", "sinerji.gen.tr")
     assert c.stok_yok
     assert c.baslik.startswith("Lian Li Lancool 217 INF ARGB Siyah")
+
+
+def _ld_bozuk(dosya: str) -> str:
+    """Ürün adına kaçışsız `"` sokar: JSON-LD hiç ayrışmaz."""
+    html = (SAYFALAR / dosya).read_text(encoding="utf-8")
+    bozuk = html.replace('"name": "', '"name": "17" "', 1)
+    assert bozuk != html
+    assert ayikla._ld_bloklari(ayikla._corba(bozuk)) == []
+    return bozuk
+
+
+def test_sinerji_tukenmis_json_ld_bozuksa_da_dom_kanitiyla_stok_yok():
+    """1,00 TL koruması yalnızca JSON-LD'ye bağlı kalmamalı. JSON-LD
+    ayrışmasa da "Stoğa Gelince Haber Ver" düğmesi (`tukendi_secici`)
+    ürünü tükenmiş yapar; worker `stok_yok`ta fiyat yazmaz."""
+    html = _ld_bozuk("sinerji_tukendi.html")
+    kural_ = siteler.kural("sinerji.gen.tr")
+    assert ayikla.cikar(html, kural_).stok_yok
+    # Kanıt: kural anahtarı olmadan aynı sayfa 1,00 TL'yi satılık okurdu.
+    kuralsiz = {k: v for k, v in kural_.items() if k != "tukendi_secici"}
+    c = ayikla.cikar(html, kuralsiz)
+    assert (c.fiyat, c.guven, c.stok_yok) == (1.0, "meta", False)
+
+
+def test_sinerji_stoktaki_urun_tukendi_kanitindan_etkilenmez():
+    """Stoktaki gerçek sayfada `.productActions` var ama `.stockAlert`
+    yok; JSON-LD bozuk olsa da fiyat okunur, stok_yok değil."""
+    for html in ((SAYFALAR / "sinerji_stokta.html").read_text(encoding="utf-8"),
+                 _ld_bozuk("sinerji_stokta.html")):
+        c = ayikla.cikar(html, siteler.kural("sinerji.gen.tr"))
+        assert c.fiyat == 35132.72 and not c.stok_yok
+
+
+def test_tukendi_secici_fiyat_yokken_de_stok_yok_der():
+    html = '<div class="productActions"><a class="stockAlert">Haber ver</a></div>'
+    assert ayikla.stok_yok_mu(html, {"tukendi_secici": ".stockAlert"})
+    assert not ayikla.stok_yok_mu(html, {})
+
+
+def test_worker_tukenmis_sinerji_sayfasinda_fiyat_yazmaz(motor):
+    """`cikar` tükenmiş sayfada da `fiyat=1.0` döndürür; fiyatın YAZILMAMASI
+    worker'ın `stok_yok` dalına bağlı. Uçtan uca: sahte çekiciyle gerçek
+    örnek okunur, kaynak STOKTA_YOK olur, hiçbir yere 1,00 yazılmaz."""
+    url = ("https://www.sinerji.gen.tr/"
+           "lian-li-lancool-217-inf-argb-siyah-usb-32-e-atx-mid-tower-kasa-p-57222")
+    db = sessionmaker(bind=motor)()
+    try:
+        u = User(email="a@x.com", password_hash="x")
+        p = Product(ad="Lian Li Lancool 217", izleyen_sayisi=1)
+        db.add_all([u, p])
+        db.commit()
+        s = Source(product_id=p.id, url=url, host="sinerji.gen.tr")
+        db.add_all([s, Watch(user_id=u.id, product_id=p.id)])
+        db.commit()
+        # JSON-LD sağlam ve bozuk: iki yoldan da sonuç aynı olmalı.
+        for html in ((SAYFALAR / "sinerji_tukendi.html").read_text(encoding="utf-8"),
+                     _ld_bozuk("sinerji_tukendi.html")):
+            t = Tarayici(db, SahteCekici({url: html}), HostThrottle(min_gap=0))
+            t.urun_tara(p)
+            db.refresh(s)
+            db.refresh(p)
+            assert s.durum == "STOKTA_YOK"
+            assert s.son_fiyat is None
+            assert p.guncel_fiyat is None
+            okumalar = db.query(PriceReading).filter_by(source_id=s.id).all()
+            assert okumalar and all(o.fiyat is None and o.stokta_var is False
+                                    for o in okumalar)
+    finally:
+        db.close()
 
 
 def test_incele_tukenmis_urunun_sayfadaki_fiyatini_okunmus_saymaz(
