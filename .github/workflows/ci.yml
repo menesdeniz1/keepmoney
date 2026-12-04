@@ -152,7 +152,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt playwright
-      - run: playwright install --with-deps chromium
+      # `--with-deps` her koşuda apt'tan ~40 MB yazı tipi ve kütüphane indirir;
+      # koşucunun apt aynası (azure.archive.ubuntu.com) ara sıra ~30 KB/sn'ye
+      # düşüyor ve iş 10 dakikalık zaman aşımına takılıyordu (4 Aralık 2026'da
+      # dört koşu). Koşucu imajında Chrome'un bağımlılıkları zaten kurulu:
+      # önce yalnızca tarayıcı iner, açılamazsa bağımlılıklar da kurulur.
+      - name: Chromium'u kur
+        run: |
+          playwright install chromium
+          if ! python -c "from playwright.sync_api import sync_playwright as p; b = p().start().chromium.launch(headless=True); b.close()"; then
+            echo "::warning::Chromium sistem bağımlılıkları olmadan açılamadı; apt ile kuruluyor"
+            playwright install-deps chromium
+          fi
       # Testler tarayıcı yoksa MODÜL DÜZEYİNDE ATLANIR (tests/test_playwright.py:
       # `pytest.skip(..., allow_module_level=True)`) ve iş yeşil görünür. Bu
       # adım tarayıcının gerçekten açıldığını açıkça doğrular: açılamazsa iş
@@ -193,7 +204,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt playwright
-      - run: playwright install --with-deps chromium
+      # `--with-deps` her koşuda apt'tan ~40 MB yazı tipi ve kütüphane indirir;
+      # koşucunun apt aynası (azure.archive.ubuntu.com) ara sıra ~30 KB/sn'ye
+      # düşüyor ve iş 10 dakikalık zaman aşımına takılıyordu (4 Aralık 2026'da
+      # dört koşu). Koşucu imajında Chrome'un bağımlılıkları zaten kurulu:
+      # önce yalnızca tarayıcı iner, açılamazsa bağımlılıklar da kurulur.
+      - name: Chromium'u kur
+        run: |
+          playwright install chromium
+          if ! python -c "from playwright.sync_api import sync_playwright as p; b = p().start().chromium.launch(headless=True); b.close()"; then
+            echo "::warning::Chromium sistem bağımlılıkları olmadan açılamadı; apt ile kuruluyor"
+            playwright install-deps chromium
+          fi
       # Tarayıcı açılamazsa testler atlanıp iş yeşil kalabilir; açıkça doğrula.
       - name: Chromium açılıyor mu
         run: |
