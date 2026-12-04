@@ -50,9 +50,9 @@ YENIDEN_KUR_VARSAYILAN_GUN = analiz.YENIDEN_KUR_VARSAYILAN_GUN
 # "bir daha rahatsız etme" dedi.
 EK_DUSUS_YUZDE = 3.0
 
-# Aynı izlemeye bu süre içinde ikinci bir DIP uyarısı gitmez (bkz.
-# `_yakin_dip_uyarisi_var`). Şemada DIP'e özel bekleme alanı yok; son DIP
-# kaydı `Alert` tablosundan okunur.
+# Aynı izlemeye bu süre içinde ikinci bir DIP (K80'den beri SAHTE_INDIRIM de)
+# uyarısı gitmez (bkz. `_yakin_uyari_var`). Şemada bu türlere özel bekleme
+# alanı yok; son kayıt `Alert` tablosundan okunur.
 DIP_BEKLEME_SAAT = 24
 
 # "Aldım"dan sonraki uyarı penceresi (E1; bkz. `_alim_sonrasi_uyarisi`).
@@ -258,10 +258,11 @@ class UyariUretici:
         # `dip_kirildi` gün boyunca HER taramada True kalır (bugün hariç
         # tutulan dip kırılmış olarak durur) ve bu dalın bekleme süresi
         # yoktu: fiyat hiç değişmese de her tur yeni DIP uyarısı yazılıyordu.
-        # Şema değiştirmeden fren: son 24 saatte bu izlemeye DIP gittiyse yok.
-        elif (dip_kirildi and onceki_dip and baglam
-              and baglam.gun_sayisi >= analiz.UYARI_EN_AZ_GUN
-              and not self._yakin_dip_uyarisi_var(w, simdi)
+        # Gün şartı, kapsama ve 24 saatlik tür freni
+        # `_tarihsel_uyari_serbest`te (SAHTE_INDIRIM ile ortak, MIMARI K80);
+        # "aynı düşüş bir kez" (K77) yalnızca DIP'te.
+        elif (dip_kirildi and onceki_dip
+              and self._tarihsel_uyari_serbest(w, "DIP", baglam, simdi)
               and not self._ayni_fiyat_icin_bildirildi(w, fiyat, simdi)):
             sure = baglam.en_dusuk_gun
             baslik = (f"📉 {urun.ad} son {sure} günün en düşüğünde"
@@ -273,7 +274,14 @@ class UyariUretici:
                 simdi=simdi, iletim_sonrasi=erteleme)
             uretilen += 1
 
-        if baglam and baglam.sahte_indirim and eski_fiyat and fiyat < eski_fiyat:
+        # K80 — SAHTE_INDIRIM DIP'in gün şartı, kapsama koşulu ve 24 saatlik
+        # tür freniyle. K77 freni BURADA YOK: "hedefe indi ama indirim sahte"
+        # HEDEF/YUZDE'nin tekrarı değil tamamlayıcısıdır; aynı turda ikisi
+        # birlikte yazılabilir.
+        if (baglam and baglam.sahte_indirim and eski_fiyat
+                and fiyat < eski_fiyat
+                and self._tarihsel_uyari_serbest(w, "SAHTE_INDIRIM", baglam,
+                                                 simdi)):
             self._uyari_ekle(
                 w, "SAHTE_INDIRIM", f"🎭 {urun.ad} — sahte indirim",
                 f"Fiyat {tl(eski_fiyat)} → {tl(fiyat)} düştü ama 90 günün "
@@ -416,10 +424,37 @@ class UyariUretici:
             simdi=simdi, iletim_sonrasi=erteleme)
         return 1
 
-    def _yakin_dip_uyarisi_var(self, w: Watch, simdi: datetime) -> bool:
-        """Bu izleme için son `DIP_BEKLEME_SAAT` içinde DIP uyarısı üretilmiş mi?"""
+    def _tarihsel_uyari_serbest(self, w: Watch, tur: str,
+                                baglam: analiz.Baglam | None,
+                                simdi: datetime) -> bool:
+        """DIP ve SAHTE_INDIRIM'in ORTAK koşulları (MIMARI K80). İkisi de
+        fiyatı GEÇMİŞLE kıyaslayan iddiadır; koşullar tek yerde ki dallar
+        ayrışmasın. Tetikleyici olay (dip kırıldı / şişirilmiş fiyattan
+        düşüş) çağıranda kalır.
+
+        Sırayla:
+        1. Bağlam var ve en az `analiz.UYARI_EN_AZ_GUN` okuma günü.
+        2. Kapsama düşük değil (`baglam.dusuk_kapsama`, S3-a): aradaki
+           günlerin fiyatı görülmediyse "geçmişe göre" iddiası kurulamaz.
+           Kapsama bilinmiyorsa (`kapsam_gun == 0`) bu koşul engellemez.
+        3. Son `DIP_BEKLEME_SAAT` içinde bu izlemeye AYNI türde uyarı
+           gitmemiş (`_yakin_uyari_var`).
+
+        K77'nin "aynı düşüş bir kez" freni (`_ayni_fiyat_icin_bildirildi`)
+        burada DEĞİL, yalnızca DIP dalında: SAHTE_INDIRIM HEDEF/YUZDE'yi
+        tekrarlamaz, tamamlar.
+        """
+        return bool(
+            baglam
+            and baglam.gun_sayisi >= analiz.UYARI_EN_AZ_GUN
+            and not baglam.dusuk_kapsama
+            and not self._yakin_uyari_var(w, tur, simdi))
+
+    def _yakin_uyari_var(self, w: Watch, tur: str, simdi: datetime) -> bool:
+        """Bu izleme için son `DIP_BEKLEME_SAAT` içinde `tur` uyarısı
+        üretilmiş mi? Fren tür başınadır: DIP SAHTE_INDIRIM'i durdurmaz."""
         return self.db.query(Alert.id).filter(
-            Alert.watch_id == w.id, Alert.tur == "DIP",
+            Alert.watch_id == w.id, Alert.tur == tur,
             Alert.created_at >= simdi - timedelta(hours=DIP_BEKLEME_SAAT),
         ).first() is not None
 
@@ -431,8 +466,9 @@ class UyariUretici:
         ikinci kez haber vermek olur (HEDEF sonrası taramada HEDEF freni
         tutarken DIP zincirin sonraki halkasında yazılıyordu). Fiyat
         bildirilenin ALTINA inerse yeni bir olaydır; DIP'in kendi koşulları
-        ve 24 saatlik freni (`_yakin_dip_uyarisi_var`) işler. 24 saatten
+        ve 24 saatlik freni (`_yakin_uyari_var`) işler. 24 saatten
         eski bildirim sayılmaz: o fiyat artık bir önceki olaydır.
+        Yalnızca DIP'e uygulanır, SAHTE_INDIRIM'e değil (K80).
         """
         return bool(
             w.son_bildirim_ts and w.son_bildirim_fiyat
