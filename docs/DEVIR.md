@@ -158,18 +158,26 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 > onayladı.** Bu bölümün geri kalanı o belgeden önce yazıldı; çeliştiği yerde
 > yol haritası geçerlidir.
 >
-> **Yol Haritası 2 durumu (4 Aralık 2026, `main`):**
+> **Yol Haritası 2 durumu (4 Aralık 2026):**
 >
 > - **Bitti ve `main`'de:** Aşama 1'in tamamı (G1–G8) · Aşama 2: M1, M2, M3,
 >   M4, M5, M7, M8 · Aşama 3: T1, T5 · Aşama 4: Y1, Y3, Y4.
-> - **Yarım:** T2. `t2-fiyat-durumu` dalında "YARIM" başlıklı tek commit var:
->   worker yarıda durduruldu, kod doğrulanmadı, review edilmedi, testi
->   yazılmadı. Dal, T1'in birleşmeden önceki hâline dayanıyor; önce `main`'i içine
->   birleştir. Devralan işi baştan okumalı; beğenmezse dalı bırakıp T2'yi
->   `main`'den yeniden başlatabilir.
-> - **Başlanmadı:** T3, T4, Y2. T2–T4 aynı dosyalara dokunur (`semalar.py`,
->   `servisler/`, `arayuz/src`); paralel değil sırayla yapılmalı. Aşama 5
->   tetikleyiciye bağlıdır.
+> - **Bitti, PR'ı açık (birleştirme sahibinin):** T2 (#89), T3 (#90), T4
+>   (#91), Y2 (bu belgeyi güncelleyen PR). Dördü zincirdir: T2–T4 aynı
+>   dosyalara dokunduğu için her dal bir öncekinin üstünden açıldı, tabanları
+>   `main`. **Sırayla birleştir:** #89 → #90 → #91 → Y2; her birleştirmeden
+>   sonra sıradaki PR'ın farkı kendi işine iner. `t2-fiyat-durumu` dalındaki
+>   "YARIM" commit'in üstüne devam edildi (ayrıntı #89'da).
+> - **Başlanmadı:** Aşama 5 (tetikleyiciye bağlıdır).
+> - **T2–T4 ve Y2'den açık kalanlar** (görevlerin istemediği, PR'larda
+>   gerekçesiyle yazılı): arayüzde iki sunucu kuralı kopyası duruyor
+>   (`uyariKurulumu.ts` `YENIDEN_KUR_VARSAYILAN`; `tazelik.ts` / `bicim.ts`
+>   içindeki "7 günden eski" metinleri) · set kartındaki "N tanesi henüz
+>   okunamadı" sözü eski fiyatlı ve satın alınamayan üyeleri de sayıyor ·
+>   `FiyatGrafigi` "ilk taramalar sürüyor" diyor ama tarayıcının çalıştığını
+>   bilmiyor · CLI çıplak `tara` da `tur` tetikli satır yazdığı için Y2'nin
+>   "tarayıcı çalışıyor" tanımı tek seferlik `tara`dan sonra 3 saat boyunca
+>   söz verir.
 > - **M8'den kalan:** `tests/sayfalar/` altına küçültülmüş, kişisel veriden
 >   arındırılmış örnek sayfalar (S4) konmadı.
 > - **Göç:** M1 `b8e4d1f6a2c9` göçünü getirdi (`tarama_turlari`,
@@ -188,7 +196,13 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   sayfayı `hata_html/<host>/` altına saklar (M8) · bot "Takipten çıkar" onay
 >   ister, `/liste` id gösterir (Y1) · bot `/durum` toplamı duraklatılmış,
 >   alınmış ve fiyatı eski izlemeleri katmaz; web paneline hesap özeti kutusu
->   geldi (T1).
+>   geldi (T1) · "N gün önceki fiyat" artık fiyatın okunduğu güne göre;
+>   fiyat yok ya da kullanılamıyorsa nedeni (bekliyor, stokta yok, bot
+>   duvarı, fiyat eski…) web, CLI ve botta aynı metinle (T2) · set üyesi
+>   toplama girmiyorsa satırında sebebiyle yazar, `hedefte` değeri değişmez
+>   (T3, K79) · bot ekleme onayı "birkaç dakika içinde" sözünü yalnızca
+>   tarayıcı son 3 saatte tur attıysa verir, yoksa son turun yaşını söyler
+>   (Y2).
 >
 > **İlk yol haritası tamamlandı ve arşivlendi**
 > ([`YOL_HARITASI.2026-12-03-tamamlandi.md`](YOL_HARITASI.2026-12-03-tamamlandi.md)).

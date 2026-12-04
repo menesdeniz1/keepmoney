@@ -22,6 +22,11 @@ M2 — engel beklemesi: bütün kaynakları kalıcı engel beklemesinde olan ür
 seçilmez (`engel_beklemesinde` olarak ayrıca döner). Seçilseydi de worker o
 kaynaklara istek atmazdı; ama ürün "taranmış" sayılır, `--sure` listesinde
 yer tutar ve aynı gün her `--gunluk`ta yeniden gelirdi.
+
+Y2 — TARAYICI DURUMU: "ilk fiyat birkaç dakika içinde okunacak" sözü yalnızca
+zamanlayıcı yakın zamanda tur attıysa verilir (`tarayici_durumu`). Bugün tek
+tüketicisi bot ekleme onayıdır (süre sözü veren başka metin yok); söz veren
+yeni bir yüz de buradan almalı, kendisi hesaplamamalı.
 """
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ from sqlalchemy import case, exists, func
 from sqlalchemy.orm import Session
 
 from .. import karar
-from ..models import Product, Source, Watch, set_uyeleri
+from ..models import Product, Source, TaramaTuru, Watch, set_uyeleri
 from ..zaman import tr_gun, tr_gun_baslangici, utc_simdi
 
 # M4 — teyit bekleyen kaynağın iki okuması arasındaki en kısa süre. Worker'ın
@@ -144,3 +149,81 @@ def bugun_okunmamis_urunler(db: Session, simdi: datetime | None = None) -> Gunlu
                                    .order_by(Watch.id)):
             secim.izleme_idleri.setdefault(urun_id, []).append(izleme_id)
     return secim
+
+
+# ── Y2: tarayıcı son ne zaman tur attı? ───────────────────────────
+#
+# Kaynak: `tarama_turlari` (M1) — kurulum geneli, hesaba göre süzülmez.
+#
+# YALNIZCA `tetik == "tur"` sayılır. Yeni eklenen ürünü (`sonraki_kontrol`
+# NULL) alan tek yol sırası gelenleri tarayan turdur; `tara --izleme/--set/
+# --gunluk` yalnızca istenen/seçilen ürünleri okur, ardından süreç biter.
+# Onlar "tarayıcı çalışıyor" demek değildir. Bilinen sınır: çıplak CLI
+# `tara` da `tur` yazar (`worker.tur_calistir`), zamanlayıcıdan ayırt
+# edilemez; o tek seferlik turdan sonra eşik boyunca söz verilir.
+#
+# Turun BİLİNEN SON ANI = `bitis`, yoksa `baslangic` (`bitis` NULL: tur
+# yarıda öldü ya da şu an sürüyor; ikisinde de bilinen son an başlangıç).
+#
+# EŞİK — 3 saat + 5 dakika pay. Zamanlayıcı her dakika bakar (`zamanlayici.TUR_ARALIGI_SN`)
+# ama satırı YALNIZCA ürün tarayan tur yazar (boş tur yazılmaz). Açık
+# bir worker'ın iki satırı arasındaki boşluk, sırası en yakın ürünün
+# aralığıdır: fiyatsız/hedefe yakın 30 dk (`worker.ARALIK_MIN_DK`),
+# olağan 3 saat (`worker._sonraki_aralik` varsayılanı 180 dk), bir haftadır
+# kıpırdamayan 24 saat (`worker.ARALIK_MAKS_DK`). 3 saat, olağan aralıktaki
+# ürünün yeniden sıraya girdiği andır; yeni satır ancak sonraki dakikalık
+# tikte, tur ilk ürünü alınca yazılır. Pay bu arayı örter: tam 3 saat olsaydı
+# açık worker o birkaç saniyede/dakikada "çalışmıyor" görünürdü.
+# 24 saat seçilseydi bir gün önce kapanmış worker için de "birkaç dakika"
+# denirdi. Bedeli: bütün ürünleri seyrek (24 saat) aralıkta olan ya da hiç
+# ürünü olmayan açık worker "çalışıyor" görünmez — o durumda metin söz
+# vermez ama "kapalı" da demez, yalnızca son turun yaşını söyler.
+# Değer worker'dan içe aktarılmaz (modül ağ/tarayıcı bağımlılığı taşır;
+# `TEYIT_ARASI` ile aynı gerekçe).
+TARAYICI_CALISIYOR_ESIGI = timedelta(hours=3, minutes=5)
+
+ILK_FIYAT_SOZU = "İlk fiyat birkaç dakika içinde okunacak"
+_ILK_FIYAT_BEKLER = "İlk fiyat tarayıcı çalışınca okunacak"
+
+
+@dataclass(frozen=True)
+class TarayiciDurumu:
+    """`son_tur`: `tur` tetikli son turun bilinen son anı (naive UTC), hiç
+    yoksa None. `calisiyor`: o an `TARAYICI_CALISIYOR_ESIGI`nden yeni mi.
+    `ilk_fiyat_metni`: yeni eklenen ürün için yüzlerin göstereceği cümle
+    (noktasız; yüz kendi devamını ekler)."""
+    son_tur: datetime | None
+    calisiyor: bool
+    ilk_fiyat_metni: str
+
+
+def goreli_zaman(an: datetime, simdi: datetime) -> str:
+    """"az önce" / "N dk önce" / "N saat önce" / "N gün önce" — web'in
+    `yardimcilar/bicim.ts::goreliZaman`ıyla aynı basamaklar ve yuvarlama
+    (en yakına; 48 saate kadar saat)."""
+    dakika = (simdi - an).total_seconds() / 60
+    if dakika < 1:
+        return "az önce"
+    if dakika < 60:
+        return f"{int(dakika + 0.5)} dk önce"
+    if dakika < 60 * 48:
+        return f"{int(dakika / 60 + 0.5)} saat önce"
+    return f"{int(dakika / 1440 + 0.5)} gün önce"
+
+
+def tarayici_durumu(db: Session, simdi: datetime | None = None) -> TarayiciDurumu:
+    """Tarayıcı (zamanlayıcı) son ne zaman tur attı, şu an çalışıyor sayılır
+    mı ve yeni ürünün ilk fiyatı için ne söz verilebilir? Kurallar yukarıda."""
+    simdi = simdi or utc_simdi()
+    son_tur = (db.query(func.max(func.coalesce(TaramaTuru.bitis,
+                                                TaramaTuru.baslangic)))
+               .filter(TaramaTuru.tetik == "tur")
+               .scalar())
+    if son_tur is None:
+        return TarayiciDurumu(None, False,
+                              f"{_ILK_FIYAT_BEKLER} (henüz hiç tarama turu yapılmadı)")
+    if simdi - son_tur <= TARAYICI_CALISIYOR_ESIGI:
+        return TarayiciDurumu(son_tur, True, ILK_FIYAT_SOZU)
+    return TarayiciDurumu(
+        son_tur, False,
+        f"{_ILK_FIYAT_BEKLER} (son tarama turu: {goreli_zaman(son_tur, simdi)})")
