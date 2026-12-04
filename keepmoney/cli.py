@@ -45,7 +45,6 @@ from pathlib import Path
 from time import monotonic
 
 import pydantic
-from sqlalchemy import func
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
@@ -53,10 +52,11 @@ from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import semalar
 from .fiyat import ek_dahil_metni, parse_tl, tl
-from .models import Product, Source, User, Watch
+from .models import Product, User, Watch
 from .servisler import iletim as iletim_svc
 from .servisler import izleme as izleme_svc
 from .servisler import kullanici as kullanici_svc
+from .servisler import ozet as ozet_svc
 from .servisler import saglik as saglik_svc
 from .servisler import setler as set_svc
 from .servisler import tarama as tarama_svc
@@ -920,12 +920,24 @@ def _saglik_satiri(h: dict) -> str:
             f"{_zaman(_dt(h['son_basarili_okuma']))}{hata}")
 
 
+def _hesap_ozeti_satirlari(o: dict) -> list[str]:
+    """`hesap_ozeti`nin metni; sayılar yalnızca servisten okunur (T1)."""
+    disarida = ozet_svc.disarida_parcalari(o)
+    return [
+        (f"Hesap: {o['izlenen']} izleme · hedefte {o['hedefte']} · "
+         f"henüz okunamayan {o['fiyatsiz']}"),
+        (f"Liste toplamı: {tl(o['liste_toplami'])} ({o['toplama_giren']} ürün)"
+         + (f" · toplam dışı {o['disarida_kalan']}: {', '.join(disarida)}"
+            if disarida else "")),
+    ]
+
+
 def k_durum(db: Session, a) -> tuple[object, str]:
     from .cekici import playwright_var_mi
     from .eposta import gonderim_yapilandirildi
 
-    dagilim = dict(db.query(Source.durum, func.count(Source.id))
-                   .group_by(Source.durum).all())
+    # Kurulum geneli sayımlar ve hesap özeti servisten (T1).
+    kurulum = ozet_svc.kurulum_sayilari(db)
     # `durum` hesap İSTEMEZ: hesap belirlenebiliyorsa (--eposta, ortam
     # değişkeni ya da tek kullanıcı) fiyatı eski ürün sayısı o hesabınki,
     # belirlenemiyorsa None ve metinde satır yok — komut hata vermez.
@@ -945,11 +957,8 @@ def k_durum(db: Session, a) -> tuple[object, str]:
     veri = {
         "veritabani": maskeli_url(db.get_bind().url),
         "goc": goc,
-        "sayilar": {"kullanici": db.query(User).count(),
-                    "urun": db.query(Product).count(),
-                    "kaynak": db.query(Source).count(),
-                    "izleme": db.query(Watch).count()},
-        "kaynak_durumlari": {str(k): v for k, v in dagilim.items()},
+        "sayilar": kurulum["sayilar"],
+        "kaynak_durumlari": kurulum["kaynak_durumlari"],
         "son_basarili_okuma": son.isoformat() if son else None,
         "saglik_ozeti": saglik,
         # B1 — hesabın fiyatı 7 günden eski ürün sayısı; hesap yoksa null.
@@ -960,6 +969,9 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         "eposta_gonderimi": gonderim_yapilandirildi(),
         # Otomatik günlük yedek (yalnızca dosya tabanlı SQLite); yoksa null.
         "son_yedek": son_yedek.isoformat() if son_yedek else None,
+        # T1 — hesabın özeti (`ozet.hesap_ozeti`; bot `/durum` ve web paneli
+        # aynı sayıları gösterir); hesap belirlenemiyorsa null.
+        "hesap_ozeti": ozet_svc.hesap_ozeti(db, hesap) if hesap else None,
     }
     g = {True: "güncel", False: "GÜNCEL DEĞİL", None: "bilinmiyor"}[goc["guncel"]]
     s = veri["sayilar"]
@@ -977,6 +989,7 @@ def k_durum(db: Session, a) -> tuple[object, str]:
         *(_saglik_satiri(h) for h in saglik["hostlar"]),
         *([f"Fiyatı {urun_svc.FIYAT_ESKI_GUN} günden eski ürün: {veri['fiyati_eski_urun']}"]
           if veri["fiyati_eski_urun"] is not None else []),
+        *(_hesap_ozeti_satirlari(veri["hesap_ozeti"]) if veri["hesap_ozeti"] else []),
         f"Son yedek: {son_yedek.strftime('%d.%m.%Y') if son_yedek else 'yok'}",
         f"Playwright: {'kurulu' if veri['playwright'] else 'YOK'}",
         ("E-posta gönderimi: " + ("açık (SMTP)" if veri["eposta_gonderimi"] else

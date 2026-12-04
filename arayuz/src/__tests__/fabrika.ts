@@ -24,6 +24,7 @@
 import type {
   Baglam,
   FiyatNoktasi,
+  HesapOzeti,
   Izleme,
   IzlemeDetay,
   KarsilastirmaSatiri,
@@ -260,12 +261,33 @@ export function uyari(ek: Partial<Uyari> = {}): Uyari {
   }
 }
 
+export function hesapOzeti(ek: Partial<HesapOzeti> = {}): HesapOzeti {
+  return {
+    izlenen: 0,
+    aktif: 0,
+    duraklatilmis: 0,
+    alinmis: 0,
+    hedefte: 0,
+    fiyatsiz: 0,
+    fiyati_eski: 0,
+    liste_toplami: 0,
+    toplama_giren: 0,
+    disarida_kalan: 0,
+    disarida_duraklatilmis: 0,
+    disarida_alinmis: 0,
+    disarida_fiyatsiz: 0,
+    disarida_fiyati_eski: 0,
+    ...ek,
+  }
+}
+
 export function sistemOzeti(ek: Partial<SistemOzeti> = {}): SistemOzeti {
   return {
     toplam_urun: 0,
     bayat_urun: 0,
     son_basarili_okuma: null,
     fiyati_eski_urun: 0,
+    hesap: hesapOzeti(),
     ...ek,
   }
 }

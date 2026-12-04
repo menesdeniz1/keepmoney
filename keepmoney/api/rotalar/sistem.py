@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict
 from ... import semalar
 from ...ayarlar import ayarlar
 from ...eposta import gonderim_yapilandirildi
-from ...models import DomainHealth, Product
+from ...models import DomainHealth
+from ...servisler import ozet as ozet_svc
 from ...servisler import urun as urun_svc
 from ..deps import DB, Kullanici
 
@@ -147,12 +148,15 @@ def domain_sagligi(k: Kullanici, db: DB):
 
 @router.get("/api/sistem/ozet", response_model=semalar.SistemOzeti)
 def ozet(k: Kullanici, db: DB):
-    """Tarama kapsamı — kullanıcının "sistem çalışıyor mu" sorusuna cevap."""
+    """Tarama kapsamı — kullanıcının "sistem çalışıyor mu" sorusuna cevap —
+    ve hesap özeti (T1: panel kutusu; CLI `durum` ve bot `/durum` ile aynı
+    servis)."""
     return {
         # B1 — tazelik: kural serviste (CLI `durum` de aynı fonksiyonu kullanır).
         **urun_svc.tazelik_ozeti(db, k),
-        "toplam_urun": db.query(Product).count(),
+        "toplam_urun": ozet_svc.urun_sayisi(db),
         # Zamanlayıcının `bayat_urun` ölçümüyle AYNI fonksiyon: son 24 saatte
         # BAŞARILI okuması olmayan, en az bir aktif izlemesi olan ürün.
         "bayat_urun": urun_svc.bayat_urun_sayisi(db),
+        "hesap": ozet_svc.hesap_ozeti(db, k),
     }

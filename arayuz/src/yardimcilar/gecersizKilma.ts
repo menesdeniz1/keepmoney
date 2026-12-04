@@ -7,12 +7,17 @@
  * Fırsatlar'da `staleTime` (60 sn) boyunca görünmeye devam ediyordu;
  * (2) izlemenin set üyeliği detay sayfasından değişince set geçmişi
  * grafiği eski üyelerle kalıyordu. Liste burada tek yerde ve test altında.
+ *
+ * T1 — `anahtar.sistemOzeti` panelin hesap özeti kutusunu (izlenen, hedefte,
+ * liste toplamı) besler; izlemeyi, fiyatını ya da kilidini değiştiren her
+ * mutasyon onu da geçersiz kılar. Set ve kaynak sağlığı mutasyonları hesap
+ * özetine dokunmaz.
  */
 import { anahtar, type SorguAnahtari } from '../api/anahtarlar'
 import type { IzlemeGuncelleGirdi } from '../api/tipler'
 
 export function izlemeEkleAnahtarlari(): SorguAnahtari[] {
-  return [anahtar.izlemeler, anahtar.setler, anahtar.firsatlar]
+  return [anahtar.izlemeler, anahtar.setler, anahtar.firsatlar, anahtar.sistemOzeti]
 }
 
 export function izlemeGuncelleAnahtarlari(
@@ -24,6 +29,8 @@ export function izlemeGuncelleAnahtarlari(
     anahtar.izlemeler,
     anahtar.setler,
     anahtar.firsatlar,
+    // T1 — duraklat, hedef, ek maliyet, kilit: hesap özeti değişir.
+    anahtar.sistemOzeti,
   ]
   // Hangi setlerden çıkıp hangilerine girdiğini kanca bilmiyor (eski
   // üyelik elinde yok) — bu yüzden TÜM set geçmişleri önekle geçersiz
@@ -31,6 +38,21 @@ export function izlemeGuncelleAnahtarlari(
   // yalnızca bayat işaretlenir; maliyeti düşük.
   if (girdi.set_idler !== undefined) liste.push(anahtar.setGecmisHepsi)
   return liste
+}
+
+/** E1 — kilit izlemenin kendisini, listedeki rozeti ve set toplamını
+ *  (ödenen fiyatla girer; geçmiş grafiği de) değiştirir. Karşılaştırma
+ *  tablosu `setler` önekinin altında, onunla birlikte tazelenir. Aldım/
+ *  Vazgeç kancaları bu listeyi BEKLEYEREK geçersiz kılar (`kancalar.ts`). */
+export function alimAnahtarlari(id: number): SorguAnahtari[] {
+  return [
+    anahtar.izleme(id),
+    anahtar.izlemeler,
+    anahtar.setler,
+    anahtar.setGecmisHepsi,
+    // T1 — alınmış izleme liste toplamından çıkar (ya da geri girer).
+    anahtar.sistemOzeti,
+  ]
 }
 
 export function izlemeSilAnahtarlari(): SorguAnahtari[] {
@@ -46,6 +68,8 @@ export function izlemeSilAnahtarlari(): SorguAnahtari[] {
     // Mağazaya git/Sustur) tazelenmezse eskiden var olan izlemeye
     // işaret etmeye devam eder.
     anahtar.uyarilarHepsi,
+    // T1 — izlenen sayısı ve liste toplamı.
+    anahtar.sistemOzeti,
   ]
 }
 
@@ -94,7 +118,7 @@ export function setUyeCikarAnahtarlari(setId: number): SorguAnahtari[] {
 }
 
 export function kaynakEkleAnahtarlari(id: number): SorguAnahtari[] {
-  return [anahtar.izleme(id), anahtar.izlemeler, anahtar.firsatlar]
+  return [anahtar.izleme(id), anahtar.izlemeler, anahtar.firsatlar, anahtar.sistemOzeti]
 }
 
 // F7 — işaret yalnızca detay sayfasında gösteriliyor; fiyat ve liste

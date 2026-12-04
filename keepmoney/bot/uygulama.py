@@ -38,6 +38,7 @@ from ..db import SessionLocal
 from ..fiyat import tl
 from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
+from ..servisler import ozet as ozet_svc
 from ..servisler import urun as urun_svc
 from . import kartlar
 from .gonderici import GeciciHata, SonraDene
@@ -192,7 +193,7 @@ async def durum(mesaj: Message) -> None:
             await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
             return
         await mesaj.answer(
-            kartlar.durum_metni(izleme_svc.izlemeler(db, k)),
+            kartlar.durum_metni(ozet_svc.hesap_ozeti(db, k)),
             parse_mode="Markdown")
 
 

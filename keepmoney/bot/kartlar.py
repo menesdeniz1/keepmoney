@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from ..analiz import Baglam
 from ..fiyat import kisa_tl, tl
 from ..servisler import izleme as izleme_svc
+from ..servisler import ozet as ozet_svc
 from ..zaman import utc_simdi
 
 # Telegram callback_data sınırı. Aşılırsa düğme SESSİZCE çalışmaz.
@@ -143,19 +144,21 @@ def liste_metni(izlemeler: list) -> str:
     return "\n".join(satirlar)
 
 
-def durum_metni(izlemeler: list) -> str:
-    toplam = len(izlemeler)
-    hedefte = sum(1 for w in izlemeler if izleme_svc.hedefte_mi(w))
-    okunamayan = sum(
-        1 for w in izlemeler if w.product and w.product.guncel_fiyat is None)
-    liste_toplami = sum(
-        (w.product.guncel_fiyat or 0) for w in izlemeler if w.product)
-
+def durum_metni(ozet: dict) -> str:
+    """`/durum` kartı. Girdi `ozet.hesap_ozeti`nin sözlüğü: burada sayım ya
+    da toplam YAPILMAZ (T1) — CLI `durum` ve web paneli aynı sayıları aynı
+    servisten gösterir. Duraklatılmış, alınmış, fiyatsız ve fiyatı eski
+    izlemeler toplamın dışındadır; kaç tanesinin dışarıda kaldığı ayrı satırda.
+    Metinde dış veri yok (yalnızca sayı ve sabit sözcük), kaçış gerekmez."""
+    disarida = ozet_svc.disarida_parcalari(ozet)
     return (f"📊 *Durum*\n\n"
-            f"İzlenen ürün: {toplam}\n"
-            f"Hedefte: {hedefte}\n"
-            f"Henüz okunamayan: {okunamayan}\n"
-            f"Liste toplamı: {tl(liste_toplami)}")
+            f"İzlenen ürün: {ozet['izlenen']}\n"
+            f"Hedefte: {ozet['hedefte']}\n"
+            f"Henüz okunamayan: {ozet['fiyatsiz']}\n"
+            f"Liste toplamı: {tl(ozet['liste_toplami'])} "
+            f"({ozet['toplama_giren']} ürün)"
+            + (f"\nToplam dışı: {ozet['disarida_kalan']} ({', '.join(disarida)})"
+               if disarida else ""))
 
 
 def _pazar_satiri(urun) -> str:

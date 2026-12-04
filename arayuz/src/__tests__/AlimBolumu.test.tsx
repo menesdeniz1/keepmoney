@@ -11,6 +11,7 @@ import { ApiHatasi, api } from '../api/istemci'
 import type { Izleme } from '../api/tipler'
 import AlimBolumu from '../bilesenler/AlimBolumu'
 import { EK_MALIYET_ACIKLAMASI } from '../yardimcilar/bicim'
+import { alimAnahtarlari } from '../yardimcilar/gecersizKilma'
 
 type Girdi = Parameters<typeof AlimBolumu>[0]['izleme']
 
@@ -184,7 +185,8 @@ describe('AlimBolumu', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Aldım' }))
     fireEvent.click(screen.getByRole('button', { name: 'Onayla' }))
-    await waitFor(() => expect(gecersiz).toHaveBeenCalledTimes(4))
+    // Aldım'ın geçersiz kıldığı her anahtar için bir çağrı (T1: sistem özeti dahil).
+    await waitFor(() => expect(gecersiz).toHaveBeenCalledTimes(alimAnahtarlari(5).length))
     // API yanıt verdi ama tazeleme sürüyor: eski kilit durumuyla yeni bir
     // "Onayla" basılamaz.
     expect((screen.getByRole('button', { name: 'Onayla' }) as HTMLButtonElement).disabled)

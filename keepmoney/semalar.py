@@ -555,6 +555,30 @@ class UyariYaniti(BaseModel):
 # ─────────────────────────── Sistem ───────────────────────────
 
 
+class HesapOzeti(BaseModel):
+    """İstekte bulunanın hesap özeti (T1) — `servisler/ozet.py::hesap_ozeti`.
+
+    Alan tanımları servisin belgesinde (`izlemelerden_ozet`); CLI `durum
+    --json`daki `hesap_ozeti` ve bot `/durum` aynı sözlüğü gösterir. Arayüz
+    karşılığı `arayuz/src/api/tipler.ts::HesapOzeti`.
+    """
+
+    izlenen: int
+    aktif: int
+    duraklatilmis: int
+    alinmis: int
+    hedefte: int
+    fiyatsiz: int
+    fiyati_eski: int
+    liste_toplami: float
+    toplama_giren: int
+    disarida_kalan: int
+    disarida_duraklatilmis: int
+    disarida_alinmis: int
+    disarida_fiyatsiz: int
+    disarida_fiyati_eski: int
+
+
 class SistemOzeti(BaseModel):
     """`GET /api/sistem/ozet` — tarama kapsamı ve fiyat tazeliği (B1).
 
@@ -573,3 +597,5 @@ class SistemOzeti(BaseModel):
     # Son 24 saatte başarılı okuması olmayan, aktif izlemesi olan ürün
     # (kurulum geneli; zamanlayıcının `bayat_urun` ölçümüyle aynı fonksiyon).
     bayat_urun: int
+    # T1 — panel kutusu: izleme sayıları ve liste toplamı (yeni alan sonda).
+    hesap: HesapOzeti

@@ -20,6 +20,7 @@ from keepmoney.bot import kartlar
 from keepmoney.db import get_db
 from keepmoney.models import Alert, PriceReading, Product, Source, User, Watch, WatchSet
 from keepmoney.servisler import izleme as izleme_svc
+from keepmoney.servisler import ozet as ozet_svc
 from keepmoney.servisler import setler as set_svc
 from keepmoney.servisler import urun as urun_svc
 from keepmoney.throttle import HostThrottle
@@ -235,7 +236,7 @@ def test_bot_liste_durum_ve_kart_eski_fiyatta_hedefte_demez(db):
     assert "🎯" not in eski_satiri
     assert "🕰 fiyat eski" in eski_satiri
 
-    assert "Hedefte: 1\n" in kartlar.durum_metni(izlemeler)
+    assert "Hedefte: 1\n" in kartlar.durum_metni(ozet_svc.izlemelerden_ozet(izlemeler))
 
     eski = next(w for w in izlemeler if w.product.ad == "A eski")
     kart = kartlar.urun_karti(eski, None, "yorum")
