@@ -175,6 +175,14 @@ def motor():
     Base.metadata.drop_all(m)
     Base.metadata.create_all(m)
     yield m
+    # Testin kapatmayı unuttuğu oturumlar ÖNCE kapanır. Açık bir işlem
+    # Postgres'te tabloda kilit tutar ve `DROP TABLE` onu sonsuza dek bekler:
+    # M2'nin CLI testleri `fabrika()` ile açtığı oturumu kapatmıyordu, postgres
+    # işi 15 dakikada zaman aşımına düşüyordu. SQLite'ta (tek bağlantı) bu
+    # fark görünmez; kapıyı tek tek testlere değil buraya koymak, bir sonraki
+    # unutulan oturumu da kapsar.
+    from sqlalchemy.orm import close_all_sessions
+    close_all_sessions()
     Base.metadata.drop_all(m)
     m.dispose()
 
