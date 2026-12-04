@@ -296,8 +296,36 @@ def _ld_bloklari(corba: BeautifulSoup) -> list:
             # düşürüyordu — fiyat da onunla gidiyordu.
             out.append(json.loads(ham, strict=False))
         except (json.JSONDecodeError, ValueError):
-            continue
+            out.extend(_ld_ardisik_degerler(ham))
     return out
+
+
+_LD_COZUCU = json.JSONDecoder(strict=False)
+
+
+def _ld_ardisik_degerler(ham: str) -> list:
+    """Bütünü JSON olmayan bloktaki ARDIŞIK geçerli değerler; ilk bozuk
+    yerde durur.
+
+    ÖLÇÜLDÜ (sinerji.gen.tr, 3/3 gerçek sayfa): Product nesnesinden sonra
+    bir `;` kalıyor (`{...};`). `json.loads` "Extra data" deyip bloğu
+    tamamen düşürüyordu; tükenmiş üründe JSON-LD'nin `OutOfStock` beyanı
+    da onunla gidiyor, sayfadaki 1,00 TL yer tutucu meta fiyatı ürün
+    fiyatı diye okunuyordu. Baştaki nesne geçerliyse sitenin söylediği
+    odur; araya giren `;` ve boşluk atlanır, ötesi tahmin edilmez.
+    """
+    out = []
+    i, n = 0, len(ham)
+    while True:
+        while i < n and (ham[i].isspace() or ham[i] == ";"):
+            i += 1
+        if i >= n:
+            return out
+        try:
+            deger, i = _LD_COZUCU.raw_decode(ham, i)
+        except (json.JSONDecodeError, ValueError):
+            return out
+        out.append(deger)
 
 
 def _ld_fiyat(obj: dict) -> float | None:
