@@ -536,16 +536,19 @@ def link_ve_hedef(metin: str) -> tuple[str, float | None]:
     return url, (hedef if math.isfinite(hedef) and hedef > 0 else None)
 
 
-def eklendi_metni(izleme, hedef: float | None) -> str:
+def eklendi_metni(izleme, hedef: float | None, ilk_fiyat_metni: str) -> str:
     """Ekleme onayı. Fiyat HENÜZ YOK: ürünü ekleyen istek sayfayı çekmez,
     tarama worker'ı çeker (K56). Bunu açıkça söylemek, kullanıcının "fiyat
-    neden görünmüyor" diye ürünü bozuk sanmasını engelliyor."""
+    neden görünmüyor" diye ürünü bozuk sanmasını engelliyor.
+
+    Y2 — ilk fiyatın NE ZAMAN okunacağı (`ilk_fiyat_metni`) servisten gelir
+    (`servisler.tarama.tarayici_durumu`): "birkaç dakika içinde" sözü yalnızca
+    tarayıcı yakın zamanda tur attıysa verilir. Burada DB'ye dokunulmaz."""
     ad = _kirp(izleme.product.ad, 60) if izleme.product else "ürün"
     satirlar = [f"✅ Takibe alındı: {_kalin(ad)}"]
     if hedef:
         satirlar.append(f"🎯 Hedef: {tl(hedef)}")
-    satirlar.append("İlk fiyat birkaç dakika içinde okunacak; "
-                    "hedefe düşünce haber vereceğim.")
+    satirlar.append(f"{_govde(ilk_fiyat_metni)}; hedefe düşünce haber vereceğim.")
     return "\n".join(satirlar)
 
 

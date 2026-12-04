@@ -801,7 +801,7 @@ def test_eklendi_metni_fiyatin_sonra_gelecegini_soyler(db):
     """Ürünü ekleyen istek sayfayı ÇEKMEZ (K56); bunu söylemezsek kullanıcı
     fiyat görünmeyince ürünü bozuk sanar."""
     w = izleme(db, urun(db, "Ekran Kartı"), hedef=45000)
-    metin = kartlar.eklendi_metni(w, 45000)
+    metin = kartlar.eklendi_metni(w, 45000, "İlk fiyat birkaç dakika içinde okunacak")
     assert "Takibe alındı" in metin
     assert "Ekran Kartı" in metin
     assert "45.000,00" in metin
@@ -810,7 +810,7 @@ def test_eklendi_metni_fiyatin_sonra_gelecegini_soyler(db):
 
 def test_eklendi_metni_hedefsiz_de_calisir(db):
     w = izleme(db, urun(db, "Kulaklık"))
-    metin = kartlar.eklendi_metni(w, None)
+    metin = kartlar.eklendi_metni(w, None, "İlk fiyat birkaç dakika içinde okunacak")
     assert "Takibe alındı" in metin
     assert "Hedef" not in metin
 
@@ -1138,7 +1138,9 @@ def test_urun_karti_basligi_v1_ile_ozgun_ad(ad):
 
 @pytest.mark.parametrize("ad", _KOTU_ADLAR)
 def test_eklendi_metni_basligi_v1_ile_ozgun_ad(ad):
-    duz, _ = _v1_temiz(kartlar.eklendi_metni(_SahteIzleme(_SahteUrun([], ad=ad)), None))
+    duz, _ = _v1_temiz(kartlar.eklendi_metni(
+        _SahteIzleme(_SahteUrun([], ad=ad)), None,
+        "İlk fiyat birkaç dakika içinde okunacak"))
     assert duz.split("\n", 1)[0] == f"✅ Takibe alındı: {ad}"
 
 

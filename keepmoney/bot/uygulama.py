@@ -39,6 +39,7 @@ from ..fiyat import tl
 from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
 from ..servisler import ozet as ozet_svc
+from ..servisler import tarama as tarama_svc
 from ..servisler import urun as urun_svc
 from . import kartlar
 from .gonderici import GeciciHata, SonraDene
@@ -673,7 +674,10 @@ async def link_ekle(mesaj: Message) -> None:
             await mesaj.answer(f"⚠️ {e}")
             return
 
-        await mesaj.answer(kartlar.eklendi_metni(w, hedef), parse_mode="Markdown",
+        # Y2 — "birkaç dakika içinde" sözü tarayıcının son turuna bağlı.
+        tarayici = tarama_svc.tarayici_durumu(db)
+        await mesaj.answer(kartlar.eklendi_metni(w, hedef, tarayici.ilk_fiyat_metni),
+                           parse_mode="Markdown",
                            reply_markup=_klavye(
                                kartlar.urun_klavyesi(w.id, w.aktif, kilitli=bool(w.kilitli))))
 
