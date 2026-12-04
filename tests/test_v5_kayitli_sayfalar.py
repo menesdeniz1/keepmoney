@@ -223,12 +223,13 @@ def test_hepsiburada_bot_duvarinda_fiyat_uydurulmaz():
     assert c.fiyat is None and not c.stok_yok
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "ÖNERİ, uygulanmadı: Hepsiburada'nın Akamai duvarı (`HBBlockandCaptcha` "
-    "iframe'i, başlık 'Hepsiburada | Güvenlik') hiçbir engel imzasına "
-    "uymuyor; 10/10 gerçek sayfa 'fiyat-yok' sınıflanıyor"))
-def test_hepsiburada_bot_duvari_engel_sayilmali():
+def test_hepsiburada_bot_duvari_engel_sayilir():
+    """Akamai duvarı (`HBBlockandCaptcha` iframe'i, başlık 'Hepsiburada |
+    Güvenlik'): 10/10 gerçek sayfa eskiden 'fiyat-yok' sınıflanıyordu."""
     assert _cikar("hepsiburada_bot_duvari.html", "hepsiburada.com").engelli
+    # İmza siteye bağlı değil, yapısal: kural verilmese de engel.
+    html = (SAYFALAR / "hepsiburada_bot_duvari.html").read_text(encoding="utf-8")
+    assert ayikla.guclu_engel_mi(html)
 
 
 @pytest.mark.parametrize("dosya, host, fiyat, baslik", [
@@ -280,9 +281,17 @@ def test_ornekte_kisisel_veri_kalibi_yok(dosya):
 
 
 @pytest.mark.parametrize("dosya", _ornekler(), ids=lambda p: p.name)
-def test_ornekte_yalniz_json_ld_betigi_ve_yorum_yok(dosya):
+def test_ornekte_yalniz_okunan_gomulu_veri_betigi_ve_yorum_yok(dosya):
+    """Betik gövdesi yalnızca ayıklayıcının okuduğu gömülü veri olabilir:
+    JSON-LD ya da kural dosyasındaki `gomulu_fiyat.betik_oneki` (n11)."""
     metin = dosya.read_text(encoding="utf-8")
     assert "<!--" not in metin
     assert "<style" not in metin.lower()
-    for etiket in re.findall(r"<script[^>]*>", metin, flags=re.IGNORECASE):
-        assert 'type="application/ld+json"' in etiket, etiket
+    onekler = {k["gomulu_fiyat"]["betik_oneki"] for k in
+               (siteler.kural(d) for d in siteler.tanimli_siteler())
+               if k.get("gomulu_fiyat")}
+    for etiket, govde in re.findall(r"(<script[^>]*>)(.*?)</script>", metin,
+                                    flags=re.IGNORECASE | re.DOTALL):
+        if 'type="application/ld+json"' in etiket:
+            continue
+        assert any(govde.strip().startswith(o) for o in onekler), etiket

@@ -96,8 +96,11 @@ TETIKLER = ("tur", "izleme", "set", "gunluk")
 # arızasını (fiyat-yok) teyit beklemesinden ayırmıyor. Domain sağlığı ve
 # Prometheus "reddedildi" görmeye devam eder. `coktu` `_sonucu_kaydet`ten
 # gelmez: `kaynak_oku` istisna fırlattığında `_kaynaklari_oku` yazar.
+# `teklif-yok` (MIMARI K83): öne çıkan teklifi olmayan sayfa; stok_yok yolundan
+# işlenir (kaynak STOKTA_YOK), yalnızca sebep ayırt eder.
 OKUMA_SEBEPLERI = ("ok", "stok_yok", "beklemede", "fiyat-yok", "bozuk",
-                   "engelli", "robots", "hata", "sunucu-hatasi", "olu", "coktu")
+                   "engelli", "robots", "hata", "sunucu-hatasi", "olu", "coktu",
+                   "teklif-yok")
 # Bu süreden eski denemeler ve turlar tur sonunda budanır.
 KAYIT_SAKLAMA_GUN = 90
 
@@ -106,7 +109,8 @@ KAYIT_SAKLAMA_GUN = 90
 # `fiyat-yok`: sayfa geldi, fiyat yok (seçici kırık / JS). `bozuk`: fiyat
 # okundu ama koruma katmanı reddetti (yanlış sayı okunmuş olabilir).
 # `coktu`: ayıklama istisnayla bitti. Bilerek DIŞARIDA: `engelli` (bot
-# duvarı; yol haritası söylemiyor), `olu`/`stok_yok` (sayfa sınıflandı),
+# duvarı; yol haritası söylemiyor), `olu`/`stok_yok`/`teklif-yok` (sayfa
+# sınıflandı),
 # `sunucu-hatasi`/`hata`/`robots` (ürün sayfası yok), `ok`/`beklemede`
 # (işaretli değilse okuma sağlam).
 SAKLANAN_SEBEPLER = frozenset({"fiyat-yok", "bozuk", "coktu", "isaretli"})
@@ -651,7 +655,11 @@ class Tarayici(UyariUretici):
             log.warning("Ölü kaynak: %s", kaynak.url)
             return karar.KaynakOkumasi(url=kaynak.url, host=kaynak.host, olu=True)
 
-        if c.stok_yok:
+        if c.stok_yok or c.teklif_yok:
+            # MIMARI K83 — öne çıkan teklifi olmayan sayfa (`teklif_yok`)
+            # AYNI yoldan işlenir: ayrı durum kodu yok, kaynak STOKTA_YOK
+            # olur; yalnızca deneme/ürün satırı SEBEBİ ayırt eder.
+            sebep = "stok_yok" if c.stok_yok else "teklif-yok"
             # BAŞARILI bir okumadır: sayfa sağlam, ürünün o an fiyatı yok.
             # Hata sayacı SIFIRLANIR — tükenmiş ürün bozuk kaynak değildir;
             # haftalarca stokta olmayan bir ürün yüzünden "fiyatını okuyamıyorum"
@@ -668,8 +676,9 @@ class Tarayici(UyariUretici):
             kaynak.bozuk_uyarildi = False
             kaynak.asiri_supheli_seri = 0
             kaynak.son_kontrol = utc_simdi()
-            kaydet("stok_yok")
-            log.info("Stokta yok: %s", kaynak.url)
+            kaydet(sebep)
+            log.info("%s: %s", "Stokta yok" if c.stok_yok
+                     else "Öne çıkan teklif yok", kaynak.url)
             # F6 — sayfa ayrıştırıldı ama pazar tablosu çıkmadı: saklı "5
             # satıcı · 2.si X" artık bu sayfanın bilgisi değil, boşaltılır.
             if c.satici_sayisi is None:
@@ -1093,7 +1102,8 @@ class Tarayici(UyariUretici):
             önceki okumalar arasından seçtiği EN UCUZ kaynak. `onceki_fiyat`:
             kazanan bu tur okunmadı, fiyatı önceki taze okumasından kaldı
             (sebep o kaynağın bu turki sonucu);
-          teyit_bekliyor → ilk "beklemede" kaynak; stok_yok → ilk "stok_yok";
+          teyit_bekliyor → ilk "beklemede" kaynak; stok_yok → ilk "stok_yok"
+            ya da "teklif-yok";
           ertelendi (hiçbir kaynak denenmedi) → ilk kaynak;
           okunamadi → ilk DENENEN kaynak.
         "İlk" = worker'ın okuma sırası (toplayıcı önce, sonra id). Bütün
@@ -1112,9 +1122,10 @@ class Tarayici(UyariUretici):
         elif teyit_bekleyen:
             durum = "teyit_bekliyor"
             gosterilen = ilk(lambda k: k["sebep"] == "beklemede")
-        elif ilk(lambda k: k["sebep"] == "stok_yok") is not None:
+        elif ilk(lambda k: k["sebep"] in ("stok_yok", "teklif-yok")) is not None:
+            # `teklif-yok` (K83) ürün düzeyinde de stok_yok; sebep ayırt eder.
             durum = "stok_yok"
-            gosterilen = ilk(lambda k: k["sebep"] == "stok_yok")
+            gosterilen = ilk(lambda k: k["sebep"] in ("stok_yok", "teklif-yok"))
         elif kaynaklar and all(k["sebep"] in ATLAMA_SEBEPLERI for k in kaynaklar):
             durum, gosterilen = "ertelendi", kaynaklar[0]
         else:

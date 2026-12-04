@@ -312,6 +312,10 @@ def _dene(cekici: HttpCekici, robots: RobotsKapisi, throttle: HostThrottle,
         # Bu bir ARIZA DEĞİL. Ayırmazsak "seçici güncellenmeli" diyerek
         # asla tutmayacak bir seçici yazmaya gönderiyoruz.
         s.sorun = "stokta yok (sayfa sağlam, ürünün fiyatı yok)"
+    elif c.teklif_yok:
+        # O da ARIZA DEĞİL (MIMARI K83): ürünün öne çıkan teklifi yok,
+        # kendi fiyatı sayfada hiç yok. Seçici yazılacak bir şey yok.
+        s.sorun = "öne çıkan teklif yok (sayfa sağlam, ürünün fiyatı sayfada yok)"
     elif c.fiyat is None:
         # `render` zaten açıkken SEBEBİ BİLMİYORUZ. Eskiden koşulsuz
         # "`fiyat_secici` güncellenmeli" deniyordu ve bu ÇOĞU ZAMAN YANLIŞTI:
@@ -434,8 +438,9 @@ def _basarisizlari_ayir(kirik: list[Sonuc]) -> None:
     duvar = [s for s in kirik if s.sorun
              and ("bot koruması" in s.sorun or "engellendi" in s.sorun)]
     stoksuz = [s for s in kirik if s.sorun and "stokta yok" in s.sorun]
+    teklifsiz = [s for s in kirik if s.sorun and "teklif yok" in s.sorun]
     gercek = [s for s in kirik if s not in olu and s not in duvar
-              and s not in stoksuz]
+              and s not in stoksuz and s not in teklifsiz]
 
     if gercek:
         print("\n▸ DÜZELTİLECEK (gerçek iş):")
@@ -466,8 +471,16 @@ def _basarisizlari_ayir(kirik: list[Sonuc]) -> None:
         for s in stoksuz:
             print(f"  {s.domain:<26} {s.url}")
 
+    if teklifsiz:
+        print("\n▸ ÖNE ÇIKAN TEKLİF YOK — arıza değil:")
+        print("  Ürünün kendi fiyatı sayfada yok (satıcı atanmamış). Sistem")
+        print("  bunu stokta yok gibi işliyor; sponsorlu fiyat okunmaz.")
+        for s in teklifsiz:
+            print(f"  {s.domain:<26} {s.url}")
+
     print(f"\n  Özet: {len(gercek)} gerçek iş · {len(duvar)} bot duvarı · "
-          f"{len(olu)} ölü link · {len(stoksuz)} stokta yok")
+          f"{len(olu)} ölü link · {len(stoksuz)} stokta yok"
+          + (f" · {len(teklifsiz)} teklif yok" if teklifsiz else ""))
 
 
 def incele(yol: pathlib.Path, domain: str | None = None) -> int:
@@ -636,6 +649,12 @@ def incele(yol: pathlib.Path, domain: str | None = None) -> int:
         print("   STOKTA YOK — sayfa sağlam, ürünün o an fiyatı yok.")
         print("   Seçici yazma: tutacak bir fiyat YOK. Sistem bunu ayrı bir")
         print("   durum olarak kaydediyor, arıza saymıyor.")
+        return 1
+    if c.teklif_yok:
+        print("   ÖNE ÇIKAN TEKLİF YOK — sayfa sağlam, ürünün kendi fiyatı")
+        print("   sayfada yok (kural: `teklifsiz_secici`). Seçici yazma:")
+        print("   sponsorlu/diğer satıcı fiyatı ürün fiyatı DEĞİLDİR. Sistem")
+        print("   bunu stokta yok gibi işliyor (MIMARI K83).")
         return 1
     if c.fiyat is None:
         print("   Fiyat OKUNAMADI.")

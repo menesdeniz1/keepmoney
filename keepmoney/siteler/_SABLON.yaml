@@ -24,6 +24,21 @@ fiyat_secici: ".product-price"
 # tükenmiş üründe çizilen bir eleman olmalı (öneri karuselindeki rozet değil).
 # tukendi_secici: ".urun-eylemleri .stok-alarmi"
 
+# Sayfa sağlam ama ürünün öne çıkan teklifi yok (amazon.com.tr: yalnızca
+# "Satın Alma Seçeneklerini Gör" düğmesi; MIMARI K83). Fiyat OKUNAMADIYSA ve
+# bu seçici sayfadaysa okuma "teklif-yok" sayılır: arıza değil, stokta yok
+# gibi işlenir. Fiyat okunan sayfada etkisi yoktur.
+# teklifsiz_secici: "#tum-satin-alma-secenekleri"
+
+# Fiyat kutusu boş gelebiliyorsa (n11.com) sayfaya gömülü ürün nesnesinden
+# okuma. YALNIZCA nesnenin `url` alanındaki yol sayfanın kanonik yoluyla
+# aynıysa (ana ürün kanıtı) ve fiyat dizesi TL taşıyorsa okunur.
+# gomulu_fiyat:
+#   betik_oneki: "window.model"
+#   yol: "product"
+#   url: "skuUrl"
+#   fiyat: "displayPrice"
+
 # Gövde regex'inin bakacağı alanı DARALT. Ana fiyat bloğu sayfada yoksa
 # (stok tükendi) regex sponsorlu ürünün fiyatını okuyabiliyor; bu alan
 # tanımlıysa ve sayfada bulunamıyorsa regex adımı tamamen atlanır.

@@ -1035,6 +1035,10 @@ def _urun_durumu_metni(u: dict) -> str:
     if d == "teyit_bekliyor":
         return "teyit bekliyor (ikinci okuma sonraki denemede)"
     if d == "stok_yok":
+        # Worker teklifsiz sayfayı stokta yok yolundan işler (MIMARI K83);
+        # sebep ayırt eder.
+        if sebep == "teklif-yok":
+            return "öne çıkan teklif yok (ürünün fiyatı sayfada değil)"
         return "stokta yok"
     if d == "kirada":
         return "atlandı: başka bir tarayıcıda taranıyor"

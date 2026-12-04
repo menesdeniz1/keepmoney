@@ -50,6 +50,25 @@ ENGEL_YAPISAL = [
     "captcha-delivery.com",        # DataDome (Trendyol vb.)
 ]
 
+# Duvarı bir İFRAME ile taşıyan sağlayıcılar: `src` bu adı taşıyan iframe +
+# sayfada ürün içeriği yok (görünür metin `_IFRAME_DUVAR_METIN_SINIRI`
+# karakterden kısa) ise GÜÇLÜ engel (bkz. `_iframe_duvari_mi`).
+#
+# Hepsiburada (Akamai). ÖLÇÜLDÜ: `hata_html/`'deki 10 HB sayfasının 10'u
+# 1,8 KB'lık bu kabuktu — başlık "Hepsiburada | Güvenlik", gövdede tek
+# bir `static.hepsiburada.net/security/HBBlockandCaptcha.html` iframe'i,
+# görünür metin yalnız başlık. Hiçbir imzaya uymuyor, "fiyat-yok"
+# sayılıyordu: ne host cezası ne "bot duvarı" teşhisi devreye giriyordu.
+#
+# Neden ham alt dize değil: sağlam bir ürün sayfası bu adı bir betikte
+# anarsa fiyatı okunabilse de "engelli" olurdu. Neden zayıf imza değil:
+# zayıf iz `cekici._engel_goruldu`'da sayılmaz, duvara karşı Playwright'a
+# tırmanılırdı (M2/S1: duvarda dur).
+ENGEL_IFRAME = [
+    "hbblockandcaptcha",
+]
+_IFRAME_DUVAR_METIN_SINIRI = 500
+
 # Cloudflare meydan okuma imzası. AYRI tutulur çünkü Cloudflare'in "JS
 # algılama" betiği (`/cdn-cgi/challenge-platform/scripts/jsd/main.js`,
 # `.../h/b/scripts/jsd/...`) Cloudflare arkasındaki HER sitenin NORMAL ürün
@@ -130,6 +149,11 @@ class Cikarim:
     # `cikar`). Ayıklayıcı arızasından ayrılması şart — biri düzeltilecek
     # hata, diğeri söylenecek olgu.
     stok_yok: bool = False
+    # Sayfa sağlam, ürün satışta görünüyor AMA öne çıkan bir teklifi (Amazon
+    # buybox) yok: ürünün kendi fiyatı sayfada HİÇ yok. Yalnızca fiyat
+    # okunamadıysa ve kural dosyasının `teklifsiz_secici` kanıtı sayfadaysa
+    # True (bkz. `cikar`, MIMARI K83). Fiyat okunan sayfada asla True olmaz.
+    teklif_yok: bool = False
     # Toplayıcı sayfalarında pazar derinliği (bkz. pazar_ayikla).
     satici_adi: str | None = None
     satici_sayisi: int | None = None
@@ -295,6 +319,10 @@ def _ld_bloklari(corba: BeautifulSoup) -> list:
             # `description` alanı) katı modda hata verip bloğu sessizce
             # düşürüyordu — fiyat da onunla gidiyordu.
             out.append(json.loads(ham, strict=False))
+        except RecursionError:
+            # Aşırı derin iç içe blok (`[[[[…`): ayrıştırıcı özyineleme
+            # sınırına çarpar. Bozuk blok gibi DÜŞER; okumayı çökertmez.
+            continue
         except (json.JSONDecodeError, ValueError):
             out.extend(_ld_ardisik_degerler(ham))
     return out
@@ -323,7 +351,7 @@ def _ld_ardisik_degerler(ham: str) -> list:
             return out
         try:
             deger, i = _LD_COZUCU.raw_decode(ham, i)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             return out
         out.append(deger)
 
@@ -396,6 +424,13 @@ def fiyat_ayikla(html: str, site_cfg: dict | None = None) -> tuple[float | None,
                     return v, "secici"
         except Exception:
             continue
+
+    # 2b) Kural dosyasının tanımladığı gömülü sayfa verisi (bkz.
+    # `_gomulu_fiyat`). Yalnızca `gomulu_fiyat` anahtarı olan sitede çalışır.
+    if site_cfg.get("gomulu_fiyat"):
+        v = _gomulu_fiyat(corba, site_cfg["gomulu_fiyat"])
+        if v:
+            return v, "meta"
 
     # 3) Meta etiketleri
     for secici, nitelik in META_SECICILER:
@@ -608,11 +643,30 @@ def guclu_engel_mi(html: str) -> bool:
     if _CF_MEYDAN_OKUMA in _CF_JSD_BETIGI.sub("", ham):
         return True
     corba = _corba(html)
+    if _iframe_duvari_mi(corba):
+        return True
     baslik = (corba.title.get_text(strip=True).lower() if corba.title else "")
     if any(iz in baslik for iz in ENGEL_IZLERI):
         return True
     govde = corba.get_text(" ", strip=True)[:3000].lower()
     return any(iz in govde for iz in ENGEL_IZLERI)
+
+
+def _iframe_duvari_mi(corba: BeautifulSoup) -> bool:
+    """`ENGEL_IFRAME` adını `src`'sinde taşıyan bir iframe VAR ve sayfanın
+    görünür metni (betik/stil hariç) kısa: duvarın kendisi, ürün sayfası
+    değil. Adı yalnızca bir betikte anan sayfa eşleşmez."""
+    iframe_var = any(
+        any(iz in str(f.get("src") or "").lower() for iz in ENGEL_IFRAME)
+        for f in corba.find_all("iframe"))
+    if not iframe_var:
+        return False
+    kok = corba.body or corba
+    metin = " ".join(
+        s.strip() for s in kok.find_all(string=True)
+        if s.parent is not None and s.parent.name not in ("script", "style")
+        and s.strip())
+    return len(metin) < _IFRAME_DUVAR_METIN_SINIRI
 
 
 def zayif_engel_izi_var_mi(html: str) -> bool:
@@ -737,6 +791,14 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
     if _tukendi_gorunuyor(corba, site_cfg):
         return True
 
+    # 1c) Gömülü ana ürün nesnesinin kendi beyanı — yalnızca nesne ana ürün
+    # kanıtını (yol eşleşmesi) geçtiyse (bkz. `_gomulu_urun`).
+    gomulu = site_cfg.get("gomulu_fiyat")
+    if gomulu:
+        urun = _gomulu_urun(corba, gomulu)
+        if urun is not None and _gomulu_tukendi(urun, gomulu):
+            return True
+
     # 2) Mikroveri beyanı: <link itemprop="availability" href=".../OutOfStock">
     for el in corba.select("[itemprop=availability]"):
         deger = f"{el.get('href') or ''} {el.get('content') or ''}".lower()
@@ -799,6 +861,100 @@ def _tukendi_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
         return False
 
 
+def _gomulu_urun(corba: BeautifulSoup, ayar: dict) -> dict | None:
+    """Sayfaya gömülü uygulama verisinden (`window.model = {...}` gibi) ANA
+    ürünün nesnesi — YALNIZCA ana ürüne ait olduğu sayfanın kendisinden
+    kanıtlanabiliyorsa.
+
+    ÖLÇÜLDÜ (n11.com, Aralık 2026): kaydedilen ürün sayfalarında fiyat
+    kutusu (`.newPrice`) boş, fiyat yalnızca `window.model.product`ta
+    duruyor. Kanıt: o nesnenin `skuUrl` yolu sayfanın `<link
+    rel=canonical>` yoluyla AYNI. Liste/öneri/reklam nesneleri bu yolu
+    taşımaz; kategori sayfasında (`/bilgisayar/...`) eşleşme olmaz.
+
+    `ayar` (kural dosyasının `gomulu_fiyat` anahtarı):
+        betik_oneki: betik metninin başı (ör. "window.model")
+        yol: nesneye noktalı yol (ör. "product")
+        url: nesnede sayfa yolunu taşıyan alan (ör. "skuUrl")
+        fiyat: fiyat alanı (ör. "displayPrice"; "2.765 TL")
+        tukendi: isteğe bağlı {alan: değer}; nesnede HERHANGİ biri o değeri
+            taşıyorsa ürün tükenmiştir (bkz. `_gomulu_tukendi`).
+
+    Bozuk girdi okumayı çökertmez, kanıt yok sayılır: dengesiz `[` taşıyan
+    URL (`urlparse` → ValueError) ve aşırı derin iç içe betik
+    (RecursionError).
+    """
+    from urllib.parse import urlparse
+
+    def yol_(url) -> str | None:
+        try:
+            return urlparse(str(url or "")).path.rstrip("/")
+        except ValueError:
+            return None
+
+    kanonik = corba.select_one('link[rel="canonical"]')
+    if kanonik is None or not kanonik.get("href"):
+        return None
+    sayfa_yolu = yol_(kanonik["href"])
+    onek = ayar.get("betik_oneki") or ""
+    if not onek or not sayfa_yolu:
+        return None
+    for betik in corba.find_all("script"):
+        metin = (betik.string or "").strip()
+        if not metin.startswith(onek) or "{" not in metin:
+            continue
+        try:
+            veri, _ = _LD_COZUCU.raw_decode(metin, metin.index("{"))
+        except (json.JSONDecodeError, ValueError, RecursionError):
+            continue
+        dugum = veri
+        for anahtar in str(ayar.get("yol") or "").split("."):
+            dugum = dugum.get(anahtar) if isinstance(dugum, dict) else None
+        if not isinstance(dugum, dict):
+            continue
+        if yol_(dugum.get(ayar.get("url"))) != sayfa_yolu:
+            continue
+        return dugum
+    return None
+
+
+def _gomulu_tukendi(urun: dict, ayar: dict) -> bool:
+    """Ana ürün nesnesinin KENDİ stok beyanı "tükendi" mi? `ayar["tukendi"]`
+    ({alan: değer}) alanlarından herhangi biri o değeri taşıyorsa evet.
+    n11 (gerçek 2 sayfada doğrulandı: `outOfStock: false`,
+    `availableToBuy: true`): `outOfStock: true` YA DA `availableToBuy: false`.
+    Tanımlı değilse hiçbir zaman True olmaz."""
+    kosullar = ayar.get("tukendi") or {}
+    return any(alan in urun and urun[alan] == deger
+               for alan, deger in kosullar.items())
+
+
+def _gomulu_fiyat(corba: BeautifulSoup, ayar: dict) -> float | None:
+    """Ana ürün nesnesinin fiyatı (bkz. `_gomulu_urun`). Fiyat dizesi
+    "TL"/"₺" taşımıyorsa okunmaz (TRY kanıtı yok). Nesne tükenmiş diyorsa
+    (bkz. `_gomulu_tukendi`) OKUNMAZ: tükenmiş ürünün sayfada duran fiyatı
+    satın alınabilir fiyat değildir; sonuç stok sinyallerine düşer."""
+    urun = _gomulu_urun(corba, ayar)
+    if urun is None or _gomulu_tukendi(urun, ayar):
+        return None
+    ham = str(urun.get(ayar.get("fiyat")) or "")
+    if "TL" not in ham and "₺" not in ham:
+        return None
+    return parse_tl(ham)
+
+
+def _teklifsiz_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
+    """Site kuralındaki `teklifsiz_secici` (Amazon: "Satın Alma Seçeneklerini
+    Gör" düğmesi, `#buybox-see-all-buying-choices`) sayfada var mı?"""
+    secici = (site_cfg or {}).get("teklifsiz_secici")
+    if not secici:
+        return False
+    try:
+        return _sirali_ilk(corba, secici) is not None
+    except Exception:
+        return False
+
+
 def cikar(html: str, site_cfg: dict | None = None,
           http_kodu: int | None = None) -> Cikarim:
     """Tek geçişte her şeyi çıkarır. Tarama worker'ının çağırdığı fonksiyon."""
@@ -823,9 +979,13 @@ def cikar(html: str, site_cfg: dict | None = None,
         stok_yok = (_tukendi_gorunuyor(corba, site_cfg)
                     or (_ld_ana_urun_tukendi(_ld_bloklari(corba))
                         and not _satista_gorunuyor(corba, site_cfg)))
+    # Öne çıkan teklif yok: fiyat kazanır, stok_yok kazanır; ancak ikisi de
+    # yoksa ve kural dosyasının kanıtı sayfadaysa (bkz. `Cikarim.teklif_yok`).
+    teklif_yok = (fiyat is None and not stok_yok
+                  and _teklifsiz_gorunuyor(_corba(html), site_cfg))
     return Cikarim(fiyat=fiyat, guven=guven,
                    baslik=baslik_ayikla(html, site_cfg),
                    puan=puan, yorum_sayisi=yorum,
-                   stok_yok=stok_yok,
+                   stok_yok=stok_yok, teklif_yok=teklif_yok,
                    satici_adi=satici, satici_sayisi=satici_sayisi,
                    ikinci_fiyat=ikinci)
