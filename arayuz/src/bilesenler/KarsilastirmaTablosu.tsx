@@ -54,7 +54,7 @@ export default function KarsilastirmaTablosu({ satirlar }: { satirlar: Karsilast
             return (
               <tr key={r.izleme_id} data-testid={`karsilastirma-satiri-${r.izleme_id}`}>
                 <td className={`${TD} max-w-[16rem]`}>
-                  <Link to={`/izleme/${r.izleme_id}`} className="break-words hover:underline">
+                  <Link to={`/izleme/${r.izleme_id}`} className="wrap-break-word hover:underline">
                     {r.ad}
                   </Link>
                   {(!r.aktif || r.kilitli) && (
