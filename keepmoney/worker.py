@@ -29,6 +29,7 @@ from sqlalchemy.orm.exc import ObjectDeletedError
 from . import analiz, ayikla, karar, olcumler, siteler
 from .cekici import Cekici, Cekim
 from .fiyat import ek_maliyetle, tl
+from .hata_sayfalari import SayfaDeposu
 from .models import (
     DomainHealth,
     OkumaDenemesi,
@@ -99,6 +100,16 @@ OKUMA_SEBEPLERI = ("ok", "stok_yok", "beklemede", "fiyat-yok", "bozuk",
 # Bu süreden eski denemeler ve turlar tur sonunda budanır.
 KAYIT_SAKLAMA_GUN = 90
 
+# ── M8: okunamayan sayfaların HTML'i ─────────────────────────────
+# Sayfanın GELDİĞİ ama okunamadığı deneme sebepleri (+ F7 işaretli okuma).
+# `fiyat-yok`: sayfa geldi, fiyat yok (seçici kırık / JS). `bozuk`: fiyat
+# okundu ama koruma katmanı reddetti (yanlış sayı okunmuş olabilir).
+# `coktu`: ayıklama istisnayla bitti. Bilerek DIŞARIDA: `engelli` (bot
+# duvarı; yol haritası söylemiyor), `olu`/`stok_yok` (sayfa sınıflandı),
+# `sunucu-hatasi`/`hata`/`robots` (ürün sayfası yok), `ok`/`beklemede`
+# (işaretli değilse okuma sağlam).
+SAKLANAN_SEBEPLER = frozenset({"fiyat-yok", "bozuk", "coktu", "isaretli"})
+
 
 @dataclass
 class TaramaSonucu:
@@ -120,7 +131,8 @@ class Tarayici(UyariUretici):
                  throttle: HostThrottle | None = None,
                  robots: RobotsKapisi | None = None,
                  durdurma: threading.Event | None = None,
-                 bekleme_asilsin: bool = False):
+                 bekleme_asilsin: bool = False,
+                 sayfa_deposu: SayfaDeposu | None = None):
         self.db = db
         self.cekici = cekici
         self.throttle = throttle or HostThrottle()
@@ -146,6 +158,12 @@ class Tarayici(UyariUretici):
         # atamaz, o iletimi taramanın sonunda bir kez yapar. Hatası taramayı
         # düşürmez (`_uyari_sonrasini_cagir`).
         self.uyari_sonrasi: Callable[[], None] | None = None
+        # M8 — okunamayan sayfanın HTML'i buraya saklanır (`_sayfayi_sakla`).
+        # None = saklama yok (varsayılan; CLI `tara` ayarlardan verir).
+        self.sayfa_deposu = sayfa_deposu
+        # `coktu` dalı için: bu kaynağın çekimi (kaynak_oku istisnayla biterse
+        # `_kaynaklari_oku` sayfayı buradan alır).
+        self._son_cekim: Cekim | None = None
 
     # ── seçim ────────────────────────────────────────────────────
 
@@ -336,6 +354,38 @@ class Tarayici(UyariUretici):
             http_kodu=cekim.http_kodu if cekim is not None else None,
             sebep=sebep, sure_ms=sure_ms))
 
+    def _sayfayi_sakla(self, kaynak: Source, cekim: Cekim | None,
+                       sebep: str) -> None:
+        """M8 — sayfası gelip okunamayan ya da F7 işareti taşıyan okumanın
+        HTML'ini `sayfa_deposu`na yazar (bkz. `SAKLANAN_SEBEPLER`).
+
+        `isaretli`: fiyatlı okumada (ok/beklemede) kaynak bu okumadan sonra
+        "ürün değişmiş olabilir" ya da "okuma yöntemi zayıfladı" işaretli.
+        Saklama hatası TARAMAYI DÜŞÜRMEZ: loglanır, okuma eskisi gibi sürer."""
+        if self.sayfa_deposu is None or cekim is None or not cekim.html:
+            return
+        if sebep in ("ok", "beklemede") and (
+                karar.urun_degismis_olabilir(kaynak.baslik_farkli_seri or 0)
+                or karar.guven_dustu_mu(kaynak.guven_referans, kaynak.son_guven,
+                                        kaynak.guven_dusuk_seri or 0)):
+            sebep = "isaretli"
+        if sebep not in SAKLANAN_SEBEPLER:
+            return
+        try:
+            # `coktu`: okuma engel kararına varmadan düşmüş olabilir; engel
+            # sayfası `kaynak_oku`daki ölçütle (403/429 ya da engel imzası)
+            # ayıklanır, engel sayfaları saklanmaz.
+            if sebep == "coktu" and (cekim.engellendi or ayikla.engel_mi(
+                    cekim.html, site_cfg=siteler.kural(kaynak.url))):
+                return
+            yol = self.sayfa_deposu.sakla(kaynak.host, cekim.html)
+        except Exception:
+            log.exception("Hata sayfası saklanamadı: %s", kaynak.url)
+            return
+        if yol is not None:
+            log.info("Okunamayan sayfa saklandı (%s): %s → %s",
+                     sebep, kaynak.url, yol)
+
     # ── tarama turu kaydı (M1) ───────────────────────────────────
 
     @contextmanager
@@ -494,9 +544,11 @@ class Tarayici(UyariUretici):
         with olcumler.okuma_suresi.labels(domain=kaynak.host).time():
             cekim = self.cekici.cek(kaynak.url, kural)
         sure_ms = round((monotonic() - baslangic) * 1000)
+        self._son_cekim = cekim
 
         def kaydet(sonuc: str, ayrinti: str | None = None) -> None:
             self._sonucu_kaydet(kaynak, sonuc, cekim, sure_ms, ayrinti)
+            self._sayfayi_sakla(kaynak, cekim, ayrinti or sonuc)
 
         if cekim.engellendi:
             ceza = self.throttle.cezalandir(kaynak.host)
@@ -753,6 +805,7 @@ class Tarayici(UyariUretici):
                            key=lambda k: (not siteler.toplayici_mi(k.url), k.id))
 
         for kaynak in kaynaklar:
+            self._son_cekim = None
             try:
                 okuma = self.kaynak_oku(kaynak)
             except Exception as e:                   # bir kaynak diğerlerini iptal etmesin
@@ -767,6 +820,7 @@ class Tarayici(UyariUretici):
                 # bilgisi burada yok: yöntem/kod/süre NULL. Domain sağlığı ve
                 # Prometheus bu dalda eskisi gibi YAZILMAZ.
                 self._denemeyi_yaz(kaynak, "coktu", None, None)
+                self._sayfayi_sakla(kaynak, self._son_cekim, "coktu")
                 continue
             if okuma is None:
                 sonuc.ertelenen_kaynak += 1
