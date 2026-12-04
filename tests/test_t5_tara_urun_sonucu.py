@@ -528,3 +528,28 @@ def test_satir_kurucu_patlarsa_tarama_ve_commit_bozulmaz(fabrika, db, capsys, mo
     assert db.get(Product, a.id).guncel_fiyat == 1000.0
     assert db.get(Product, b.id).guncel_fiyat == 1000.0
     assert veri["urunler"] == []                 # satırsız devam
+
+
+# ─────────────── --json çıktısı tek geçerli belge kalır ───────────────
+
+class GunlukYazanCekici(KapanirSahteCekici):
+    """Çekerken structlog'la günlük yazar (gerçek çekici ve robots denetimi
+    gibi). CLI günlüğü yapılandırmaz; structlog varsayılanı stdout'a basar."""
+
+    def cek(self, adres, kural=None) -> Cekim:
+        import structlog
+        structlog.get_logger("sahte").info("robots_beyan_yok", taban=adres)
+        return super().cek(adres, kural)
+
+
+def test_tarama_sirasindaki_gunluk_json_ciktisina_karismaz(fabrika, db, capsys):
+    """Gerçek `tara --gunluk --json` koşusunda `robots_beyan_yok` satırı
+    JSON'un önüne düştü ve çıktı ayrıştırılamadı. Günlük stderr'e gider;
+    stdout'ta yalnızca belge kalır (`jcalistir` stdout'u `json.loads` eder)."""
+    u = kullanici(db)
+    p = urun(db, u, 1)
+
+    kod, veri = jcalistir(fabrika, capsys, "--gunluk",
+                          cekici=GunlukYazanCekici(sayfalar(1)))
+
+    assert kod == 0 and satir(veri, p)["durum"] == "okundu"
