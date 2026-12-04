@@ -1412,7 +1412,8 @@ def ayristirici() -> argparse.ArgumentParser:
     sp.add_argument("--set", type=int, metavar="SET_ID", help="setin üyelerini tara")
     sp.add_argument("--gunluk", action="store_true",
                     help="bugün (Türkiye günü) okunmamış aktif ürünleri tara (tüm "
-                         "hesaplar); teyit bekleyen kaynağın ürünü en az 30 dk "
+                         "hesaplar); teyit bekleyen kaynağın ürünü en az "
+                         f"{int(tarama_svc.TEYIT_ARASI.total_seconds() // 60)} dk "
                          "arayla yeniden okunur; --izleme/--set ile birlikte verilmez")
     sp.add_argument("--sure", type=_pozitif, metavar="DK",
                     help="--gunluk için süre sınırı (dakika): dolunca yeni ürüne "

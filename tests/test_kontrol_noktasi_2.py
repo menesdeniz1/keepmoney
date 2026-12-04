@@ -157,3 +157,32 @@ def test_sistem_ozeti_sorgu_sayisi(istemci, db, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ozet_svc, "tarayici_calisiyor_mu", lambda _db: None)
     onsuz = _select_sayisi(db, istemci, "/api/sistem/ozet", b)
     assert bes - onsuz == 2
+
+
+# ── Denetimde çıkan küçük kopyalar (madde 4) ──────────────────────
+
+def _tara_yardimi() -> str:
+    from keepmoney import cli
+
+    p = cli.ayristirici()
+    alt = next(a for a in p._actions if a.__class__.__name__ == "_SubParsersAction")
+    return alt.choices["tara"].format_help()
+
+
+def test_cli_tara_yardimi_teyit_araligini_servisten_alir(monkeypatch):
+    """`tara --gunluk` yardımındaki "en az N dk" = `tarama.TEYIT_ARASI`."""
+    assert "en az 30 dk" in " ".join(_tara_yardimi().split())
+    monkeypatch.setattr(tarama_svc, "TEYIT_ARASI", timedelta(minutes=45))
+    assert "en az 45 dk" in " ".join(_tara_yardimi().split())
+
+
+def test_bot_baglama_basarisiz_omru_ayardan_alir(monkeypatch):
+    """Bot "bağlantılar N dakika geçerlidir" = bağlantıyı üreten servisin
+    kullandığı ayar (`telegram_baglama_omru_dk`)."""
+    from types import SimpleNamespace
+
+    from keepmoney.bot import kartlar
+
+    monkeypatch.setattr(kartlar, "ayarlar",
+                        lambda: SimpleNamespace(telegram_baglama_omru_dk=9))
+    assert "bağlantılar 9 dakika geçerlidir" in kartlar.baglama_basarisiz()
