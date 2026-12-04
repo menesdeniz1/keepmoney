@@ -630,7 +630,7 @@ ayarı; sahibi açar.
 
 | # | İş | Tetikleyici | Emek |
 |---|---|---|---|
-| V1 | Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
+| V1 | **Bitti (MIMARI K82).** Çok kaynaklı geçmiş: günlük seri o gün hangi kaynak okunduysa ona kayıyor. Kaynak başına günlük en düşük değer tutulur, seri bunlardan kurulur | Bir ürüne ikinci kaynak eklendiğinde ya da F2'den önce | O |
 | V2 | **Bitti (#95, MIMARI K80).** S3 kararına göre seyrek veri uyarı politikası. SAHTE_INDIRIM'e DIP'teki fren ve gün şartı da eklenir | S3 cevaplanınca | K |
 | V3 | **Ölçüldü, eşik değişmedi ([`F7_OLCUMU.md`](F7_OLCUMU.md), `betikler/f7_olc.py`).** %50 ortak belirteç 71 sayfada pay içinde: aynı ürün ≥ 0,62, farklı ürün ≤ 0,46. Renk varyantı (üst küme başlık) hiçbir eşikte yanmıyor; karar sahibinde. "2 okuma" eşikleri ölçülemedi: sayfalarda başlık/yöntem dalgalanması yok, okuma geçmişi tutulmuyor | M8'den sonra; bugün 70 sayfa var | K |
 | V4 | Hiç sınanmamış site kuralları (eski F8) | O siteden ilk gerçek link eklendiğinde | K |

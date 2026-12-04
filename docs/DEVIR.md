@@ -176,8 +176,14 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   okuma geçmişi tutulmuyor. Yan bulgular (uygulanmadı): Amazon
 >   `#pqv-ingress` h1'i görünmez sayılmıyor, Hepsiburada "Güvenlik" sayfası
 >   içerikten engel tanınmıyor, sinerji'de `meta` 1,00 TL yer tutucu okuyor.
->   **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V1, V4, V5, V6
+>   **Bekleyenler gerçek veri ister, bu ortamda yapılamadı:** V4, V5, V6
 >   (tetikleyicileri yol haritasında) ve M8'in örnek sayfaları.
+> - **V1 bitti** (`v1-cok-kaynakli-gecmis` dalı, MIMARI K82): günlük seri
+>   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
+>   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
+>   yaratmaz. Tek kaynaklı üründe sonuç aynı. Açık: izleme kıvılcımı
+>   (`izleme.kivilcimlar`) ve set geçmişi (`setler.gecmis`) okumaları kaynak
+>   kimliği olmadan kurduğu için eski davranışta.
 > - **Kontrol noktası 2 yapıldı** ([`KONTROL_NOKTASI_2.md`](KONTROL_NOKTASI_2.md)):
 >   arayüz, bot ve CLI'da sunucu kuralının kopyası arandı; yedi yerde bulunan
 >   beş kural kaynağına bağlandı (yeniden kurma varsayılanı artık yalnızca

@@ -92,12 +92,14 @@ def yeniden_kur_etkin_gun(yeniden_kur_gun: int | None) -> int:
 
 @dataclass(frozen=True)
 class Okuma:
-    """Tek bir fiyat gözlemi."""
+    """Tek bir fiyat gözlemi. `fiyat=None`: kaynak okundu, STOKTA YOKTU
+    (bkz. `gunluk_minimumlar`; fiyat hesaplarının hiçbirine girmez)."""
     ts: datetime
-    fiyat: float
-    # BACKLOG B2 — `urun.py::kaynak_serileri` bunu kullanır; başka hiçbir
-    # çağıran doldurmaz (analiz burada kaynak ayrımı YAPMAZ, sinyal/medyan
-    # hesabı birleşik geçmişe göredir), o yüzden isteğe bağlı.
+    fiyat: float | None
+    # BACKLOG B2 — `urun.py::kaynak_serileri` grafiği kaynak başına böler.
+    # V1 (K82) — `gunluk_minimumlar` okunmayan kaynağı bir gün taşımak için
+    # kullanır. Doldurmayan çağıranın (izleme kıvılcımı, set geçmişi) bütün
+    # okumaları tek kaynak sayılır, o yüzden isteğe bağlı.
     source_id: int | None = None
 
 
@@ -147,17 +149,54 @@ class Baglam:
 
 
 def gunluk_minimumlar(okumalar: list[Okuma]) -> dict[date, float]:
-    """Her gün için o günün EN DÜŞÜK okuması. Tüm analizin girdisi budur.
-    Gün sınırı Türkiye takvimine göredir."""
-    out: dict[date, float] = {}
+    """Her gün için ürünün o günkü EN DÜŞÜK fiyatı. Tüm analizin girdisi
+    budur. Gün sınırı Türkiye takvimine göredir.
+
+    V1 (MIMARI K82) — ÇOK KAYNAK: önce KAYNAK BAŞINA günlük en düşük
+    tutulur. Ürünün bir günü, o gün fiyatı okunan kaynakların ve o gün HİÇ
+    OKUNMAMIŞ (engel, hata, sıra gelmedi) kaynağın BİR ÖNCEKİ takvim
+    günündeki en düşüğünün en düşüğüdür. Taşıma yalnızca BİR gün (worker'ın
+    `KAYNAK_TAZELIK_SAAT` = 24 saatinin gün karşılığı); o gün "stokta yok"
+    okunan kaynak (`fiyat=None` okuma) taşınmaz — o gün alınabilir değildi.
+    Taşıma YENİ GÜN yaratmaz: hiçbir kaynaktan fiyat gelmeyen gün seride
+    yine yoktur (gün sayısı, kapsama, seyreklik okuma günlerine göre kalır).
+
+    Tek kaynaklı üründe (ve `source_id` doldurmayan çağıranlarda: hepsi tek
+    kaynak sayılır) sonuç V1 öncesiyle aynıdır: taşınacak başka kaynak yok.
+    """
+    # kaynak → gün → en düşük fiyat; kaynak → stokta-yok okunan günler
+    kaynak_gunleri: dict[int | None, dict[date, float]] = {}
+    stok_yok: dict[int | None, set[date]] = {}
     for o in okumalar:
-        if o.fiyat is None or o.fiyat <= 0:
-            continue
         g = tr_gun(o.ts)
-        mevcut = out.get(g)
+        if o.fiyat is None:
+            stok_yok.setdefault(o.source_id, set()).add(g)
+            continue
+        if o.fiyat <= 0:
+            continue
+        gunler = kaynak_gunleri.setdefault(o.source_id, {})
+        mevcut = gunler.get(g)
         if mevcut is None or o.fiyat < mevcut:
-            out[g] = o.fiyat
-    return out
+            gunler[g] = o.fiyat
+
+    out: dict[date, float] = {}
+    for gunler in kaynak_gunleri.values():
+        for g, v in gunler.items():
+            if g not in out or v < out[g]:
+                out[g] = v
+    if len(kaynak_gunleri) < 2:
+        return out
+
+    # Taşıma: o gün satırı olmayan (ne fiyatlı ne stokta-yok) kaynağın
+    # KENDİ dünkü değeri. Taşınmış değer yeniden taşınmaz.
+    bir_gun = timedelta(days=1)
+    return {
+        g: min([deger] + [gunler[g - bir_gun]
+                          for kaynak, gunler in kaynak_gunleri.items()
+                          if g - bir_gun in gunler and g not in gunler
+                          and g not in stok_yok.get(kaynak, ())])
+        for g, deger in out.items()
+    }
 
 
 def medyan_farki_yuzde(fiyat: float | None, medyan: float | None) -> float | None:
