@@ -18,6 +18,12 @@ fiyat_secici: ".product-price"
 # satışta olmanın DOM'daki kanıtı. Sayfada bulunursa stok beyanı yok sayılır.
 # satista_secici: "a.sepete-ekle"
 
+# Tersi: tükenmişliğin DOM'daki kanıtı (sinerji.gen.tr: "Stoğa Gelince Haber
+# Ver" düğmesi). Sayfada bulunursa, sayfadaki fiyat ne olursa olsun ürün
+# "stokta yok" sayılır ve fiyat yazılmaz. Yalnızca ANA ürüne ait ve yalnızca
+# tükenmiş üründe çizilen bir eleman olmalı (öneri karuselindeki rozet değil).
+# tukendi_secici: ".urun-eylemleri .stok-alarmi"
+
 # Gövde regex'inin bakacağı alanı DARALT. Ana fiyat bloğu sayfada yoksa
 # (stok tükendi) regex sponsorlu ürünün fiyatını okuyabiliyor; bu alan
 # tanımlıysa ve sayfada bulunamıyorsa regex adımı tamamen atlanır.
