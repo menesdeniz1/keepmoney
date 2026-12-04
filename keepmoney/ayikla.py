@@ -296,8 +296,36 @@ def _ld_bloklari(corba: BeautifulSoup) -> list:
             # düşürüyordu — fiyat da onunla gidiyordu.
             out.append(json.loads(ham, strict=False))
         except (json.JSONDecodeError, ValueError):
-            continue
+            out.extend(_ld_ardisik_degerler(ham))
     return out
+
+
+_LD_COZUCU = json.JSONDecoder(strict=False)
+
+
+def _ld_ardisik_degerler(ham: str) -> list:
+    """Bütünü JSON olmayan bloktaki ARDIŞIK geçerli değerler; ilk bozuk
+    yerde durur.
+
+    ÖLÇÜLDÜ (sinerji.gen.tr, 3/3 gerçek sayfa): Product nesnesinden sonra
+    bir `;` kalıyor (`{...};`). `json.loads` "Extra data" deyip bloğu
+    tamamen düşürüyordu; tükenmiş üründe JSON-LD'nin `OutOfStock` beyanı
+    da onunla gidiyor, sayfadaki 1,00 TL yer tutucu meta fiyatı ürün
+    fiyatı diye okunuyordu. Baştaki nesne geçerliyse sitenin söylediği
+    odur; araya giren `;` ve boşluk atlanır, ötesi tahmin edilmez.
+    """
+    out = []
+    i, n = 0, len(ham)
+    while True:
+        while i < n and (ham[i].isspace() or ham[i] == ";"):
+            i += 1
+        if i >= n:
+            return out
+        try:
+            deger, i = _LD_COZUCU.raw_decode(ham, i)
+        except (json.JSONDecodeError, ValueError):
+            return out
+        out.append(deger)
 
 
 def _ld_fiyat(obj: dict) -> float | None:
@@ -704,6 +732,11 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
         if durum and any(iz in durum for iz in STOK_YOK_SCHEMA):
             return True
 
+    # 1b) Kural dosyasının tanımladığı DOM'daki tükenme kanıtı (bkz.
+    # `_tukendi_gorunuyor`).
+    if _tukendi_gorunuyor(corba, site_cfg):
+        return True
+
     # 2) Mikroveri beyanı: <link itemprop="availability" href=".../OutOfStock">
     for el in corba.select("[itemprop=availability]"):
         deger = f"{el.get('href') or ''} {el.get('content') or ''}".lower()
@@ -741,6 +774,31 @@ def _satista_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
         return False
 
 
+def _tukendi_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
+    """Site kuralındaki `tukendi_secici` sayfada var mı (ör. ana ürünün
+    "Stoğa Gelince Haber Ver" düğmesi)?
+
+    `satista_secici`nin tersi: JSON-LD'den BAĞIMSIZ tükenme kanıtı. ÖLÇÜLDÜ
+    (sinerji.gen.tr): tükenmiş ürün sayfası `product:price:amount=1.00`
+    yer tutucusu taşıyor; tükenmişliğin tek yapılandırılmış beyanı JSON-LD.
+    O blok ayrışamazsa (sondaki `;`, kaçışsız tırnak…) 1,00 TL ürün fiyatı
+    diye yazılırdı. DOM'daki düğme JSON-LD'ye bağlı değil.
+
+    Bulunursa sayfadaki fiyat ne olursa olsun ürün "stokta yok" sayılır
+    (`satista_secici` kanıtından da önce gelir). Bu yüzden seçici yalnızca
+    tükenmiş üründe çizilen, ANA ürüne ait bir eleman olmalı; öneri
+    karuselindeki bir "tükendi" rozeti satılan ürünün fiyatını atardı.
+    Anahtar tanımlı değilse davranış aynen eskisi gibidir.
+    """
+    secici = (site_cfg or {}).get("tukendi_secici")
+    if not secici:
+        return False
+    try:
+        return _sirali_ilk(corba, secici) is not None
+    except Exception:
+        return False
+
+
 def cikar(html: str, site_cfg: dict | None = None,
           http_kodu: int | None = None) -> Cikarim:
     """Tek geçişte her şeyi çıkarır. Tarama worker'ının çağırdığı fonksiyon."""
@@ -756,12 +814,15 @@ def cikar(html: str, site_cfg: dict | None = None,
     # VARSA yalnızca ana ürünün JSON-LD'deki AÇIK beyanı kazanır: sitenin
     # kendisi "OutOfStock" diyorsa sayfada duran fiyat satın alınabilir bir
     # fiyat değildir. Serbest metin ve mikroveri bu durumda yok sayılır.
+    # Kural dosyasının `tukendi_secici` kanıtı da kazanır (bkz.
+    # `_tukendi_gorunuyor`).
     if fiyat is None:
         stok_yok = stok_yok_mu(html, site_cfg)
     else:
         corba = _corba(html)
-        stok_yok = (_ld_ana_urun_tukendi(_ld_bloklari(corba))
-                    and not _satista_gorunuyor(corba, site_cfg))
+        stok_yok = (_tukendi_gorunuyor(corba, site_cfg)
+                    or (_ld_ana_urun_tukendi(_ld_bloklari(corba))
+                        and not _satista_gorunuyor(corba, site_cfg)))
     return Cikarim(fiyat=fiyat, guven=guven,
                    baslik=baslik_ayikla(html, site_cfg),
                    puan=puan, yorum_sayisi=yorum,

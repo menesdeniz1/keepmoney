@@ -685,7 +685,11 @@ def klasoru_incele(klasor: pathlib.Path) -> int:
         print("   (.html sayfası yok)")
         return 0
     for s in sonuclar:
-        if s.fiyat is not None:
+        # Sınıf `sonuc`tan okunur, `fiyat`tan değil: tükenmiş üründe sayfada
+        # bir fiyat (ör. sinerji'nin 1,00 TL yer tutucusu) durabilir ama
+        # worker onu yazmaz (`stok_yok` kazanır). Eskiden böyle bir sayfa
+        # "+ 1,00 TL" diye okunmuş gibi görünüyordu.
+        if s.sonuc == "fiyat":
             isaret = "!" if s.guven in ZAYIF_GUVEN else "+"
             deger = f"{tl(s.fiyat)}  [{s.guven}]"
         else:
@@ -696,14 +700,14 @@ def klasoru_incele(klasor: pathlib.Path) -> int:
         print(f"     {s.dosya}")
 
     print("\n" + "─" * 78)
-    okunan = sum(1 for s in sonuclar if s.fiyat is not None)
+    okunan = sum(1 for s in sonuclar if s.sonuc == "fiyat")
     print(f"OKUMA: {okunan}/{len(sonuclar)}  ·  "
           + ", ".join(f"{k}={v}" for k, v in
                       sorted(Counter(s.sonuc for s in sonuclar).items())))
     print("\nSite başına:")
     for host in sorted({s.host for s in sonuclar}):
         grup = [s for s in sonuclar if s.host == host]
-        ok = sum(1 for s in grup if s.fiyat is not None)
+        ok = sum(1 for s in grup if s.sonuc == "fiyat")
         print(f"  {host:<26} {ok}/{len(grup)}"
               + ("" if grup[0].kural_var else "   (kural bulunamadı)"))
     return 0 if okunan == len(sonuclar) else 1
