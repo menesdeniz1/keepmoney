@@ -52,7 +52,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import ObjectDeletedError
 
 from . import semalar
-from .fiyat import ek_dahil_metni, parse_tl, tl
+from .fiyat import ek_dahil_metni, eksi_tutar_mi, parse_tl, tl
 from .models import Product, Source, User, Watch
 from .servisler import iletim as iletim_svc
 from .servisler import izleme as izleme_svc
@@ -300,8 +300,8 @@ def k_ekle(db: Session, a) -> tuple[object, str]:
 
 
 # `parse_tl` işareti yutar ("-500" → 500) ve 0'ı None'a düşürür; ikisi de
-# kullanıcıya yanlış bir mesajla (ya da hiç hatasız) dönerdi.
-_EKSI_ISARETLERI = ("-", "−", "–", "—")
+# kullanıcıya yanlış bir mesajla (ya da hiç hatasız) dönerdi. Eksi işareti
+# `eksi_tutar_mi` ile sorulur (Unicode eksi ve "₺-500" gibi önekli yazım dahil).
 
 
 def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50", *,
@@ -312,7 +312,7 @@ def _fiyat_coz(metin: str, ornek: str = "45000, 45.000,50", *,
     konumsal argümanda çıkış 1 (eskisi gibi); `secenek=True` (`--hedef`,
     `--butce`) ise argparse'ın eski davranışı gibi çıkış 2."""
     temiz = metin.strip()
-    if temiz.startswith(_EKSI_ISARETLERI):
+    if eksi_tutar_mi(temiz):
         raise KullanimHatasi(
             f"{ad} sıfırdan büyük olmalı, eksi tutar olmaz: {metin!r} "
             f"(örnek: {ornek})")
@@ -349,8 +349,8 @@ def k_ek_maliyet(db: Session, a) -> tuple[object, str]:
         ek = None
     else:
         # parse_tl işareti yutar ("-500" → 500); eksi tutar sessizce artıya
-        # dönmesin.
-        if a.tutar.strip().startswith("-"):
+        # dönmesin (Unicode eksi ve "₺-500" dahil, bkz. `eksi_tutar_mi`).
+        if eksi_tutar_mi(a.tutar):
             raise CliHatasi("Ek maliyet sıfırdan büyük olmalı; kaldırmak için 'yok'")
         ek = parse_tl(a.tutar)          # 0 da burada None'a düşer
         if ek is None:
