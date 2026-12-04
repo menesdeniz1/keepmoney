@@ -54,7 +54,10 @@ class Cekici:
     def cek(self, url, kural=None):
         self.cagrilar.append(url)
         if url == self.yavas:
-            time.sleep(0.03)
+            # 30 ms yetmiyordu: Windows'ta `monotonic` ~15,6 ms adımlarla
+            # ilerler, 30 ms'lik uyku 15 ms ölçülebiliyor ve `sure_ms >= 25`
+            # beklentisi ara sıra düşüyordu (400 ölçümde 27 kez).
+            time.sleep(0.08)
         return self.yanitlar[url]
 
     def kapat(self):
