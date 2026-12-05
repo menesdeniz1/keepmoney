@@ -1732,3 +1732,53 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
   sağlık özeti bu denemeleri başarılı sayar (worker'la aynı tanım).
 - Amazon dışındaki sitelerde davranış değişmez: anahtar tanımlı değilse
   `teklif_yok` hiç True olmaz.
+
+## K84 — Tur içi sıra: cezalı host ertelenir, hostu hazır olan ürün önce
+
+**Bağlam:** İlk gerçek `tara --gunluk` turu (4 Aralık 2026, 40 ürün) 534 sn
+sürdü; yalnızca 104 sn'si çekimdi. 154 sn cezalı bir hostun kalan cezası
+uyunarak beklendi (ceza 180 sn'lik erteleme eşiğinin altına inince), ~276 sn
+aynı hosta art arda gelen ürünler arasındaki nezaket aralığında geçti. Ceza
+bitiminde yeniden denenen iki host da yine engelledi.
+
+**Karar:**
+
+- **Ceza olağan aralıktan ayrı tutulur** (`HostThrottle._ceza_bitis`). Ceza
+  sürdükçe host o turda eşiksiz ertelenir (`ertelenmeli_mi`); ceza bitince
+  olağan aralık eskisi gibi uyunarak beklenir. Başarılı okuma ceza bitişini
+  kaldırmaz. K8'in devamı: engelleyen mağaza aynı turda ikinci kez denenmez.
+- **Tur ürünleri `Tarayici.hazir_olan_sirayla` ile alınır.** Her adımda
+  öncelik sırasındaki ilk "hostu hazır" ürün; hiçbiri hazır değilse en kısa
+  bekleyen (saf kural `karar.siradaki_urun`; çok kaynaklı üründe bekleme en
+  yavaş kaynağınki). Ertelenecek host hazır sayılır: o kaynak uyumadan
+  geçilir. Üç döngü de bunu kullanır: zamanlayıcı turu, `tara --gunluk`,
+  `tara --set/--izleme`.
+- **Öncelik sırasını üreten yerler değişmez** (`taranacak_urunler`,
+  `servisler/tarama.py`); onların çıktısı girdidir. `--limit` öncelik
+  sırasının ilk N ürününü SEÇER; kural yalnızca o N ürünün sırasını değiştirir.
+- **Üreteç uyumaz.** Bekleme seçilen ürünün kaynağında `throttle.bekle` ile
+  yapılır; durdurma işareti ve `--sure` eskisi gibi ürünler arasında
+  denetlenir, ürün başına kira ve commit birimi aynı kalır.
+
+**Neden:**
+
+- **Statik serpiştirme seçilmedi:** öncelik katmanı korunarak yapılan sabit
+  serpiştirme benzetimde 261 sn veriyor, çünkü odak katmanında tek host 5
+  ürün taşıyor. Dinamik kural 169 sn veriyor ve sırayı yalnızca bekleme
+  varken bozuyor: hostu hazır olan odak ürün hiçbir zaman odak dışı bir
+  ürünün arkasında beklemez.
+- **Eşzamanlılık seçilmedi:** sınır host başına nezaket aralığı; tek iş
+  parçacığı idealin 2–20 sn yakınına geliyor, SQLite tek yazar.
+
+**Sonuç:**
+
+- Benzetimde 534 → ~170 sn (aynı engel durumu). Sahada henüz ölçülmedi; ilk
+  `tara --gunluk` turunda `tarama_turlari` süresine bakılır.
+- `tara --json` içindeki `urunler` satırları artık tarama sırasıyla gelir
+  (seçim sırasıyla değil); alanlar aynı.
+- Bilinen sınırlar: host düzeyinde kalıcı bekleme yok (M2 kaynak başına ve
+  seri ≥ 3'te başlar). Sıra kararı yalnızca throttle'a bakar; kalıcı engel
+  beklemesindeki ya da robots'un yasakladığı kaynağın hostu soğuyorsa ürün
+  gereksiz yere arkaya kayabilir (yalnızca sıra etkilenir). Hostlar turun
+  başında bir kez okunur.
+

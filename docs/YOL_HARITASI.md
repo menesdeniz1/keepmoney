@@ -11,8 +11,9 @@
 > Trendyol/HB kanonik URL kuralı (kanıt yok), V6 (tetiklenmedi); kontrol
 > noktası 1 ve 3 bir haftalık tur verisi ve ilk gerçek uyarıyla yapılır.
 > **5 Aralık 2026:** optimizasyon incelemesi yapıldı (veritabanı, bellek,
-> disk, algoritma, tarama, API, test süresi); sonucu Aşama 6. Sıradaki iş
-> O1–O4.
+> disk, algoritma, tarama, API, test süresi); sonucu Aşama 6. O1–O4 aynı
+> gün bitti (#110, #111); O5–O7 tetikleyicisini bekliyor. O1 + O2'nin
+> kazancı sahada ilk `tara --gunluk` turunda ölçülecek.
 > Görev başına ayrıntı:
 > [`DEVIR.md`](DEVIR.md) §4.
 
@@ -667,7 +668,7 @@ Ağ dışı iş ürün başına 25 ms (iki yıllık veride 70 ms), 16 sorgu, 3,1
 commit: turda 1–3 sn, yani darboğaz değil. Aşağıdaki kazançlar bu tek turun
 sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
 
-#### O1 — Cezalı host beklenmez, ertelenir *(K)* · hemen
+#### O1 — Cezalı host beklenmez, ertelenir *(K)* · **bitti (#111, MIMARI K84)**
 
 - **Sorun:** Engel yiyen hosta 300 sn ceza yazılır, ama erteleme kararı
   yalnızca "kalan bekleme > 180 sn"dir (`throttle.py:58-59`). Ceza 180 sn'nin
@@ -690,7 +691,7 @@ sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
   kaynaklı hostta kaynakların tek tek beklemeye girmesi daha çok koşu alır.
 - **Dosyalar:** `throttle.py`, `worker.py`.
 
-#### O2 — Öncelik sırasıyla "hostu hazır olanı seç" *(K–O)* · hemen · bağımlılık: O1
+#### O2 — Öncelik sırasıyla "hostu hazır olanı seç" *(K–O)* · **bitti (#111, MIMARI K84)**
 
 - **Sorun:** Tur ürünleri seçim sırasıyla tek tek tarar; sıra hostu bilmez.
   Aynı host arka arkaya gelince her ürün 20–40 sn uyur: turun ~%52'si.
@@ -716,7 +717,7 @@ sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
   kaynak sayısı × nezaket aralığı belirler.
 - **Dosyalar:** `karar.py`, `worker.py`, `cli.py`.
 
-#### O3 — Uçtan uca testte kayıt adımı `networkidle` beklemesin *(K)* · hemen
+#### O3 — Uçtan uca testte kayıt adımı `networkidle` beklemesin *(K)* · **bitti (#110)**
 
 - **Sorun:** 96 testin 88'i `_kayit_ol` ile arayüzden hesap açar;
   `test_e2e_arayuz.py:195` `goto(..., wait_until="networkidle")` tek başına
@@ -726,8 +727,9 @@ sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
 - **Bitti:** `tests/test_e2e_arayuz.py` üç ardışık koşuda yeşil ve süre
   ≤ ~160 sn (bugün 199,5 sn).
 - **Kazanç:** −44 sn (−%22), kapsam değişikliği sıfır.
+- **Ölçülen:** üç ardışık yerel koşu 154,9 / 156,1 / 157,1 sn, 96 test yeşil.
 
-#### O4 — Test HTTP sunucusu kapanışı 0,5 sn beklemesin *(K)* · hemen
+#### O4 — Test HTTP sunucusu kapanışı 0,5 sn beklemesin *(K)* · **bitti (#110)**
 
 - **Sorun:** `tests/test_kaynak_dene.py:81` ve `tests/test_kurulum.py:478`
   `serve_forever()` varsayılan yoklama aralığıyla; her kapanış tam 0,5 sn.

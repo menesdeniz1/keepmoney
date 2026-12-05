@@ -233,6 +233,15 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   denenmedi (S1). Sinerji'de tükenmiş üründen okunmuş 1,00 TL kaydı elle
 >   temizlendi (yedek: `data/keepmoney.yedek-2026-12-04-sinerji-1tl-oncesi.sqlite`);
 >   ürün yeniden okununca `stok_yok` geldi.
+> - **Aşama 6 (hız ve verim, 5 Aralık 2026):** optimizasyon incelemesi
+>   yapıldı; ölçümler ve reddedilen fikirler `YOL_HARITASI.md` Aşama 6 ve
+>   §7'de. O1–O4 bitti. O1 + O2 (#111, MIMARI K84): cezalı host o turda
+>   uyunmadan ertelenir; tur ürünleri `Tarayici.hazir_olan_sirayla` ile
+>   "hostu hazır olan önce" alınır (öncelik sırası ve `--limit` kümesi
+>   değişmez, `tara --json` `urunler` satırları tarama sırasıyla gelir).
+>   Benzetimde 534 → ~170 sn; **sahada ölçülmedi**, ilk `tara --gunluk`
+>   turunda `tarama_turlari` süresine bak. O3 + O4 (#110): uçtan uca testler
+>   yerelde 199,5 → ~156 sn. O5–O7 tetikleyicili.
 > - **Telegram:** sahibi botlarını kapattı; `.env`'deki bot anahtarı
 >   boşaltıldı. `tara` sonundaki iletim `yapilandirilmamis` döner, uyarılar
 >   panelde ve `cli uyarilar`'da kalır. Yeniden açmak için
