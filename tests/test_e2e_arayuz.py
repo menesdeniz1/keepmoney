@@ -192,7 +192,7 @@ def sayfa(tarayici, sunucu):
 def _kayit_ol(s: Page, taban: str) -> str:
     """Yeni hesap açar ve panele girer. Dönen: kullanılan e-posta."""
     eposta = f"e2e-{uuid.uuid4().hex[:10]}@ornek.com"
-    s.goto(taban, wait_until="networkidle")
+    s.goto(taban, wait_until="domcontentloaded")
     s.get_by_text("Hesabım yok, oluştur").click()
     s.locator("input[type=email]").fill(eposta)
     s.locator("input[type=password]").fill("parola12345")
