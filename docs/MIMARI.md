@@ -1772,8 +1772,9 @@ bitiminde yeniden denenen iki host da yine engelledi.
 
 **Sonuç:**
 
-- Benzetimde 534 → ~170 sn (aynı engel durumu). Sahada henüz ölçülmedi; ilk
-  `tara --gunluk` turunda `tarama_turlari` süresine bakılır.
+- Benzetimde 534 → ~170 sn (aynı engel durumu). Sahada (5 Aralık 2026,
+  37 ürünlük `tara --gunluk`): 145 sn; denemeler arası en uzun boşluk
+  154 → 21 sn, engelleyen hosta tur başına tek istek.
 - `tara --json` içindeki `urunler` satırları artık tarama sırasıyla gelir
   (seçim sırasıyla değil); alanlar aynı.
 - Bilinen sınırlar: host düzeyinde kalıcı bekleme yok (M2 kaynak başına ve

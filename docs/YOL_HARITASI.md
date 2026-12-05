@@ -12,8 +12,9 @@
 > noktası 1 ve 3 bir haftalık tur verisi ve ilk gerçek uyarıyla yapılır.
 > **5 Aralık 2026:** optimizasyon incelemesi yapıldı (veritabanı, bellek,
 > disk, algoritma, tarama, API, test süresi); sonucu Aşama 6. O1–O4 aynı
-> gün bitti (#110, #111); O5–O7 tetikleyicisini bekliyor. O1 + O2'nin
-> kazancı sahada ilk `tara --gunluk` turunda ölçülecek.
+> gün bitti (#110, #111); O5–O7 tetikleyicisini bekliyor. O1 + O2 sahada
+> ölçüldü: tur 534 → 145 sn. Aynı gün izleme listesi 9 aktif ürüne indi
+> (31'i duraklatıldı; DEVIR §4).
 > Görev başına ayrıntı:
 > [`DEVIR.md`](DEVIR.md) §4.
 
@@ -712,6 +713,8 @@ sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
   eşit hazırlıkta öncelik sırası korunur; girdi kümesi = çıktı kümesi) ve
   mevcut `--gunluk` / `--sure` / `--limit` testleri yeşil. Sahada: aynı engel
   durumunda 40 ürünlük tur `tarama_turlari`'nda ≤ ~4 dk.
+- **Ölçülen (5 Aralık `tara --gunluk`, 37 ürün, aynı engel durumu):** tur
+  145 sn, çekim 76 sn, denemeler arası en uzun boşluk 21 sn (önce 154 sn).
 - **Kazanç:** O1 ile birlikte 534 → ~170 sn (−%68). En kalabalık host yeniden
   okunur hale gelirse ~380–460 sn (varsayıma duyarlı); alt sınırı o hostun
   kaynak sayısı × nezaket aralığı belirler.

@@ -239,9 +239,17 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   uyunmadan ertelenir; tur ürünleri `Tarayici.hazir_olan_sirayla` ile
 >   "hostu hazır olan önce" alınır (öncelik sırası ve `--limit` kümesi
 >   değişmez, `tara --json` `urunler` satırları tarama sırasıyla gelir).
->   Benzetimde 534 → ~170 sn; **sahada ölçülmedi**, ilk `tara --gunluk`
->   turunda `tarama_turlari` süresine bak. O3 + O4 (#110): uçtan uca testler
->   yerelde 199,5 → ~156 sn. O5–O7 tetikleyicili.
+>   **Sahada ölçüldü (5 Aralık `tara --gunluk`, `tarama_turlari` #3):** tur
+>   534 → 145 sn (benzetim ~170 demişti), çekim 76 sn, denemeler arası en
+>   uzun boşluk 154 → 21 sn, engelleyen hosta giden istek 2 → 1. O3 + O4
+>   (#110): uçtan uca testler yerelde 199,5 → ~156 sn. O5–O7 tetikleyicili.
+> - **İzleme listesi küçüldü (5 Aralık 2026):** sahibi yalnızca masa ve
+>   monitörleri istedi; öbür 31 izleme `duraklat` ile duraklatıldı
+>   (silinmedi; geçmiş ve hedefler yerinde, `surdur` ile döner; yedek:
+>   `data/keepmoney.yedek-2026-12-05-duraklatma-oncesi.sqlite`). Aktif 9
+>   izleme "Masa + monitör" setinde; engelli hostlarda tek ürün kaldı.
+>   Sonucu: günlük tur ~1 dk'nın altına iner, kontrol noktası 1'in ölçeceği
+>   tur süresi sorunu ve O5'in tetikleyicisi bu listeyle pratikte kalmadı.
 > - **Telegram:** sahibi botlarını kapattı; `.env`'deki bot anahtarı
 >   boşaltıldı. `tara` sonundaki iletim `yapilandirilmamis` döner, uyarılar
 >   panelde ve `cli uyarilar`'da kalır. Yeniden açmak için
