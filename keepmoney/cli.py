@@ -914,17 +914,26 @@ def k_tara(db: Session, a) -> tuple[object, str]:
             # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
             # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış
             # ürün yarıda kesilmez, süre dolunca yeni ürüne başlanmaz.
+            # O2 — sıra `hazir_olan_sirayla`dan gelir (seçim sırası değil):
+            # sayaç ve "kalan" sıra numarasına değil kimliğe bağlıdır; kalanlar
+            # seçim (öncelik) sırasıyla raporlanır.
             sonuc = TaramaSonucu()
+            bilgi = {b["urun_id"]: b for b in bilgiler}
+            islenen: set[int] = set()
             with tarayici.tarama_turu("gunluk", sonuc):
-                for sira, urun in enumerate(urunler):
-                    if sira >= a.limit:
+                for urun in tarayici.hazir_olan_sirayla(urunler):
+                    if len(islenen) >= a.limit:
                         gunluk["durma_sebebi"] = "limit"
                     elif a.sure is not None and a.saat() - baslangic >= a.sure * 60:
                         gunluk["durma_sebebi"] = "sure"
                     if gunluk["durma_sebebi"]:
-                        gunluk["kalan"] = bilgiler[sira:]
+                        gunluk["kalan"] = [x for x in bilgiler
+                                           if x["urun_id"] not in islenen]
                         break
-                    b = bilgiler[sira]
+                    # Kimlik eşlemesinden (veritabanına gitmez).
+                    uid = sa_inspect(urun).identity[0]
+                    islenen.add(uid)
+                    b = bilgi[uid]
                     try:
                         _ = urun.id     # expire olmuşsa yeniler; silinmişse düşer
                     except ObjectDeletedError:
@@ -945,7 +954,8 @@ def k_tara(db: Session, a) -> tuple[object, str]:
             sonuc = TaramaSonucu()
             tetik = "set" if a.set is not None else "izleme"
             with tarayici.tarama_turu(tetik, sonuc):
-                for urun in urunler[:a.limit]:
+                # O2 — `--limit` seçimi keser, sırayı "hostu hazır olan önce".
+                for urun in tarayici.hazir_olan_sirayla(urunler[:a.limit]):
                     try:
                         urun_id, urun_ad = urun.id, urun.ad
                     except ObjectDeletedError:

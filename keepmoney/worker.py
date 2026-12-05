@@ -1150,8 +1150,74 @@ class Tarayici(UyariUretici):
             sonuc.urunler.append(self._urun_satiri(
                 urun_id, ad, durum, sebep=sebep or durum))
 
+    # ── tur içi sıra (O2) ────────────────────────────────────────
+
+    def _host_beklemesi(self, host: str) -> float:
+        """O2 — sıra kararı için hostta beklenecek saniye (rezervasyon
+        YAPMADAN). Ertelenecek host (cezalı ya da kuyruğu tavanı aşmış) 0
+        sayılır: o kaynak `kaynak_oku`da uyumadan ertelenip geçilecek;
+        cezalı host yüzünden sıra beklememeli."""
+        if self.throttle.ertelenmeli_mi(host):
+            return 0.0
+        return self.throttle.tahmini_bekleme(host)
+
+    def _urun_hostlari(self, kimlikler: list[int]) -> dict[int, list[str]]:
+        """Ürün kimliği → kaynaklarının hostları, TEK sorguyla. Sorgu
+        düşerse boş sözlük: sıra öncelik sırasına döner, tur sürer."""
+        hostlar: dict[int, list[str]] = {}
+        if not kimlikler:
+            return hostlar
+        try:
+            satirlar = (self.db.query(Source.product_id, Source.host)
+                        .filter(Source.product_id.in_(kimlikler))
+                        .order_by(Source.product_id, Source.id).all())
+        except Exception:
+            self.db.rollback()
+            log.exception("Ürün hostları okunamadı; tur öncelik sırasıyla sürüyor")
+            return hostlar
+        for urun_id, host in satirlar:
+            hostlar.setdefault(urun_id, []).append(host)
+        return hostlar
+
+    def hazir_olan_sirayla(self, urunler: list[Product]) -> Iterator[Product]:
+        """O2 — öncelik sırasındaki ürünleri "hostu hazır olan önce" kuralıyla
+        verir (kural `karar.siradaki_urun`): her adımda sıradaki ilk hazır
+        ürün; hiçbiri hazır değilse en erken hazır olacak olan. Her ürün
+        tam bir kez çıkar. Öncelik sırasını ÜRETMEZ: girdi
+        `taranacak_urunler` / `tarama.bugun_okunmamis_urunler` /
+        CLI'nın açık istek listesidir.
+
+        Tek çağrı noktası: `tur_calistir`, CLI `tara --gunluk` ve CLI
+        `tara --izleme/--set` döngüleri bunu kullanır. Karar her adımda,
+        bir önceki ürünün taraması bittikten SONRA verilir (throttle o anki
+        rezervasyonları bilir).
+
+        ÜRETEÇ UYUMAZ. Hiçbir ürün hazır değilse en kısa bekleyeni hemen
+        verir; bekleme o ürünün ilk kaynağında `kaynak_oku` → `throttle.bekle`
+        (`time.sleep`) ile, bugünkü gibi yapılır. Böylece durdurma işareti ve
+        `--sure` eskisi gibi ürünler ARASINDA denetlenir (döngü üreteçten ürünü
+        aldıktan sonra bakar; süre dolduysa ürüne başlanmaz, uyku da olmaz)
+        ve ürün başına kira/commit birimi değişmez.
+
+        Hostlar başta tek sorguyla okunur; kimlik kimlik eşlemesinden alınır
+        (veritabanına gitmez), silinmiş ürün de hata vermez — çağıranın
+        `ObjectDeletedError` yolu eskisi gibi çalışır.
+        """
+        # `_silinen_kimlik` yalnızca kimlik eşlemesine bakar; silinmemiş
+        # üründe de aynı kimliği verir.
+        kalan = [(self._silinen_kimlik(u), u) for u in urunler]
+        hostlar = self._urun_hostlari([k for k, _ in kalan if k is not None])
+        while kalan:
+            i = karar.siradaki_urun(
+                [[self._host_beklemesi(h) for h in hostlar.get(k, [])]
+                 for k, _ in kalan])
+            yield kalan.pop(i)[1]
+
     def tur_calistir(self, limit: int = 100) -> TaramaSonucu:
         """Bir tarama turu. Zamanlayıcı bunu periyodik çağırır.
+
+        O2 — ürünler `hazir_olan_sirayla` ile alınır: seçim sırası korunur,
+        yalnızca hostu beklemede olan ürün, hostu hazır olanın arkasına kayar.
 
         Durdurma olayı (verildiyse) her ürünün ÖNCESİNDE kontrol edilir:
         SIGTERM yalnızca bir sonraki uykuyu kesiyordu, thread'de koşan tur 50
@@ -1172,7 +1238,7 @@ class Tarayici(UyariUretici):
         """
         sonuc = TaramaSonucu()
         with self.tarama_turu("tur", sonuc):
-            for urun in self.taranacak_urunler(limit):
+            for urun in self.hazir_olan_sirayla(self.taranacak_urunler(limit)):
                 if self.durdurma is not None and self.durdurma.is_set():
                     log.info("Durdurma istendi, tur erken bitiyor (%d ürün tarandı)",
                              sonuc.taranan_urun)

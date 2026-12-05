@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -419,3 +420,29 @@ def engel_beklemesi_bitisi(son_kontrol: datetime | None,
     if bekleme is None or son_kontrol is None:
         return None
     return son_kontrol + bekleme
+
+
+# ── tur içi sıra: hostu hazır olanı seç (O2) ─────────────────────
+
+def siradaki_urun(kaynak_beklemeleri: Sequence[Sequence[float]]) -> int | None:
+    """Turda sıradaki ürünün indeksi; liste boşsa None.
+
+    Girdi öncelik sırasındaki ürünlerin, her biri için kaynaklarının
+    hostlarında beklenecek saniyeler. Ürünün beklemesi kaynaklarınınkinin
+    EN BÜYÜĞÜDÜR (kaynaksız ürün 0). Kural: öncelik sırasındaki ilk HAZIR
+    (beklemesi 0) ürün; hiçbiri hazır değilse en kısa bekleyen (eşitlikte
+    öncelikte önce gelen).
+
+    Neden: ürünler seçim sırasıyla taranınca aynı hosta art arda gelen her
+    ürün 20–40 sn nezaket aralığı uyuyordu (ölçülen turun ~%52'si). Statik
+    serpiştirme yetmiyor (odak katmanında tek host 5 ürün taşıyor); bu kural
+    sırayı yalnızca BEKLEME varken bozar: hostu hazır olan odak ürün hiçbir
+    zaman odak dışı bir ürünün arkasında beklemez.
+    """
+    if not kaynak_beklemeleri:
+        return None
+    urun_beklemeleri = [max(b, default=0.0) for b in kaynak_beklemeleri]
+    for i, bekleme in enumerate(urun_beklemeleri):
+        if bekleme <= 0:
+            return i
+    return min(range(len(urun_beklemeleri)), key=lambda i: urun_beklemeleri[i])
