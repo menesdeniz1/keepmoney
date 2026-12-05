@@ -10,6 +10,9 @@
 > bitti. Bekleyenler: V4'ün gerçek linki olmayan beş sitesi, V5'in
 > Trendyol/HB kanonik URL kuralı (kanıt yok), V6 (tetiklenmedi); kontrol
 > noktası 1 ve 3 bir haftalık tur verisi ve ilk gerçek uyarıyla yapılır.
+> **5 Aralık 2026:** optimizasyon incelemesi yapıldı (veritabanı, bellek,
+> disk, algoritma, tarama, API, test süresi); sonucu Aşama 6. Sıradaki iş
+> O1–O4.
 > Görev başına ayrıntı:
 > [`DEVIR.md`](DEVIR.md) §4.
 
@@ -640,7 +643,116 @@ ayarı; sahibi açar.
 | V3 | **Ölçüldü, eşik değişmedi ([`F7_OLCUMU.md`](F7_OLCUMU.md), `betikler/f7_olc.py`).** %50 ortak belirteç 71 sayfada pay içinde: aynı ürün ≥ 0,62, farklı ürün ≤ 0,46. Renk varyantı (üst küme başlık) hiçbir eşikte yanmıyor; karar sahibinde. "2 okuma" eşikleri ölçülemedi: sayfalarda başlık/yöntem dalgalanması yok, okuma geçmişi tutulmuyor | M8'den sonra; bugün 70 sayfa var | K |
 | V4 | Hiç sınanmamış site kuralları (eski F8). **sinerji sınandı ve düzeltildi** (3 gerçek sayfa; seçici hiç tutmuyordu, tükenmiş üründe 1,00 TL yer tutucu okunuyordu — DEVIR §4.3). incehesap, itopya, mediamarkt, cimri, tebilon: gerçek sayfa yok, bekliyor | O siteden ilk gerçek link eklendiğinde | K |
 | V5 | Amazon'da fiyatın HTML'de olmadığı sayfalar; Trendyol/HB kanonik URL kuralı (DEVIR §4.3–4.4). **Amazon ölçüldü:** 18 sayfada öne çıkan teklif (buybox) yok, ürünün kendi fiyatı HTML'in hiçbir yerinde yok → hiçbir şey eklenmedi; ayrı sınıflama `teklif-yok` **uygulandı** (MIMARI K83; stokta yok yolundan, yeni durum kodu yok). **Trendyol/HB kanonik:** kanıt yok, dokunulmadı; HB Akamai duvarı artık engel imzası (10/10 `engelli`). n11'in boş fiyat kutusu için gömülü veri okuması eklendi (DEVIR §4.3) | M8'den sonra; `hata_html/`'de 31 Amazon sayfası hazır | K–O |
-| V6 | Tur içinde mağazaları serpiştirmek (eski M6). Kazanç yalnızca simülasyonla tahmin edildi (~12 → ~7 dk, varsayılan host dağılımı). Tarama ürün başına kira, okuma ve commit birimi olduğu için yeniden yapılanma ister | M1 verisi tur süresinin darboğaz olduğunu gösterirse | O |
+| V6 | Tur içinde mağazaları serpiştirmek (eski M6). **Tetiklendi (5 Aralık 2026):** M1 verisi turun ~%80'inin uyku olduğunu gösterdi. Yeniden yapılanma gerekmiyor (44 ürünün 44'ü tek kaynaklı; yalnızca ürün sırası yetiyor): iş O1 + O2 olarak Aşama 6'ya taşındı. Kaynak düzeyinde serpiştirme ancak çok kaynaklı ürünler çoğalırsa | Aşama 6, O2 | O |
+
+### Aşama 6 — Hız ve verim (optimizasyon incelemesi, 5 Aralık 2026)
+
+Projenin tamamı ölçülerek incelendi (gerçek veritabanının kopyası, iki yıllık
+sentetik büyütme, `hata_html/`'deki 71 kayıtlı sayfa, CI koşu süreleri; ağa
+çıkılmadı). Sonuç iki yerde toplandı: **tarama turunun ~%80'i uyku** ve
+**uçtan uca testlerde test başına 1,56 sn sabit kayıt maliyeti**. Veritabanı,
+bellek, disk, API ve alan katmanında iki yıllık birikimde bile bozulan bir
+şey bulunmadı; oradaki fikirler §7'de gerekçesiyle duruyor.
+
+**Ölçülen taban (4 Aralık `tara --gunluk` turu, `tarama_turlari` #1):**
+534 sn, 40 ürün, 27 deneme, 13 erteleme.
+
+| Kalem | Süre | Pay |
+|---|---|---|
+| Gerçek çekim (`okuma_denemeleri.sure_ms` toplamı) | 104 sn | %20 |
+| Cezalı hostun kalan cezasını uyuyarak beklemek (tek seferde) | 154 sn | %29 |
+| Aynı hosta art arda gelen ürünler arasında nezaket aralığı | ~276 sn | ~%52 |
+
+Ağ dışı iş ürün başına 25 ms (iki yıllık veride 70 ms), 16 sorgu, 3,1
+commit: turda 1–3 sn, yani darboğaz değil. Aşağıdaki kazançlar bu tek turun
+sırası ve süreleriyle kurulan benzetimden gelir; sahada ölçülmedi.
+
+#### O1 — Cezalı host beklenmez, ertelenir *(K)* · hemen
+
+- **Sorun:** Engel yiyen hosta 300 sn ceza yazılır, ama erteleme kararı
+  yalnızca "kalan bekleme > 180 sn"dir (`throttle.py:58-59`). Ceza 180 sn'nin
+  altına inince aynı hostun sıradaki kaynağı ertelenmek yerine uyunarak
+  beklenir (`worker.py:552` geçer, `:591` uyur). Ölçülen turda 154 sn uyku;
+  ceza bitiminde yeniden denenen iki host da yine engellendi (2/2) ve cezası
+  600 sn'ye katlandı.
+- **Yapılacak:** Ceza ile olağan aralık bugün aynı alana (`_musait`) yazılıyor
+  ve ayırt edilemiyor; `_ceza` da ceza bittikten sonra sıfırlanmıyor.
+  `cezalandir` ayrı bir `_ceza_bitis[host]` yazar; `ertelenmeli_mi` = "ceza
+  sürüyor" ya da "bekleme > `MAX_KUYRUK_BEKLEME`". Eşik yok: engelleyen mağaza
+  aynı turda ikinci kez denenmez (K8 ile aynı yön).
+- **Bitti:** Birim testi: `cezalandir(host)` sonrası saat 130 sn ve 290 sn
+  ilerletildiğinde `ertelenmeli_mi(host)` True; ceza bitince olağan aralık
+  beklemesi ertelenmez; `kaynak_oku` uyumadan erteleme döner. Sahada: sonraki
+  `tara --gunluk` turunda ardışık iki deneme arasında 60 sn'den uzun boşluk yok.
+- **Kazanç:** 534 → ~390 sn; engelleyen hosta tur başına bir istek daha az.
+- **Bilinen sınır:** Host düzeyinde kalıcı bekleme yok (M2 kaynak başına ve
+  seri ≥ 3'te başlar). O1 bunu ne açar ne kapatır; kalıcı engelleyen çok
+  kaynaklı hostta kaynakların tek tek beklemeye girmesi daha çok koşu alır.
+- **Dosyalar:** `throttle.py`, `worker.py`.
+
+#### O2 — Öncelik sırasıyla "hostu hazır olanı seç" *(K–O)* · hemen · bağımlılık: O1
+
+- **Sorun:** Tur ürünleri seçim sırasıyla tek tek tarar; sıra hostu bilmez.
+  Aynı host arka arkaya gelince her ürün 20–40 sn uyur: turun ~%52'si.
+- **Yapılacak:** Her adımda öncelik sırasındaki ilk "hostu hazır" ürün alınır;
+  hiçbiri hazır değilse en erken hazır olana kadar uyunur. Öncelik sırasını
+  üreten yerler (`Tarayici.taranacak_urunler`, `servisler/tarama.py`)
+  değişmez; onların çıktısı girdidir. Saf karar `karar.py`'de yeni bir işlev,
+  tek çağrı noktası `Tarayici`'de bir üreteç; üç döngü ona geçer
+  (`worker.py` `tur_calistir`, `cli.py` `--gunluk`, `cli.py` `--set/--izleme`).
+  `--gunluk` döngüsü sıra numarasına bağlı ("kalan" listesi, `--limit`);
+  kimlik ve sayaç üzerinden yeniden yazılır. Kira ve commit birimi aynı kalır.
+- **Neden statik serpiştirme değil:** Katman içi (odak / diğer) statik
+  serpiştirme 261 sn veriyor, çünkü odak katmanında tek host 5 ürün taşıyor.
+  Dinamik kural 169 sn veriyor ve son odak ürünün bitişi bugünkü sırayla aynı
+  (155'e karşı 157 sn): odak ürün, hostu hazırken hiçbir zaman odak dışı
+  ürünün arkasında beklemez.
+- **Bitti:** Saf işlevin birim testi (hazır host varken bekleyen seçilmez;
+  eşit hazırlıkta öncelik sırası korunur; girdi kümesi = çıktı kümesi) ve
+  mevcut `--gunluk` / `--sure` / `--limit` testleri yeşil. Sahada: aynı engel
+  durumunda 40 ürünlük tur `tarama_turlari`'nda ≤ ~4 dk.
+- **Kazanç:** O1 ile birlikte 534 → ~170 sn (−%68). En kalabalık host yeniden
+  okunur hale gelirse ~380–460 sn (varsayıma duyarlı); alt sınırı o hostun
+  kaynak sayısı × nezaket aralığı belirler.
+- **Dosyalar:** `karar.py`, `worker.py`, `cli.py`.
+
+#### O3 — Uçtan uca testte kayıt adımı `networkidle` beklemesin *(K)* · hemen
+
+- **Sorun:** 96 testin 88'i `_kayit_ol` ile arayüzden hesap açar;
+  `test_e2e_arayuz.py:195` `goto(..., wait_until="networkidle")` tek başına
+  574 ms (500 ms sessizlik beklemesi). CI'ın PR darboğazı `uctan-uca` (~270 sn).
+- **Yapılacak:** Yalnızca o satırda `domcontentloaded`; sonraki tıklama öğeyi
+  zaten bekler. Dosyadaki diğer 49 `networkidle`'a dokunulmaz (ölçülmedi).
+- **Bitti:** `tests/test_e2e_arayuz.py` üç ardışık koşuda yeşil ve süre
+  ≤ ~160 sn (bugün 199,5 sn).
+- **Kazanç:** −44 sn (−%22), kapsam değişikliği sıfır.
+
+#### O4 — Test HTTP sunucusu kapanışı 0,5 sn beklemesin *(K)* · hemen
+
+- **Sorun:** `tests/test_kaynak_dene.py:81` ve `tests/test_kurulum.py:478`
+  `serve_forever()` varsayılan yoklama aralığıyla; her kapanış tam 0,5 sn.
+- **Yapılacak:** `serve_forever(poll_interval=0.01)`.
+- **Bitti:** Hızlı koşunun `--durations=25` çıktısında 0,50 sn'lik kapanış
+  satırı kalmaz. **Kazanç:** −5,5 sn.
+
+#### Tetikleyicili
+
+| # | İş | Tetikleyici | Emek |
+|---|---|---|---|
+| O5 | Engellenen (403/429) Playwright yanıtında fiyat seçicisi beklenmez (`cekici.py:582-583`). Engelli çekim ort. 8,7 sn, başarılısı 3,6 sn; ölçülen turda 5 deneme = 43 sn. Risk: kendiliğinden çözülen doğrulama sayfası bekleme sayesinde okunuyor olabilir, veri yok | O1 + O2 sonrası bir turda hâlâ ≥ 3 engelli Playwright denemesi varsa | K |
+| O6 | `ayikla.cikar` sayfayı bir kez ayrıştırsın (bugün 6–7, çekiciyle ~10 tam ayrıştırma; 1,4 MB sayfada 0,7–0,9 sn CPU, 40 MB geçici bellek). Bitti ölçütü: kayıtlı sayfaların hepsinde çıktı öncesiyle birebir aynı | O2 sonrası ürün başı ağ dışı süre turun ≥ %10'u olursa | K–O |
+| O7 | Uçtan uca testlerde hesabı API ile açmak (çerez tarayıcı bağlamına geçiyor, 12/12 doğrulandı; ek −48 sn). Arayüzden kayıt bugün yalnızca örtük sınanıyor; ayrı bir kayıt testi yazılması gerekir | `windows` işi kalıcı olarak ~170 sn'nin altına inerse ya da yerel tam paket süresi dert olursa | K |
+
+**Sahibine notlar (görev değil):**
+
+- Yerel panelin servis ettiği `statik/` paketi 3 Aralık derlemesi; sonrasında
+  arayüze 11 commit girdi ve eklenen 7 metinden 6'sı o pakette yok.
+  `KEEPMONEY_ARAYUZ_DIZINI` elle başka yere çevrilmediyse panel bayat;
+  kurulum adımı (`kur`) yeniden koşulunca güncellenir.
+- `data/` altında 21 Ağustos'tan kalma dokuz dosya (~1,1 MB) DEVIR §5.18
+  deneyinin artığı: eski şema, sıfır izleme, yalnızca test hesapları.
+  Silinebilir. `hata_html/` (44 MB) silinmemeli: V3, V5 ve O6 ölçümlerinin
+  tek gerçek sayfa külliyatı.
 
 ---
 
@@ -685,7 +797,16 @@ ayarı; sahibi açar.
 | Yeni ürün özelliği (kategori, şablon, tasarruf defteri) | Bu tur sistem turu; ilk yol haritasında gerekçeyle çıkarıldı |
 | TS tiplerini OpenAPI'den üretmek | Ölçülen kayma sıfır; asıl dert fikstür tekrarı (G6) |
 | `cli.py`, `servisler/izleme.py`, `semalar.py`'yi bölmek | Çakışma oralarda değil; sıcak nokta `worker.py` (G3) |
-| pytest-xdist, uçtan uca testlerde API ile giriş | Hızlı koşu ~66 sn, tek sıcak nokta yok; kazanç ölçülmedi |
+| pytest-xdist | Kurulu değil, kazanç ölçülemedi; PR süresini `uctan-uca` ve `windows` belirliyor. Hızlı koşu ~2 dk'yı geçerse yeniden bakılır. (Uçtan uca testlerde API ile giriş 5 Aralık'ta ölçüldü: O3 ve O7) |
+| WAL + `synchronous=NORMAL` | 40 ürünlük turda 2,83 → 2,50 sn; tur 534 sn. `data/` altındaki elle dosya kopyası yedekleri WAL'da güvensiz olur |
+| `price_readings` budama ya da seyreltme, VACUUM | İki yılda 5 MB (günde bir okuma) ya da 38 MB (günde sekiz); boş sayfa yok. Geçmiş ürünün varlığı (K39) |
+| Yeni indeks, API önbelleği, sayfalama | N+1 yok; 40 izlemede en yavaş uç 10 ms, iki yıl sonra 28 ms |
+| "Son fiyat zamanı" sorgusunu ürün başına `LIMIT 1` yapmak | Bugün 7 ms kazanç. `price_readings` > ~50.000 satır ya da `/api/izlemeler` medyanı > 50 ms olursa yeniden bakılır; eşdeğerlik yalnızca SQLite'ta doğrulandı |
+| Commit sayısını azaltmak (ürün başına 3,1) | Tüm ağ dışı tur yükü 1–3 sn; kira ve commit birimi K67'nin güvencesi |
+| Tarama için eşzamanlılık ya da iş parçacığı | Sınır host başına nezaket aralığı; O2 tek iş parçacığıyla idealin 2–20 sn yakınına geliyor. SQLite tek yazar |
+| Playwright'ta görsel/font/CSS engelleme | Ölçülmedi; başarılı çekim zaten 3,6 sn. Bot tespiti riski |
+| Arayüz paketini bölmek, recharts'ı değiştirmek | Yerel ağ; recharts zaten tembel yükleniyor |
+| `gunluk_minimumlar` yinelemesini önlemek, `alerts` budama, log döndürme | Ürün başı ağ dışı yük 25–70 ms; 525 uyarıda uç 8,5 ms; log dosyası yok |
 | Python kilit dosyası | CI'ın en yeni sürümü kurması bilinçli politika; G4 bilinen iki riski kapatıyor |
 | mypy/pyright, kapsam ölçümü | Kurulu değil, ilk gürültü ölçülemedi; ihtiyaç doğarsa ayrı karar |
 | Yeni güvenlik işi | Tehlikeli çağrı yok, iki audit CI'da sıfır, yalnızca 127.0.0.1'e bağlanıyor |
