@@ -475,7 +475,8 @@ class _Saglik(BaseHTTPRequestHandler):
 @pytest.fixture
 def saglik_sunucusu():
     sunucu = HTTPServer((ku.VARSAYILAN_HOST, 0), _Saglik)
-    threading.Thread(target=sunucu.serve_forever, daemon=True).start()
+    threading.Thread(target=sunucu.serve_forever,
+                     kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield f"http://{ku.VARSAYILAN_HOST}:{sunucu.server_address[1]}/saglik"
     sunucu.shutdown()
 

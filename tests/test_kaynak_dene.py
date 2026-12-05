@@ -78,7 +78,8 @@ class _Islemci(BaseHTTPRequestHandler):
 def sunucu():
     _Islemci.sayfalar = {"/urun": FIYATLI, "/bos": FIYATSIZ}
     s = HTTPServer(("127.0.0.1", 0), _Islemci)
-    threading.Thread(target=s.serve_forever, daemon=True).start()
+    threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.01},
+                     daemon=True).start()
     yield f"http://127.0.0.1:{s.server_port}"
     s.shutdown()
     s.server_close()
