@@ -914,19 +914,19 @@ def k_tara(db: Session, a) -> tuple[object, str]:
             # Sıra şartı yok (24 saatlik aralıktaki ürün de bugün okunur);
             # kira şartı var. Süre ürünler ARASINDA denetlenir: başlamış
             # ürün yarıda kesilmez, süre dolunca yeni ürüne başlanmaz.
-            # O2 — sıra `hazir_olan_sirayla`dan gelir (seçim sırası değil):
-            # sayaç ve "kalan" sıra numarasına değil kimliğe bağlıdır; kalanlar
-            # seçim (öncelik) sırasıyla raporlanır.
+            # O2 — `--limit` öncelik sırasının ilk N ürününü SEÇER; üreteç
+            # yalnızca o N ürünün SIRASINI değiştirir (diğer iki döngü gibi).
+            # "Kalan" sıra numarasına değil kimliğe bağlıdır; kalanlar seçim
+            # (öncelik) sırasıyla raporlanır. Eski koddaki öncelik korunur:
+            # limit denetimi N. üründen SONRA, süreden önce gelirdi — dilim
+            # doğal bitince süreye bakılmaz, kalan dilim dışı varsa "limit".
             sonuc = TaramaSonucu()
             bilgi = {b["urun_id"]: b for b in bilgiler}
             islenen: set[int] = set()
             with tarayici.tarama_turu("gunluk", sonuc):
-                for urun in tarayici.hazir_olan_sirayla(urunler):
-                    if len(islenen) >= a.limit:
-                        gunluk["durma_sebebi"] = "limit"
-                    elif a.sure is not None and a.saat() - baslangic >= a.sure * 60:
+                for urun in tarayici.hazir_olan_sirayla(urunler[:a.limit]):
+                    if a.sure is not None and a.saat() - baslangic >= a.sure * 60:
                         gunluk["durma_sebebi"] = "sure"
-                    if gunluk["durma_sebebi"]:
                         gunluk["kalan"] = [x for x in bilgiler
                                            if x["urun_id"] not in islenen]
                         break
@@ -945,6 +945,9 @@ def k_tara(db: Session, a) -> tuple[object, str]:
                         gunluk["taranan"].append(b)
                     else:
                         kirada.append(b)
+                if gunluk["durma_sebebi"] is None and bilgiler[a.limit:]:
+                    gunluk["durma_sebebi"] = "limit"
+                    gunluk["kalan"] = bilgiler[a.limit:]
         elif not acik_istek:
             sonuc = tarayici.tur_calistir(a.limit)
         else:

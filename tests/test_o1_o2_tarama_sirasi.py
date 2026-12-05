@@ -383,19 +383,80 @@ def test_o2_cli_gunluk_sirasi_hostu_hazir_olan(fabrika, capsys, saat):
 
 
 @pytest.mark.usefixtures("gunduz_gercek_telegram_kapali")
-def test_o2_cli_gunluk_limit_kimlikle_kalanlar_oncelik_sirasiyla(
+def test_o2_cli_gunluk_limit_kumeyi_degistirmez_yalnizca_sirayi(
         fabrika, capsys, saat):
+    """`--limit` öncelik sırasının ilk N ürününü seçer (eskisi gibi A1, A2);
+    O2 yalnızca o N ürünün sırasını değiştirir. Kalan dilim dışıdır: B1."""
     (a1, a2, b1), sayfalar = _uc_urun(fabrika)
     cekici = KapanirSahteCekici(sayfalar)
 
     kod, veri = _cli(fabrika, capsys, "--gunluk", "--limit", "2", cekici=cekici)
 
     assert kod == 0
-    assert cekici.cagrilar == [_url("a.com", "A1"), _url("b.com", "B1")]
+    assert cekici.cagrilar == [_url("a.com", "A1"), _url("a.com", "A2")]
     g = veri["gunluk"]
     assert g["durma_sebebi"] == "limit"
+    assert {x["urun_id"] for x in g["taranan"]} == {a1, a2}
+    assert [x["urun_id"] for x in g["kalan"]] == [b1]
+
+
+def _otuz_saniyelik(cekici, sure_saati: list[float]) -> None:
+    """Her çekim `--sure` saatini 30 sn ilerletir."""
+    asil_cek = cekici.cek
+
+    def cek(url, kural=None):
+        sure_saati[0] += 30
+        return asil_cek(url, kural)
+    cekici.cek = cek
+
+
+@pytest.mark.usefixtures("gunduz_gercek_telegram_kapali")
+def test_o2_cli_gunluk_limit_ve_sure_dilim_icinde_sure_keser(fabrika, capsys, saat):
+    """Seçim A1 (a), A2 (a), B1 (b), C1 (c), `--limit 3`: dilim A1, A2, B1,
+    sıra A1, B1, A2. Süre (1 dk) A2'den önce doluyor: "sure"; kalan dilim
+    içinde işlenmeyen A2 ile dilim dışı C1, seçim sırasıyla."""
+    db = fabrika()
+    try:
+        a1, a2, b1, c1 = (_urun(db, ad, host).id for ad, host in
+                          [("A1", "a.com"), ("A2", "a.com"), ("B1", "b.com"),
+                           ("C1", "c.com")])
+        sayfalar = {s.url: urun_sayfasi("1000") for s in db.query(Source)}
+    finally:
+        db.close()
+    cekici = KapanirSahteCekici(sayfalar)
+    sure_saati = [0.0]
+    _otuz_saniyelik(cekici, sure_saati)
+
+    kod, veri = _cli(fabrika, capsys, "--gunluk", "--limit", "3", "--sure", "1",
+                     cekici=cekici, saat=lambda: sure_saati[0])
+
+    assert kod == 0
+    assert cekici.cagrilar == [_url("a.com", "A1"), _url("b.com", "B1")]
+    g = veri["gunluk"]
+    assert g["durma_sebebi"] == "sure"
     assert [x["urun_id"] for x in g["taranan"]] == [a1, b1]
-    assert [x["urun_id"] for x in g["kalan"]] == [a2]
+    assert [x["urun_id"] for x in g["kalan"]] == [a2, c1]
+
+
+@pytest.mark.usefixtures("gunduz_gercek_telegram_kapali")
+def test_o2_cli_gunluk_limit_ve_sure_birlikte_dolunca_limit_raporlanir(
+        fabrika, capsys, saat):
+    """Dilim (A1, A2) bittiğinde süre de dolmuş: eski kodda limit denetimi
+    önce geldiği için "limit" raporlanır, kalan dilim dışı (B1)."""
+    (a1, a2, b1), sayfalar = _uc_urun(fabrika)
+    cekici = KapanirSahteCekici(sayfalar)
+    sure_saati = [0.0]
+    _otuz_saniyelik(cekici, sure_saati)
+
+    kod, veri = _cli(fabrika, capsys, "--gunluk", "--limit", "2", "--sure", "1",
+                     cekici=cekici, saat=lambda: sure_saati[0])
+
+    assert kod == 0
+    assert sure_saati[0] >= 60                    # süre de doldu
+    g = veri["gunluk"]
+    assert g["durma_sebebi"] == "limit"
+    assert {x["urun_id"] for x in g["taranan"]} == {a1, a2}
+    assert [x["urun_id"] for x in g["kalan"]] == [b1]
 
 
 @pytest.mark.usefixtures("gunduz_gercek_telegram_kapali")
@@ -405,12 +466,7 @@ def test_o2_cli_gunluk_sure_doldu_uyumadan_durur(fabrika, capsys, saat):
     (_, a2, _), sayfalar = _uc_urun(fabrika)
     cekici = KapanirSahteCekici(sayfalar)
     sure_saati = [0.0]
-    asil_cek = cekici.cek
-
-    def cek(url, kural=None):
-        sure_saati[0] += 30                       # her çekim 30 sn
-        return asil_cek(url, kural)
-    cekici.cek = cek
+    _otuz_saniyelik(cekici, sure_saati)
 
     kod, veri = _cli(fabrika, capsys, "--gunluk", "--sure", "1", cekici=cekici,
                      saat=lambda: sure_saati[0])
