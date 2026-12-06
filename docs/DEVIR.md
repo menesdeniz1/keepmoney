@@ -255,6 +255,19 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   boşaltıldı. `tara` sonundaki iletim `yapilandirilmamis` döner, uyarılar
 >   panelde ve `cli uyarilar`'da kalır. Yeniden açmak için
 >   [`CALISTIRMA.md`](CALISTIRMA.md)'deki bot kurulumu.
+> - **Depo incelemesi (6 Aralık 2026):** üç düzeltme. #113: n11'in gömülü
+>   ürün nesnesi "tükendi" diyorsa dolu fiyat kutusu da `stok_yok` sayılır.
+>   #114: KAYNAK_BOZUK da sessiz saatte ertelenir (K69); duraklatılmış
+>   kilitsiz set üyesi özette de toplama girmez (yeni `disarida_sebebi`
+>   `duraklatildi`; rozet ile SET_HEDEF artık aynı kuraldan).
+> - **Rakip karşılaştırması (6 Aralık 2026):** tek promptluk telefon
+>   alışverişi challenge'ında genel amaçlı bir ajan, bugünkü cevap
+>   kalitesinde öndeydi. Görülen açıklar, iş açılırsa sırasıyla: (1) soğuk
+>   başlangıç: yeni üründe geçmiş yok, akakçe'nin fiyat geçmişi okunmuyor;
+>   (2) akakçe'den yalnızca ilk satır okunuyor (satıcı adları, stok, kargo
+>   yok); (3) acil eşik CLI'dan kurulamıyor; (4) "alternatiflerden hangisi
+>   önce bütçeye girerse" kuralı yok (set bütçesi toplam içindir). Sahibi
+>   o gün projeyi bu makinede kullanmayı bıraktı.
 > - **Yolda öğrenilenler:** (1) `postgres` işi PR'da koşmaz; M2'nin testleri
 >   açtığı oturumu kapatmadığı için `main`'de 15 dakikada zaman aşımına
 >   düşüyordu. `conftest.py`'deki `motor` fikstürü artık şemayı yıkmadan önce
