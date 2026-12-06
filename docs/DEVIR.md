@@ -179,8 +179,9 @@ olmayan üründeki **tek uyarı işaretidir** (K52).
 >   (son ikisi sonradan giderildi: #103, #106).
 >   **Hâlâ bekleyenler:** V4'ün kalan beş sitesi (incehesap, itopya,
 >   mediamarkt, cimri, tebilon: o siteden gerçek link yok), V5'in
->   Trendyol/HB kanonik URL kuralı (bölünme kanıtı yok), V6 (tetiklenmedi)
->   ve kontrol noktası 1 ile 3 (bir haftalık tur verisi, ilk gerçek uyarı).
+>   Trendyol/HB kanonik URL kuralı (bölünme kanıtı yok) ve kontrol noktası
+>   1 ile 3 (bir haftalık tur verisi, ilk gerçek uyarı). V6 5 Aralık'ta
+>   tetiklendi ve Aşama 6'nın O1 + O2'si olarak bitti (#111, MIMARI K84).
 > - **V1 bitti** (#102, MIMARI K82): günlük seri
 >   kaynak başına günlük en düşükten kurulur; o gün okunamayan kaynağın dünkü
 >   değeri bir gün taşınır, stokta yok okunan taşınmaz, taşıma yeni gün
