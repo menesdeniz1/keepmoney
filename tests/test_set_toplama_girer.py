@@ -98,6 +98,7 @@ BEKLENEN_METIN = {
     "eski_fiyat": "fiyat eski, toplama girmiyor",
     "fiyat_yok": "fiyat yok, toplama girmiyor",
     "satin_alinamaz": "satın alınamıyor, toplama girmiyor",
+    "duraklatildi": "duraklatıldı, toplama girmiyor",
 }
 
 

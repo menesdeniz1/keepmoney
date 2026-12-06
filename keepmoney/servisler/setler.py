@@ -170,6 +170,8 @@ def uye_fiyati(w: Watch) -> float | None:
 
     • Kilitli üye → `kilitli_fiyat` (kullanıcı "bunu aldım/ayırdım" dedi;
       mağazanın o anki durumu bu sayıyı değiştirmez).
+    • Duraklatılmış kilitsiz üye → None: ürünü taranmıyor olabilir, fiyatı
+      donmuştur.
     • Ürünü olmayan ya da fiyatı bilinmeyen üye → None.
     • Şu an SATIN ALINAMAYAN üye (hiçbir kaynağı alınabilir durumda değil:
       stokta yok, sayfa ölü, okunamıyor) → None. Ekranda duran `guncel_fiyat`
@@ -198,6 +200,7 @@ DISARIDA_METNI = {
     "eski_fiyat": "fiyat eski, toplama girmiyor",
     "fiyat_yok": "fiyat yok, toplama girmiyor",
     "satin_alinamaz": "satın alınamıyor, toplama girmiyor",
+    "duraklatildi": "duraklatıldı, toplama girmiyor",
 }
 
 
@@ -213,8 +216,10 @@ _DISARIDA_TEK_SEBEP = {
     "fiyat_yok": "{n} üyenin fiyatı yok, toplama girmiyor",
     "eski_fiyat": "{n} üyenin fiyatı eski, toplama girmiyor",
     "satin_alinamaz": "{n} üye satın alınamıyor, toplama girmiyor",
+    "duraklatildi": "{n} üye duraklatıldı, toplama girmiyor",
 }
 _DISARIDA_DOKUM = {
+    "duraklatildi": "{n} duraklatıldı",
     "fiyat_yok": "{n} fiyat yok",
     "eski_fiyat": "{n} fiyat eski",
     "satin_alinamaz": "{n} satın alınamıyor",
@@ -245,13 +250,22 @@ def _uye_fiyati_ve_sebebi(w: Watch) -> tuple[float | None, str | None]:
     Döner: (toplama giren fiyat, None) ya da (None, sebep kodu). İkisi
     aynı adımlardan çıkar; sebep dolu ⇔ fiyat None. Ayrı bir "toplama
     girer mi" kuralı YOK — `ozet` ve `karsilastir` satırları da buradan.
-    Sıra `urun.fiyat_durumu` ile aynı: fiyat yok → eski → satın alınamaz.
-    Kilitli üyede yalnızca `kilitli_fiyat`a bakılır (yoksa "fiyat yok").
+    Kilitsiz üyede önce duraklatma, sonra `urun.fiyat_durumu` ile aynı sıra:
+    fiyat yok → eski → satın alınamaz. Kilitli üyede yalnızca
+    `kilitli_fiyat`a bakılır (yoksa "fiyat yok"); duraklatma onu etkilemez,
+    ödenen fiyat taramaya bağlı değil.
     """
     if w.kilitli:
         if w.kilitli_fiyat is None:
             return None, "fiyat_yok"
         return w.kilitli_fiyat, None
+    # Duraklatılmış kilitsiz üye: başka aktif izlemesi yoksa ürünü artık
+    # taranmıyor (`taranacak_urunler`), fiyatı ve kaynak durumu donmuş
+    # olabilir. Bu kural eskiden yalnızca worker'ın SET_HEDEF yolundaydı:
+    # fiyatı 7 günden yeni duraklatılmış üyeli set ekranda "bütçe altında"
+    # görünürken uyarı hiç yazılmıyordu. Fiyatsız olsa da asıl sebep budur.
+    if w.aktif is not True:
+        return None, "duraklatildi"
     urun = w.product
     if urun is None or urun.guncel_fiyat is None:
         return None, "fiyat_yok"

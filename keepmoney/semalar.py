@@ -470,7 +470,7 @@ class SetGuncelleIstegi(BaseModel):
 
 # T3 — set üyesinin toplama girmeme sebebi (`setler._uye_fiyati_ve_sebebi`);
 # metni `setler.DISARIDA_METNI`. Toplama giren üyede None.
-DisaridaSebebi = Literal["eski_fiyat", "fiyat_yok", "satin_alinamaz"]
+DisaridaSebebi = Literal["eski_fiyat", "fiyat_yok", "satin_alinamaz", "duraklatildi"]
 
 
 class SetUyesi(BaseModel):
