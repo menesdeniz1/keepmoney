@@ -300,7 +300,7 @@ Açık bildirimi için herkese açık issue açma; özel bildirim kanalı ve kap
 
 ## Lisans
 
-[MIT](LICENSE) © 2026 Mücahid Enes Deniz. Kodu kullanabilir, değiştirebilir ve
+[MIT](LICENSE) © 2026 menesdeniz1. Kodu kullanabilir, değiştirebilir ve
 dağıtabilirsin; telif ve lisans notunu koruman yeterli. Yazılım "olduğu gibi"
 sunulur, garanti verilmez. İzlediğin mağaza sitelerinin kullanım koşullarına
 ve `robots.txt` kurallarına uymak senin sorumluluğundadır.
