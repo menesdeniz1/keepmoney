@@ -20,7 +20,7 @@ export type FiyatDurumu =
   | 'bilinmiyor'
 /** T3 — set üyesinin toplama girmeme sebebi (`semalar.DisaridaSebebi`).
  *  Gösterilecek metin her zaman sunucudan (`disarida_metni`). */
-export type DisaridaSebebi = 'eski_fiyat' | 'fiyat_yok' | 'satin_alinamaz'
+export type DisaridaSebebi = 'eski_fiyat' | 'fiyat_yok' | 'satin_alinamaz' | 'duraklatildi'
 export type UyariTuru =
   | 'HEDEF'
   | 'YUZDE'

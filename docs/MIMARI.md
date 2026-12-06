@@ -1149,7 +1149,8 @@ Okumaların üçte biri bu saatlerde — olaylar sessizce kayboluyordu.
 
 **Karar:** Uyarı her saatte yazılır (web'de ve CLI'da hemen görünür).
 Sessiz saatte yazılan acil olmayan geçişin bütün uyarıları (HEDEF, YUZDE,
-DIP, SAHTE_INDIRIM, SET_HEDEF; fiyat okunamayan turdaki set uyarısı dahil)
+DIP, SAHTE_INDIRIM, SET_HEDEF, ALIM_SONRASI, KAYNAK_BOZUK; fiyat okunamayan
+turdaki set uyarısı dahil)
 `Alert.iletim_sonrasi = zaman.sessiz_saat_bitisi(...)` ile yazılır;
 `bot/gonderici.bekleyenleri_gonder` bu an gelene kadar uyarıyı SORGUDA eler
 (Python'da elenseydi `created_at` sıralı, `limit`li kuyruğun başını tıkardı).
@@ -1455,7 +1456,7 @@ Allow çakışınca sıraya göre yanlış karar veriliyordu.
 **Karar:**
 
 - Üye satırına (özet ve karşılaştırma) `toplama_girer`, `disarida_sebebi`
-  (`eski_fiyat` | `fiyat_yok` | `satin_alinamaz`) ve `disarida_metni`
+  (`eski_fiyat` | `fiyat_yok` | `satin_alinamaz` | `duraklatildi`) ve `disarida_metni`
   eklenir. Üçü de `uye_fiyati`'nın karar adımlarından türer: adımlar
   `setler._uye_fiyati_ve_sebebi`'ne toplandı, `uye_fiyati` onu çağırır
   (davranışı aynı). Sebep dolu ⇔ `uye_fiyati(w) is None`.

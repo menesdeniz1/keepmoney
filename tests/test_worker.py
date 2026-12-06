@@ -682,6 +682,33 @@ def test_duraklatilmis_uye_surdurulunce_set_uyarisi_yeniden_uretilir(db):
     assert "59.000,00 TL" in uyari.mesaj
 
 
+def test_duraklatilmis_kilitsiz_uye_set_ozetinde_de_toplama_girmez(db):
+    """Ekran ile uyarı aynı kuraldan: worker SET_HEDEF yazmıyorsa set özeti
+    de "bütçe altında" demez; üye satırı sebebi söyler. Eskiden duraklatma
+    kuralı yalnızca worker'daydı ve özet fiyatı taze üyeyi toplama katıyordu."""
+    from keepmoney.servisler import setler as set_svc
+
+    pa, wb, t = _masa_seti_duraklatilmis_uyeyle(db)
+    # B'nin fiyatı TAZE (dünkü okuma): eski/fiyatsız sayılmasın, toplama
+    # girmemesinin tek sebebi duraklatma olsun.
+    kb = db.query(Source).filter(Source.product_id == wb.product_id).one()
+    db.add(PriceReading(product_id=wb.product_id, source_id=kb.id,
+                        fiyat=20000, ts=utc_simdi() - timedelta(days=1)))
+    db.commit()
+    t.urun_tara(pa)
+    s = db.query(WatchSet).one()
+
+    ozet = set_svc.ozet(db, s)
+    satir = next(u for u in ozet["uyeler"] if u["izleme_id"] == wb.id)
+    assert (satir["toplama_girer"], satir["disarida_sebebi"],
+            satir["disarida_metni"]) == (
+        False, "duraklatildi", "duraklatıldı, toplama girmiyor")
+    assert ozet["hedefte"] is False
+    assert ozet["disarida_ozeti"] == "1 üye duraklatıldı, toplama girmiyor"
+    assert set_svc.uye_fiyati(wb) is None
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+
 # ---------- sıra seçimi ve uyarlanabilir aralık ----------
 
 def test_hic_taranmamis_urun_siraya_girer(db):
@@ -1543,6 +1570,29 @@ def test_bozuk_kaynak_uyarisi_her_turda_TEKRARLANMIYOR(db):
     for _ in range(8):
         t.urun_tara(p)
     assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
+
+
+def test_kaynak_bozuk_uyarisi_sessiz_saatte_ertelenir(db, monkeypatch):
+    """K69: KAYNAK_BOZUK acil değil — sessiz saatte yazılır, Telegram
+    iletimi sessiz saatin bitişine ertelenir. Eskiden `iletim_sonrasi`
+    boş kalıyordu ve uyarı gece hemen gidiyordu."""
+    an = _tr_saatine_sabitle(monkeypatch, 3, 30)
+    p, _, t = _fiyatsiz_kurulum(db)
+    for _ in range(3):
+        t.urun_tara(p)
+
+    uyari = db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").one()
+    assert uyari.iletim_sonrasi == _bugun_tr(8)       # aynı gün TR 08:00
+    assert uyari.created_at == an
+
+
+def test_kaynak_bozuk_uyarisi_gunduz_hemen_iletilir(db):
+    p, _, t = _fiyatsiz_kurulum(db)
+    for _ in range(3):
+        t.urun_tara(p)
+
+    uyari = db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").one()
+    assert uyari.iletim_sonrasi is None
 
 
 def test_fiyat_okunamayinca_ESKI_FIYAT_ve_gecmis_korunuyor(db):

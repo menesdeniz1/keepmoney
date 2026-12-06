@@ -519,14 +519,9 @@ class UyariUretici:
 
         fiyatlar: list[float] = []
         for uye in s.watches:
-            # Duraklatılmış, kilitsiz üye = eksik üye: başka aktif izlemesi
-            # yoksa ürünü artık taranmıyor (bkz. `taranacak_urunler`), fiyatı
-            # ve kaynak durumu donmuş olabilir. Kilitli üye sabit
-            # `kilitli_fiyat` ile girer, taramaya bağlı değil — engellemez.
-            if uye.aktif is not True and not uye.kilitli:
-                return 0
             # Üye fiyatı kuralı `setler.ozet` ile ORTAK (tek yerde): şu an
-            # satın alınamayan üye de "eksik" sayılır.
+            # satın alınamayan ve duraklatılmış kilitsiz üye de "eksik"
+            # sayılır; kilitli üye sabit `kilitli_fiyat` ile girer.
             f = set_svc.uye_fiyati(uye)
             if f is None:
                 return 0                       # eksik üye → hesap güvenilmez
@@ -593,12 +588,17 @@ class UyariUretici:
             if not w.kilitli]
 
         sebepler = ", ".join(sorted({self._bozuk_sebebi(k) for k in bozuklar}))
+        # Acil değil: sessiz saatte yazılır, iletimi sabaha ertelenir (K69).
+        # Eskiden `iletim_sonrasi` verilmiyordu ve gece 03:00'te gidiyordu.
+        simdi = utc_simdi()
+        erteleme = self._iletim_ertelemesi(simdi)
         for w in izleyenler:
             self._uyari_ekle(
                 w, "KAYNAK_BOZUK", f"⚠️ {urun.ad} — fiyat okunamıyor",
                 f"Bu ürünün fiyatı {len(bozuklar)} kaynakta okunamıyor "
                 f"({sebepler}). Ekranda görünen fiyat güncel olmayabilir; "
-                "mağaza sayfasını kendin kontrol et.")
+                "mağaza sayfasını kendin kontrol et.",
+                simdi=simdi, iletim_sonrasi=erteleme)
 
         # Bayrak, izleyeni olmasa bile düşer: kaynak durumu kullanıcıdan
         # bağımsız bir olgudur.
