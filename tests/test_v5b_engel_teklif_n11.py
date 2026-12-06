@@ -288,6 +288,55 @@ def test_n11_tukendi_kuralda_tanimsizsa_davranis_degismez():
     assert (c.fiyat, c.guven, c.stok_yok) == (2765.0, "meta", False)
 
 
+def _kutu_dolu(html: str) -> str:
+    return html.replace('<div class="newPrice"><ins></ins></div>',
+                        '<div class="newPrice"><ins>2.799,00 TL</ins></div>')
+
+
+@pytest.mark.parametrize("beyan", [
+    '"outOfStock": true, "availableToBuy": true',
+    '"outOfStock": false, "availableToBuy": false',
+])
+def test_n11_kutu_doluyken_tukenmis_nesne_stok_yok_sayilir(beyan):
+    """Fiyat seçiciyle okunsa da nesnenin kendi "tükendi" beyanı kazanır:
+    sayfada duran fiyat satın alınabilir fiyat değildir."""
+    c = ayikla.cikar(_kutu_dolu(_n11_beyanli(beyan)), N11)
+    assert c.guven == "secici" and c.stok_yok
+
+
+def test_n11_kutu_doluyken_stoktaki_nesne_fiyatli_kalir():
+    html = _kutu_dolu(_n11_beyanli('"outOfStock": false, "availableToBuy": true'))
+    c = ayikla.cikar(html, N11)
+    assert (c.fiyat, c.guven, c.stok_yok) == (2799.0, "secici", False)
+
+
+def test_n11_kutu_doluyken_baska_urunun_tukendi_beyani_etkisiz():
+    html = _kutu_dolu(_n11_beyanli('"outOfStock": true', baska_urun=True))
+    c = ayikla.cikar(html, N11)
+    assert (c.fiyat, c.stok_yok) == (2799.0, False)
+
+
+N11_URL = "https://www.n11.com/urun/aula-f87"
+
+
+def test_n11_kutu_doluyken_tukenmis_nesne_worker_fiyat_yazmaz(db):
+    """Worker düzeyi: kaynak STOKTA_YOK olur, fiyatlı okuma yazılmaz."""
+    html = _kutu_dolu(_n11_beyanli('"outOfStock": true'))
+    u = User(email="a@x.com", password_hash="x")
+    p = Product(ad="Aula F87", izleyen_sayisi=1)
+    db.add_all([u, p])
+    db.commit()
+    s = Source(product_id=p.id, url=N11_URL, host="n11.com")
+    db.add_all([s, Watch(user_id=u.id, product_id=p.id, hedef_fiyat=100000)])
+    db.commit()
+    t = Tarayici(db, SahteCekici({N11_URL: html}), HostThrottle(min_gap=0))
+    t.urun_tara(p)
+    db.commit()
+    assert s.durum == "STOKTA_YOK"
+    assert s.son_fiyat is None and p.guncel_fiyat is None
+    assert not db.query(PriceReading).filter(PriceReading.fiyat.isnot(None)).count()
+
+
 def test_n11_baska_urunun_tukendi_beyani_stok_yok_saymaz():
     """Yol eşleşmesini geçemeyen nesnenin beyanı ana ürüne ait değildir."""
     html = _n11_beyanli('"outOfStock": true', baska_urun=True)

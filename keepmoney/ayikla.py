@@ -793,11 +793,8 @@ def stok_yok_mu(html: str, site_cfg: dict | None = None) -> bool:
 
     # 1c) Gömülü ana ürün nesnesinin kendi beyanı — yalnızca nesne ana ürün
     # kanıtını (yol eşleşmesi) geçtiyse (bkz. `_gomulu_urun`).
-    gomulu = site_cfg.get("gomulu_fiyat")
-    if gomulu:
-        urun = _gomulu_urun(corba, gomulu)
-        if urun is not None and _gomulu_tukendi(urun, gomulu):
-            return True
+    if _gomulu_tukendi_gorunuyor(corba, site_cfg):
+        return True
 
     # 2) Mikroveri beyanı: <link itemprop="availability" href=".../OutOfStock">
     for el in corba.select("[itemprop=availability]"):
@@ -929,6 +926,17 @@ def _gomulu_tukendi(urun: dict, ayar: dict) -> bool:
                for alan, deger in kosullar.items())
 
 
+def _gomulu_tukendi_gorunuyor(corba: BeautifulSoup, site_cfg: dict | None) -> bool:
+    """Kural dosyasında `gomulu_fiyat` varsa: ana ürün nesnesi (yol eşleşmesini
+    geçen) kendisi için "tükendi" diyor mu? Fiyatın NEREDEN okunduğundan
+    bağımsızdır: n11'de fiyat kutusu dolu olsa da nesnenin beyanı geçerlidir."""
+    ayar = (site_cfg or {}).get("gomulu_fiyat")
+    if not ayar:
+        return False
+    urun = _gomulu_urun(corba, ayar)
+    return urun is not None and _gomulu_tukendi(urun, ayar)
+
+
 def _gomulu_fiyat(corba: BeautifulSoup, ayar: dict) -> float | None:
     """Ana ürün nesnesinin fiyatı (bkz. `_gomulu_urun`). Fiyat dizesi
     "TL"/"₺" taşımıyorsa okunmaz (TRY kanıtı yok). Nesne tükenmiş diyorsa
@@ -971,12 +979,15 @@ def cikar(html: str, site_cfg: dict | None = None,
     # kendisi "OutOfStock" diyorsa sayfada duran fiyat satın alınabilir bir
     # fiyat değildir. Serbest metin ve mikroveri bu durumda yok sayılır.
     # Kural dosyasının `tukendi_secici` kanıtı da kazanır (bkz.
-    # `_tukendi_gorunuyor`).
+    # `_tukendi_gorunuyor`), gömülü ana ürün nesnesinin kendi "tükendi"
+    # beyanı da (bkz. `_gomulu_tukendi_gorunuyor`): n11 tükenmiş üründe fiyat
+    # kutusunu dolu bırakırsa seçici fiyatı okur, nesne ise tükendi der.
     if fiyat is None:
         stok_yok = stok_yok_mu(html, site_cfg)
     else:
         corba = _corba(html)
         stok_yok = (_tukendi_gorunuyor(corba, site_cfg)
+                    or _gomulu_tukendi_gorunuyor(corba, site_cfg)
                     or (_ld_ana_urun_tukendi(_ld_bloklari(corba))
                         and not _satista_gorunuyor(corba, site_cfg)))
     # Öne çıkan teklif yok: fiyat kazanır, stok_yok kazanır; ancak ikisi de
