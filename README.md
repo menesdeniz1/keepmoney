@@ -6,13 +6,44 @@ React/TypeScript, SQL databases, and Docker. Setup documentation below is in Tur
 
 ## English summary
 
-The web dashboard and Telegram bot share the same application services and stored price history. A background worker fetches product pages, extracts and validates prices, then evaluates individual targets and combined budgets.
+KeepMoney tracks product prices on Turkish online stores, keeps a price history per product, and alerts when a single item hits its target or when a set of items (for example the parts of a PC build) fits a total budget. A web dashboard, a Telegram bot and a command-line tool all call the same service layer. A background worker fetches product pages, extracts and validates prices, and generates alerts.
 
-- **Application design:** separate domain rules, application services, storage/network adapters and presentation layers.
-- **Data and operation:** SQL persistence, Alembic migrations, Docker configuration and site-specific fetching rules.
-- **Verification:** automated checks cover domain behavior, API/frontend flows and supporting infrastructure. See [current CI results](https://github.com/menesdeniz1/keepmoney/actions); test counts and historical results below are not a production guarantee.
+**Status:** personal project that runs locally or with Docker Compose; it is not offered as a hosted service. Store selectors are tested against saved pages and were checked with one-off runs on real product links (see [`docs/DEVIR.md`](docs/DEVIR.md)). Code, comments, tests and docs are in Turkish on purpose; this section is the English overview.
 
-Start with [architecture notes](docs/MIMARI.md), [setup instructions](docs/CALISTIRMA.md), or the [project handover](docs/DEVIR.md) for deeper context (Turkish). The project is retained as an inactive portfolio example; historical roadmaps below describe development stages, not a current delivery commitment. Retailer integrations have not been validated as a live service.
+**Key features**
+
+- Price context for each product: 90-day low and median, all-time low, trend, and a fake-discount check (a price raised before a "sale").
+- Set and budget tracking: alerts when the combined price of a set's members falls under a target budget, even if no single item has hit its own target.
+- Several sources per product, cheapest one wins; candidate sources are suggested from a price aggregator and the user picks.
+- A guard layer that re-reads suspicious prices before writing them and suppresses alerts on sparse data.
+- Per-host throttling with exponential back-off, `robots.txt` checks, and a stop on bot walls instead of bypassing them.
+
+**Tech stack:** Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, requests and Playwright for fetching, BeautifulSoup/lxml, aiogram 3 (Telegram), structlog and Prometheus metrics; React 19, TypeScript, Vite, TanStack Query, Recharts and Tailwind 4 in `arayuz/`; SQLite for development, PostgreSQL and Caddy in Docker Compose. MIT licence.
+
+**Architecture**
+
+- Pure domain layer (`keepmoney/analiz.py`, `karar.py`, `fiyat.py`, `zaman.py`): no database, network or framework imports. `tests/test_katmanlar.py` enforces this by parsing imports with `ast`.
+- Service layer (`keepmoney/servisler/`): every business rule lives here; the API routes (`keepmoney/api/`), the bot (`keepmoney/bot/`) and the CLI (`keepmoney/cli.py`) stay thin.
+- Fetch pipeline: `worker.py` and `uyari_uretimi.py` run fetch, extract, validate, store and alert; `cekici.py` tries requests and falls back to Playwright; `ayikla.py` extracts prices in trust order (JSON-LD, site selector, meta tags, regex) using per-site rules in `keepmoney/siteler/*.yaml`.
+- SSRF protection (`keepmoney/aglar.py`): only http/https, every resolved IP of the host must be public (private, loopback, link-local, CGNAT, NAT64 and IPv4-in-IPv6 forms are rejected), parser-differential URLs are refused, and each redirect hop is re-checked, in requests and inside Playwright through a request filter.
+- Schema changes go through Alembic migrations in `migrations/`; tests check for a single migration head.
+- 84 decision records with their reasons in [`docs/MIMARI.md`](docs/MIMARI.md).
+
+**Build, run and test** (details in Turkish below and in [`docs/CALISTIRMA.md`](docs/CALISTIRMA.md))
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env && mkdir -p data && alembic upgrade head
+uvicorn keepmoney.api.app:app --reload     # API on :8000
+python -m keepmoney.zamanlayici            # price-fetching worker
+pytest -q && ruff check .                  # backend tests and lint
+cd arayuz && npm ci && npm run lint && npm test && npm run build   # frontend
+docker compose up -d                       # full stack: Postgres, migrations, API, Caddy, worker, bot
+```
+
+**Verification:** GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs pytest on Linux and Windows and ruff on Linux, Playwright fetcher tests, browser end-to-end tests of the dashboard, and frontend lint, type check, Vitest, build and `npm audit` on every pull request. Pushes to `main` also run the suite against PostgreSQL with an upgrade/downgrade migration round trip, a Docker image check, and a full Docker Compose stack check. Tests use saved HTML pages and a fake fetcher, so they do not prove that a store still serves the same HTML today; `betikler/kaynak_dene.py` measures that against real links.
+
+**Authorship:** written by Mücahid Enes Deniz by directing AI coding agents (Claude Code); most commits carry a `Co-Authored-By: Claude` trailer. He set the requirements and the design decisions, and merged the work through pull requests.
 
 ## Türkçe proje kılavuzu
 
