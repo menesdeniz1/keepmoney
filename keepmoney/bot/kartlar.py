@@ -10,6 +10,7 @@ kısa eylem kodları kullanılır ("h:12:45000" gibi), okunaklı isimler değil.
 """
 from __future__ import annotations
 
+import html
 import re
 
 from ..analiz import Baglam
@@ -18,57 +19,67 @@ from ..fiyat import kisa_tl, tl
 # Telegram callback_data sınırı. Aşılırsa düğme SESSİZCE çalışmaz.
 CALLBACK_SINIRI = 64
 
-# Markdown'da anlam taşıyan karakterler. ÜRÜN ADI KAZINMIŞ HTML'DEN GELİR —
-# yani saldırganın kontrolündeki bir metindir. Kaçırılmazsa bir mağaza
-# sayfası ürün adına `[tıkla](https://kotu.site)` yazarak botun mesajında
-# köprü üretebilir (kimlik avı) ya da `*` ile biçimi bozup mesajı okunmaz
-# hâle getirebilir.
-MARKDOWN_OZEL = ("_", "*", "`", "[", "]")
+# TÜM bot metinleri Telegram HTML'idir (`parse_mode="HTML"`).
+#
+# Eskiden komut cevapları Markdown'dı; ürün adı `md_kacir` ile kaçırılıyor
+# ama e-posta ve satıcı adı hiç kaçırılmıyordu. E-postasında `_` geçen
+# kullanıcı (`ad_soyad@...`) bağlandı/karşılama mesajında Telegram'dan "can't
+# parse entities" alıyor, bağlama başarılı olduğu hâlde onay hiç gelmiyordu.
+# Uyarılar zaten HTML'e geçmişti (bkz. `uyari_mesaji`); iki kaçırma kuralı
+# yan yana yaşamasın diye hepsi HTML. HTML'de yalnızca `<`, `>`, `&` özeldir;
+# `html.escape` üçünü kapatır, `_ * [` gibi karakterler ham ve okunaklı kalır.
+# ÜRÜN ADI KAZINMIŞ HTML'DEN GELİR (saldırganın kontrolünde) — kaçırılmazsa
+# `<a href=...>` ile kimlik avı köprüsü sokabilir.
 
 
-def md_kacir(metin: str) -> str:
-    """Dış kaynaklı metni Markdown'da güvenli hâle getirir."""
-    for k in MARKDOWN_OZEL:
-        metin = metin.replace(k, "\\" + k)
-    return metin
+def h(metin: object) -> str:
+    """Dış kaynaklı metni (ürün adı, satıcı, e-posta) HTML'de güvenli kılar."""
+    return html.escape(str(metin), quote=False)
 
 
 def _kirp(metin: str, uzunluk: int) -> str:
+    # Önce kırp, sonra kaçır: tersi `&amp;` gibi bir varlığı ortasından
+    # bölüp mesajı yine ayrıştırılamaz hâle getirebilir.
     kirpilmis = metin if len(metin) <= uzunluk else metin[: uzunluk - 1] + "…"
-    return md_kacir(kirpilmis)
+    return h(kirpilmis)
 
 
 def karsilama(bagli: bool, eposta: str | None = None) -> str:
     if bagli:
-        return (f"👋 Hoş geldin! Hesabın bağlı: {eposta}\n\n"
+        return (f"👋 Hoş geldin! Hesabın bağlı: {h(eposta or '')}\n\n"
                 "/liste — takip ettiklerin\n"
                 "/yardim — neler yapabilirim")
+    # Bağlı olmayan sohbet: link açılmadıysa (masaüstü Telegram, QR, başka
+    # cihaz) kullanıcının elinde yalnızca siteden kopyaladığı kod var. Bot onu
+    # `/start` olmadan da tanıyor (bkz. uygulama.py::serbest_metin).
     return (
         "👋 Ben KeepMoney botuyum.\n\n"
         "Fiyat uyarılarını buradan alabilir, hedeflerini buradan "
         "değiştirebilirsin.\n\n"
-        "Başlamak için siteden **Ayarlar → Telegram'a bağla** de ve çıkan "
-        "bağlantıya tıkla. Chat ID kopyalaman gerekmiyor."
+        "<b>Hesabını bağlamak için:</b> sitedeki <b>Ayarlar</b> sayfasında "
+        "Telegram bölümündeki kodu kopyala ve buraya yapıştır — başına "
+        "/start yazman gerekmez. Oradaki bağlantıya tıklarsan da olur. "
+        "Chat ID kopyalaman gerekmiyor."
     )
 
 
 def baglama_basarili(eposta: str) -> str:
-    return (f"✅ Hesabın bağlandı: {eposta}\n\n"
+    return (f"✅ Hesabın bağlandı: {h(eposta)}\n\n"
             "Bundan sonra fiyat uyarıları buraya da düşecek.\n"
             "/liste ile takip ettiklerini görebilirsin.")
 
 
 def baglama_basarisiz() -> str:
-    return ("⚠️ Bu bağlantı geçersiz ya da süresi dolmuş.\n\n"
-            "Siteden **Ayarlar → Telegram'a bağla** ile yeni bir bağlantı "
-            "üret — bağlantılar 10 dakika geçerlidir.")
+    return ("⚠️ Bu kod geçersiz ya da süresi dolmuş.\n\n"
+            "Sitedeki <b>Ayarlar</b> sayfasından yeni bir kod al ve buraya "
+            "yapıştır — kodlar 10 dakika geçerlidir.")
 
 
 YARDIM = (
-    "🤖 *KeepMoney*\n\n"
-    "*Ürün eklemek:* linki buraya yapıştır.\n"
+    "🤖 <b>KeepMoney</b>\n\n"
+    "<b>Ürün eklemek:</b> linki buraya yapıştır.\n"
     "Hedef de vermek istersen linkten sonra yaz:\n"
-    "`https://... 45000`\n\n"
+    "<code>https://... 45000</code>\n\n"
     "/liste — takip ettiğin ürünler\n"
     "/durum — özet: kaç ürün, kaçı hedefte\n"
     "/yardim — bu mesaj\n\n"
@@ -89,7 +100,7 @@ def liste_metni(izlemeler: list) -> str:
         hedefte = bool(f and h and f <= h)
         return (0 if hedefte else 1, w.product.ad if w.product else "")
 
-    satirlar = [f"📋 *{len(izlemeler)} ürün izleniyor*\n"]
+    satirlar = [f"📋 <b>{len(izlemeler)} ürün izleniyor</b>\n"]
     for w in sorted(izlemeler, key=sira):
         if not w.product:
             continue
@@ -100,7 +111,7 @@ def liste_metni(izlemeler: list) -> str:
             durum = f"→ {kisa_tl(f - h)}"
         else:
             durum = ""
-        satirlar.append(f"• {_kirp(w.product.ad, 40)} — *{tl(f)}* {durum}")
+        satirlar.append(f"• {_kirp(w.product.ad, 40)} — <b>{tl(f)}</b> {durum}")
     return "\n".join(satirlar)
 
 
@@ -116,7 +127,7 @@ def durum_metni(izlemeler: list) -> str:
     liste_toplami = sum(
         (w.product.guncel_fiyat or 0) for w in izlemeler if w.product)
 
-    return (f"📊 *Durum*\n\n"
+    return (f"📊 <b>Durum</b>\n\n"
             f"İzlenen ürün: {toplam}\n"
             f"Hedefte: {hedefte}\n"
             f"Henüz okunamayan: {okunamayan}\n"
@@ -148,10 +159,11 @@ def _pazar_satiri(urun) -> str:
 def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
     """Tek ürünün kartı — uyarı mesajlarının altına da bu içerik gider."""
     u = izleme.product
-    satirlar = [f"*{_kirp(u.ad, 60)}*", f"💰 {tl(u.guncel_fiyat)}"]
+    satirlar = [f"<b>{_kirp(u.ad, 60)}</b>", f"💰 {tl(u.guncel_fiyat)}"]
 
     if u.guncel_satici:
-        satirlar[-1] += f"  ·  {u.guncel_satici}"
+        # Satıcı adı da kazınmış metindir; Markdown günlerinde kaçırılmıyordu.
+        satirlar[-1] += f"  ·  {h(u.guncel_satici)}"
     if izleme.hedef_fiyat:
         fark = (u.guncel_fiyat or 0) - izleme.hedef_fiyat
         satirlar.append(
@@ -165,7 +177,8 @@ def urun_karti(izleme, baglam: Baglam | None, yorum_metni: str) -> str:
         satirlar.append(pazar)
 
     satirlar.append("")
-    satirlar.append(yorum_metni)
+    # `analiz.yorum()` çıktısı; içinde ürün adı yok ama `<`/`&` geçebilir.
+    satirlar.append(h(yorum_metni))
     if baglam and baglam.sahte_indirim:
         satirlar.append("⚠️ Bu indirim şişirilmiş fiyattan yapılmış görünüyor.")
     return "\n".join(satirlar)
@@ -213,13 +226,23 @@ def hedef_secim_klavyesi(izleme_id: int, guncel_fiyat: float | None) -> list[lis
 
 
 def uyari_mesaji(uyari) -> str:
-    """Uyarı kaydını Telegram mesajına çevirir.
+    """Uyarı kaydını Telegram mesajına çevirir — çıktı HTML (`parse_mode="HTML"`).
 
     Metnin kendisi zaten `analiz.yorum()` ile üretilmişti — burada yalnızca
     başlık ve gövde birleştirilir. Cümleyi burada yeniden kurmak, web ile
     Telegram'ın farklı şeyler söylemesi demek olurdu.
+
+    Neden HTML, neden kaçırma: başlık ve gövde KAZINMIŞ ürün adını içerir.
+    Eskiden Markdown'dı ve kaçırılmıyordu; adında `_`, `*`, `[` geçen üründe
+    Telegram "can't parse entities" ile reddediyor, uyarı birkaç denemeden
+    sonra sessizce düşüyordu; `[metin](url)` biçimli ad ise köprü sokabiliyordu.
+    HTML'de yalnızca `<`, `>`, `&` özeldir (Bot API belgesi) — `html.escape`
+    üçünü de kapatır, Markdown karakterleri ise ham ve okunaklı kalır.
+    Tırnaklar Telegram'da kaçırma gerektirmiyor; `quote=False` metni sade tutar.
     """
-    return f"*{uyari.baslik}*\n{uyari.mesaj}"
+    baslik = html.escape(uyari.baslik or "", quote=False)
+    mesaj = html.escape(uyari.mesaj or "", quote=False)
+    return f"<b>{baslik}</b>\n{mesaj}"
 
 
 def callback_gecerli_mi(veri: str) -> bool:
@@ -277,7 +300,7 @@ def eklendi_metni(izleme, hedef: float | None) -> str:
     tarama worker'ı çeker (K56). Bunu açıkça söylemek, kullanıcının "fiyat
     neden görünmüyor" diye ürünü bozuk sanmasını engelliyor."""
     ad = _kirp(izleme.product.ad, 60) if izleme.product else "ürün"
-    satirlar = [f"✅ Takibe alındı: *{ad}*"]
+    satirlar = [f"✅ Takibe alındı: <b>{ad}</b>"]
     if hedef:
         satirlar.append(f"🎯 Hedef: {tl(hedef)}")
     satirlar.append("İlk fiyat birkaç dakika içinde okunacak; "
@@ -297,7 +320,7 @@ def hedef_iste_metni(izleme_id: int) -> str:
     """ForceReply ile gösterilen soru. `#<id>` izi ŞART: yanıtı hangi ürüne
     yazacağımızı bu satırdan okuyoruz."""
     return (f"✍️ Hedef fiyatı yaz  (#{izleme_id})\n\n"
-            "Sadece sayı: `45000`  ·  `45.000` de olur.")
+            "Sadece sayı: <code>45000</code>  ·  <code>45.000</code> de olur.")
 
 
 def hedef_isteginden_id(metin: str) -> int | None:
@@ -327,7 +350,7 @@ def sayi_coz(metin: str) -> float | None:
 def hedef_kondu_metni(izleme, hedef: float) -> str:
     ad = _kirp(izleme.product.ad, 50) if izleme.product else "ürün"
     fiyat = izleme.product.guncel_fiyat if izleme.product else None
-    satirlar = [f"🎯 *{ad}*", f"Hedef: {tl(hedef)}"]
+    satirlar = [f"🎯 <b>{ad}</b>", f"Hedef: {tl(hedef)}"]
     if fiyat:
         fark = fiyat - hedef
         satirlar.append("Şu an HEDEFTE ✅" if fark <= 0

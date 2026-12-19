@@ -8,6 +8,24 @@
 
 export type Sinyal = 'dip' | 'ucuz' | 'pahali'
 export type TrendYonu = 'dusuyor' | 'yukseliyor' | 'sabit'
+/**
+ * Okuma durumu sözlüğü — kaynak ve ürün için AYNI (semalar.py ile eş).
+ * `ILK_OKUMA` (hiç denenmedi) ve `DOGRULANIYOR` (fiyat okundu, koruma
+ * katmanı ikinci okumayı bekliyor) ham `durum`daki tek `BEKLEMEDE`yi ikiye
+ * böler — kullanıcı için "birazdan gelecek" ile "değişti, teyit ediliyor"
+ * farklı cümlelerdir. `string` ile genişletildi: sunucu yeni bir kod
+ * eklerse arayüz kırılmasın, kısa etiketi olduğu gibi göstersin.
+ */
+export type OkumaDurumu =
+  | 'OK'
+  | 'ILK_OKUMA'
+  | 'DOGRULANIYOR'
+  | 'ENGELLI'
+  | 'OLU'
+  | 'HATA'
+  | 'STOKTA_YOK'
+  | (string & {})
+
 export type UyariTuru =
   | 'HEDEF'
   | 'YUZDE'
@@ -49,6 +67,11 @@ export interface Kaynak {
    * görmeli, çünkü geçmişi olmayan üründe elimizdeki tek uyarı işareti bu.
    */
   ikinci_fiyat: number | null
+  /** Eski API'de YOK — yoksa `durum` + `son_kontrol`dan türetilir
+   *  (bkz. yardimcilar/kaynakDurumu.ts::kaynakOkumaDurumu). */
+  okuma_durumu?: OkumaDurumu
+  /** Üst üste başarısız okuma sayısı ("N kez üst üste"). */
+  hata_serisi?: number
 }
 
 /**
@@ -111,6 +134,17 @@ export interface UrunOzet {
   medyan90: number | null
   yuzdelik: number | null
   gecmis_gun: number | null
+  /** Ad henüz URL'den türetilmiş GEÇİCİ ad mı (ilk okuma sayfadan gerçek
+   *  adı alınca false olur). Eski API'de yok → false sayılır. */
+  ad_gecici?: boolean
+  /**
+   * Ürün özeti: bir kaynak OK ise "OK", değilse kaynakların en
+   * bilgilendirici durumu. `null` = ürünün kaynağı yok. `undefined` = eski
+   * API (alan hiç gelmedi) — arayüz eski davranışa döner.
+   */
+  okuma_durumu?: OkumaDurumu | null
+  /** Seçilen (OK olmayan) durumdaki kaynakların en büyük hata serisi. */
+  okuma_hata_serisi?: number
 }
 
 /** BACKLOG B2 — geçmişin kaynak bazında bölünmüş hâli. Tek kaynaklı

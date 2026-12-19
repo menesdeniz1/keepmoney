@@ -417,15 +417,21 @@ def test_liste_csv_urun_basina_sorgu_acmiyor(istemci, db):
     assert len(sorgular) <= 5, f"{len(sorgular)} SELECT: {sorgular}"
 
 
-def test_izlemeler_ucu_kaynak_sorgusu_acmiyor(istemci, db):
-    """`kaynaklarla` bayrağının ASIL SEBEBİ: en sıcak sorgu yolu
-    (`GET /api/izlemeler`, panelde her açılışta) o ek sorgunun bedelini
-    ÖDEMEMELİ. Bayrak varsayılan olarak kapalı kalmazsa bu test kırılır."""
+def test_izlemeler_ucu_kaynaklari_TEK_sorguda_yukler(istemci, db):
+    """Bu test eskiden "panel listesi kaynak sorgusu AÇMAMALI" diyordu
+    (`kaynaklarla` varsayılan kapalı). Kart artık ürünün okuma durumunu
+    (`okuma_durumu`) gösteriyor ve o kaynaklardan türetiliyor; liste ucu
+    bilinçli olarak `kaynaklarla=True` çağırıyor. Korunan ilke aynı: kaynak
+    sorgusu ürün/kaynak sayısıyla ARTMAMALI (N+1 yok) — tam BİR tane."""
     from sqlalchemy import event
 
     b = kayit_ol(istemci)
     for n in range(3):
         izleme_ekle(istemci, b, url=f"https://magaza-{n}.com/urun")
+    urun = db.query(Product).first()
+    db.add(Source(product_id=urun.id, url="https://ikinci.com/urun",
+                  host="ikinci.com"))
+    db.commit()
 
     sorgular: list[str] = []
     motor = db.get_bind()
@@ -436,11 +442,12 @@ def test_izlemeler_ucu_kaynak_sorgusu_acmiyor(istemci, db):
 
     event.listen(motor, "before_cursor_execute", yakala)
     try:
-        istemci.get("/api/izlemeler", headers=b)
+        y = istemci.get("/api/izlemeler", headers=b)
     finally:
         event.remove(motor, "before_cursor_execute", yakala)
 
-    assert not any("FROM sources" in s for s in sorgular), sorgular
+    assert y.status_code == 200
+    assert sum("FROM sources" in s for s in sorgular) == 1, sorgular
 
 
 # ─────────────── Rota çözümlemesi ───────────────

@@ -131,3 +131,19 @@ describe('taslaktanPatchGovdesi', () => {
     })
   })
 })
+
+describe('yuzdeCoz — yüzde kutusu tam sayı 1–90', () => {
+  it('geçerli değerler', async () => {
+    const { yuzdeCoz } = await import('../yardimcilar/uyariKurulumu')
+    expect(yuzdeCoz('15')).toBe(15)
+    expect(yuzdeCoz(' 1 ')).toBe(1)
+    expect(yuzdeCoz('90')).toBe(90)
+    expect(yuzdeCoz('')).toBeNull()
+  })
+  it('kesirli / sınır dışı / metin → gecersiz (sunucu 422 yerine satır içi hata)', async () => {
+    const { yuzdeCoz } = await import('../yardimcilar/uyariKurulumu')
+    for (const m of ['15.5', '15,5', '0', '91', '-5', 'abc']) {
+      expect(yuzdeCoz(m)).toBe('gecersiz')
+    }
+  })
+})

@@ -6,6 +6,7 @@ en yaygın kaynağıdır — tek dosyada tutulunca denetlenebilir kalır.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -17,8 +18,9 @@ from .ayarlar import ayarlar
 from .zaman import utc_simdi
 
 # bcrypt 72 BAYT'tan sonrasını sessizce yok sayar — 73. karakterden itibaren
-# farklı parolalar aynı hash'i üretir. Şema katmanı da sınırlıyor ama burada
-# da açıkça reddediyoruz: sessiz kesme, güvenlik açığıdır.
+# farklı parolalar aynı hash'i üretir. Şema katmanı da (`semalar.YeniParola`)
+# BAYTA göre sınırlıyor ve sabiti buradan alıyor; burada yine de açıkça
+# reddediyoruz: sessiz kesme, güvenlik açığıdır.
 MAKS_PAROLA_BAYT = 72
 
 
@@ -139,4 +141,18 @@ def baglama_tokeni() -> str:
     `token_urlsafe(24)` = 192 bit entropi; 10 dakikalık ömürde brute-force
     pratikte imkânsız.
     """
-    return secrets.token_urlsafe(24)
+    return secrets.token_urlsafe(BAGLAMA_TOKENI_BAYT)
+
+
+BAGLAMA_TOKENI_BAYT = 24
+# Bot, bağlı olmayan sohbette YALNIZCA bu desene uyan metni kod sayar
+# (kullanıcı `/start` yazmadan kodu yapıştırabilsin). Uzunluk elle yazılmadı,
+# üreticiden türetildi: `token_urlsafe` dolgusuz base64url verir, n bayt →
+# ceil(4n/3) karakter. Bayt sayısı değişirse desen kendiliğinden izler.
+BAGLAMA_TOKENI_UZUNLUK = -(-4 * BAGLAMA_TOKENI_BAYT // 3)
+BAGLAMA_TOKENI_DESENI = re.compile(rf"[A-Za-z0-9_-]{{{BAGLAMA_TOKENI_UZUNLUK}}}")
+
+
+def baglama_kodu_mu(metin: str) -> bool:
+    """Metin (baştaki/sondaki boşluk hariç) tam olarak bir bağlama kodu mu?"""
+    return BAGLAMA_TOKENI_DESENI.fullmatch(metin.strip()) is not None

@@ -157,17 +157,47 @@ def test_telegram_baglanti_deep_link_uretiyor(istemci, db, monkeypatch):
         ayarlar.cache_clear()
 
 
-def test_telegram_baglanti_her_cagrida_YENI_token(istemci, db, monkeypatch):
-    """Eski link üretildikten sonra yenisi istenirse eskisi ölmeli."""
+def test_telegram_baglanti_gecerli_token_YENIDEN_kullaniliyor(istemci, db, monkeypatch):
+    """Ayarlar sayfası yeniden açılınca elde/QR'da duran kod ölmemeli:
+    kalan ömrü >= 60 sn olan token aynen döner; `kod` ve `kalan_sn` dolu."""
     monkeypatch.setenv("KEEPMONEY_TELEGRAM_BOT_TOKEN", "123:sahte-token")
     ayarlar.cache_clear()
     b = kayit_ol(istemci)
     try:
         bir = istemci.post("/api/auth/telegram/baglanti", headers=b).json()
         iki = istemci.post("/api/auth/telegram/baglanti", headers=b).json()
-        assert bir["baglanti"] != iki["baglanti"]
+        assert bir["baglanti"] == iki["baglanti"]
+        assert iki["kod"] == iki["baglanti"].split("start=")[1]
+        omur_sn = ayarlar().telegram_baglama_omru_dk * 60
+        assert omur_sn - 5 <= iki["kalan_sn"] <= omur_sn
         k = db.query(User).filter(User.email == "a@ornek.com").one()
-        assert k.telegram_token == iki["baglanti"].split("start=")[1]
+        assert k.telegram_token == iki["kod"]
+    finally:
+        ayarlar.cache_clear()
+
+
+def test_telegram_baglanti_bitmek_uzere_olan_token_yenileniyor(istemci, db, monkeypatch):
+    """Kalan ömrü 60 sn'nin altındaki token verilmez: kullanıcı kodu
+    yapıştırana kadar süresi dolar. Süresi geçmiş token da yenilenir."""
+    from datetime import timedelta
+
+    from keepmoney.zaman import utc_simdi
+
+    monkeypatch.setenv("KEEPMONEY_TELEGRAM_BOT_TOKEN", "123:sahte-token")
+    ayarlar.cache_clear()
+    b = kayit_ol(istemci)
+    try:
+        for kalan in (timedelta(seconds=30), timedelta(minutes=-5)):
+            bir = istemci.post("/api/auth/telegram/baglanti", headers=b).json()
+            k = db.query(User).filter(User.email == "a@ornek.com").one()
+            k.telegram_token_biter = utc_simdi() + kalan
+            db.commit()
+            iki = istemci.post("/api/auth/telegram/baglanti", headers=b).json()
+            assert iki["kod"] != bir["kod"]
+            assert iki["kalan_sn"] > 60
+            db.expire_all()
+            k = db.query(User).filter(User.email == "a@ornek.com").one()
+            assert k.telegram_token == iki["kod"]
     finally:
         ayarlar.cache_clear()
 

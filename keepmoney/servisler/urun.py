@@ -132,12 +132,92 @@ def kaynak_serileri(urun: Product, gecmis: list[analiz.Okuma],
     return sonuc
 
 
+# ── Okuma durumu (kaynak ve ürün için TEK sözlük) ──────────────────
+#
+# `Source.durum` kullanıcıya iki farklı şeyi aynı adla söylüyordu:
+# "BEKLEMEDE" hem "hiç denenmedi" hem "fiyat okundu, ikinci okuma bekleniyor"
+# demekti. Arayüz ikisini ayıramadığı için yeni eklenen ürün ile koruma
+# katmanında bekleyen ürün aynı görünüyordu. Kural BURADA, tek yerde: API
+# (KaynakYaniti/UrunOzet), `Product.okuma_durumu` özelliği ve testler bunu
+# çağırır; arayüz yalnızca etiketler.
+
+OKUMA_DURUMLARI = ("OK", "ILK_OKUMA", "DOGRULANIYOR", "ENGELLI", "OLU", "HATA",
+                   "STOKTA_YOK")
+
+# Ürün özetinde, hiçbir kaynak OK değilken hangi durumun öne çıkacağı.
+# Gerekçe (soldan sağa): DOGRULANIYOR fiyat zaten okundu, bir tur içinde
+# büyük olasılıkla OK'e döner — "bozuk" demek yanlış alarm olur. STOKTA_YOK
+# sayfa SAĞLAM ama ürün alınamıyor — kullanıcı için en eyleme dönük bilgi.
+# Sonra kalıcı sorunlar en ağırdan hafife: ENGELLI (bot duvarı, çözüm başka
+# kaynak eklemek), OLU (sayfa kalkmış), HATA (geçici olabilir). ILK_OKUMA en
+# sonda: yeni eklenmiş bir kaynak, diğer kaynağın gerçek sorununu ≤ 1 tur
+# boyunca bile gizlememeli. Listede olmayan (bilinmeyen) durum bunlardan da
+# sonra gelir ve olduğu gibi döner.
+OKUMA_ONCELIGI = ("DOGRULANIYOR", "STOKTA_YOK", "ENGELLI", "OLU", "HATA",
+                  "ILK_OKUMA")
+
+
+def kaynak_okuma_durumu(k) -> str:
+    """Kaynağın `okuma_durumu`. `BEKLEMEDE` dışındaki durumlar aynen döner.
+
+    `BEKLEMEDE`'nin iki anlamı worker.py::kaynak_oku'dan çıkarıldı:
+      • Modelin varsayılanı `BEKLEMEDE`dir ve kaynak hiç okunmadıysa
+        `son_kontrol` NULL'dur → **ILK_OKUMA**. (Robots/engel/hata/ölü/stok
+        dallarının HEPSİ `son_kontrol`u doldurur ve durumu değiştirir.)
+      • Worker durumu yalnızca bir yolda `BEKLEMEDE`ye çevirir: fiyat OKUNDU
+        ama `karar.dogrula` "beklemede" dedi (şüpheli fiyat, ikinci okuma
+        bekleniyor). O yolda `son_kontrol` doldurulur ve `bekleyen_fiyat`
+        okunan fiyata eşitlenir → **DOGRULANIYOR**.
+    Ayrım `son_kontrol` ile yapılır, `bekleyen_fiyat` ile değil: ikisi o
+    yolda birlikte dolar, ama `son_kontrol` "hiç denenmedi" sorusunun
+    doğrudan cevabıdır.
+    """
+    durum = k.durum or "BEKLEMEDE"
+    if durum == "BEKLEMEDE":
+        return "ILK_OKUMA" if k.son_kontrol is None else "DOGRULANIYOR"
+    return durum
+
+
+def urun_okuma_durumu(urun: Product) -> tuple[str | None, int]:
+    """Ürün özeti: (okuma_durumu, okuma_hata_serisi).
+
+    • Kaynak yoksa (None, 0).
+    • Herhangi bir kaynak OK ise ("OK", 0): fiyat güncel, diğer kaynakların
+      sorunu kartta alarm değildir (detay sayfası kaynak başına gösterir).
+    • Değilse `OKUMA_ONCELIGI`ne göre en bilgilendirici durum; hata serisi o
+      durumdaki kaynakların en büyük `hata_serisi`.
+
+    `hata_serisi` worker'da YALNIZCA HATA okumalarında artar; OK ve
+    STOKTA_YOK sıfırlar, ENGELLI/OLU/DOGRULANIYOR dokunmaz (önceki değer
+    kalır). Yani ENGELLI bir kaynağın serisi "kaç kez engellendi" değil,
+    engelden önceki ardışık HATA sayısıdır.
+
+    `urun.sources` yüklü olmalı; liste uçları `selectinload` ile yükler
+    (bkz. izleme.py::izlemeler) — yoksa ürün başına bir SELECT açılır.
+    """
+    kaynaklar = list(urun.sources)
+    if not kaynaklar:
+        return None, 0
+    durumlar = [(kaynak_okuma_durumu(k), k.hata_serisi or 0) for k in kaynaklar]
+    if any(d == "OK" for d, _ in durumlar):
+        return "OK", 0
+
+    def sira(d: str) -> int:
+        return (OKUMA_ONCELIGI.index(d) if d in OKUMA_ONCELIGI
+                else len(OKUMA_ONCELIGI))
+
+    secilen = min((d for d, _ in durumlar), key=sira)
+    return secilen, max(seri for d, seri in durumlar if d == secilen)
+
+
 def _kaynak(k) -> dict:
     """Kaynağı API biçimine çevirir; çıkış linkini burada üretir."""
     cikis, ortaklik_var = affiliate.cikis_linki(k.url)
     return {
         "id": k.id, "url": k.url, "host": k.host, "satici": k.satici,
         "son_fiyat": k.son_fiyat, "durum": k.durum,
+        "okuma_durumu": kaynak_okuma_durumu(k),
+        "hata_serisi": k.hata_serisi or 0,
         "son_kontrol": k.son_kontrol,
         "cikis_url": cikis, "ortaklik": ortaklik_var,
         "satici_sayisi": k.satici_sayisi, "ikinci_fiyat": k.ikinci_fiyat,
@@ -181,6 +261,7 @@ def detay(db: Session, urun: Product) -> dict:
     """
     gecmis = okumalar(db, urun.id)
     stok_yok = stok_yok_gunleri(db, urun.id)
+    okuma_durumu, okuma_hata_serisi = urun_okuma_durumu(urun)
     return {
         "id": urun.id,
         "ad": urun.ad,
@@ -201,6 +282,12 @@ def detay(db: Session, urun: Product) -> dict:
         "medyan90": urun.medyan90,
         "yuzdelik": urun.yuzdelik,
         "gecmis_gun": urun.gecmis_gun,
+        # Liste ucu bu üçünü `Product` özelliklerinden (from_attributes)
+        # alıyor; bu sözlük elle kurulduğu için burada da AÇIKÇA yazılmalı
+        # (A7'deki "unutulan alan" hatasının aynısı olmasın).
+        "ad_gecici": bool(urun.ad_gecici),
+        "okuma_durumu": okuma_durumu,
+        "okuma_hata_serisi": okuma_hata_serisi,
         "kaynaklar": [_kaynak(k) for k in urun.sources],
         "gecmis": gunluk_seri(db, urun.id, gecmis, stok_yok),
         "seriler": kaynak_serileri(urun, gecmis, stok_yok),

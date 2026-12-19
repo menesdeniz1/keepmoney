@@ -14,7 +14,9 @@ router = APIRouter(prefix="/api/izlemeler", tags=["izleme"])
 
 @router.get("", response_model=list[semalar.IzlemeYaniti])
 def listele(k: Kullanici, db: DB):
-    return svc.izlemeler(db, k)
+    # Kaynaklarla: kart okuma durumunu gösteriyor (UrunOzet.okuma_durumu);
+    # TEK ek sorgu, N+1 değil (bkz. izlemeler docstring'i).
+    return svc.izlemeler(db, k, kaynaklarla=True)
 
 
 # `/{izleme_id}`den ÖNCE tanımlı olmalı: FastAPI yolları sırayla eşler,

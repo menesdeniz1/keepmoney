@@ -113,3 +113,19 @@ export function taslaktanPatchGovdesi(taslak: UyariTaslagi) {
     yeniden_kur_gun: taslak.yenidenKurGun,
   }
 }
+
+/**
+ * Yüzde kutusu: TAM SAYI, 1–90 (sunucu: `dusus_yuzdesi: int, ge=1, le=90`).
+ * Kutu `type="number"` kalıyor (tam sayıda tr-TR binlik/ondalık belirsizliği
+ * yok), ama "15.5" ya da "95" sessizce gönderilirse sunucu 422 döner ve
+ * kullanıcı neden kaydedilmediğini anlamaz — burada yakalanıp satır içi
+ * hata gösterilir. Boş → null (kural kapalı), geçersiz → `NaN` değil
+ * `'gecersiz'` döner ki çağıran ikisini ayırabilsin.
+ */
+export function yuzdeCoz(metin: string): number | null | 'gecersiz' {
+  const ham = metin.trim()
+  if (!ham) return null
+  if (!/^\d+$/.test(ham)) return 'gecersiz'
+  const n = Number(ham)
+  return n >= 1 && n <= 90 ? n : 'gecersiz'
+}

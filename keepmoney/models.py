@@ -164,6 +164,20 @@ class Product(Base):
                            cascade="all, delete-orphan")
     watches = relationship("Watch", back_populates="product")
 
+    # Şema (`UrunOzet`, from_attributes) bu ikisini ORM nesnesinden okur.
+    # Sütun DEĞİL, türetilmiş değer: kural servisler/urun.py::urun_okuma_durumu
+    # içinde, tek yerde. İçeride import: models servis katmanını yüklenirken
+    # içe aktarırsa döngüsel import olur (urun.py models'i içe aktarıyor).
+    @property
+    def okuma_durumu(self) -> str | None:
+        from .servisler.urun import urun_okuma_durumu
+        return urun_okuma_durumu(self)[0]
+
+    @property
+    def okuma_hata_serisi(self) -> int:
+        from .servisler.urun import urun_okuma_durumu
+        return urun_okuma_durumu(self)[1]
+
 
 class Source(Base):
     """Bir ürünün tek bir mağazadaki sayfası. URL küresel olarak tekildir —

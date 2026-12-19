@@ -1,9 +1,15 @@
 import { Suspense, lazy, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Loader2, Search, Trash2 } from 'lucide-react'
 
 import { csvAdresleri } from '../api/istemci'
-import { useIzleme, useIzlemeGuncelle, useIzlemeSil, useSetler } from '../api/kancalar'
+import {
+  useIzleme,
+  useIzlemeGuncelle,
+  useIzlemeSil,
+  useKaynakOnerileri,
+  useSetler,
+} from '../api/kancalar'
 import CsvIndir from '../bilesenler/CsvIndir'
 import KaynakOnerileri from '../bilesenler/KaynakOnerileri'
 import KaynakTablosu from '../bilesenler/KaynakTablosu'
@@ -14,6 +20,14 @@ const FiyatGrafigi = lazy(() => import('../bilesenler/FiyatGrafigi'))
 import UyariKurulumu from '../bilesenler/UyariKurulumu'
 import YorumKarti from '../bilesenler/YorumKarti'
 import { goreliZaman, tl } from '../yardimcilar/bicim'
+import {
+  baskaKaynakOnerilirMi,
+  okumaAciklamasi,
+  okumaKisaEtiket,
+  okumaTonu,
+  TON_BANT,
+  urunOkumaDurumu,
+} from '../yardimcilar/kaynakDurumu'
 import { yenidenKurmaDurumu, yenidenKurmaMetni } from '../yardimcilar/yenidenKurma'
 
 export default function IzlemeDetay() {
@@ -25,12 +39,31 @@ export default function IzlemeDetay() {
   const navigate = useNavigate()
   const { data: setler } = useSetler()
   const [silOnay, setSilOnay] = useState(false)
+  // Üst banttaki "Başka mağazada ara" düğmesi, sayfa altındaki
+  // KaynakOnerileri ile AYNI sorgu anahtarını paylaşır: burada refetch
+  // edilen sonuç orada listelenir (ikinci bir arama akışı yok). Kanca erken
+  // dönüşlerden ÖNCE çağrılmalı (React kanca kuralı).
+  const oneriler = useKaynakOnerileri(izlemeId)
+
+  function baskaMagazadaAra() {
+    void oneriler.refetch()
+    document.getElementById('kaynaklar')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   if (isLoading) return <p className="text-sm text-slate-500">Yükleniyor…</p>
   if (!izleme) return <p className="text-sm text-slate-500">İzleme bulunamadı.</p>
 
   const { urun } = izleme
   const rearmMetni = yenidenKurmaMetni(yenidenKurmaDurumu(izleme))
+  // Okunamama sebebi sayfanın EN ALTINDAKİ kaynak tablosunda kalıyordu;
+  // fiyatın neden "—" olduğu üstte, fiyatın yanında söylenmeli. OK ya da
+  // bilinmiyorsa (eski API) bant çizilmez.
+  const okumaDurumu = urunOkumaDurumu(urun)
+  const okumaCumlesi =
+    okumaDurumu && okumaDurumu !== 'OK'
+      ? okumaAciklamasi(okumaDurumu, urun.okuma_hata_serisi ?? 0)
+      : null
+  const okumaTon = okumaTonu(okumaDurumu)
 
   return (
     <div className="space-y-5">
@@ -41,9 +74,49 @@ export default function IzlemeDetay() {
         <ArrowLeft size={15} /> Panele dön
       </Link>
 
+      {okumaDurumu && okumaDurumu !== 'OK' && (
+        <div
+          role="status"
+          data-testid="okuma-bandi"
+          className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border
+                      px-3 py-2 text-sm ${TON_BANT[okumaTon]}`}
+        >
+          <p className="flex min-w-0 items-start gap-1.5">
+            {okumaTon === 'bekliyor' ? (
+              <Loader2 size={16} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{okumaCumlesi ?? okumaKisaEtiket(okumaDurumu)}</span>
+          </p>
+          {baskaKaynakOnerilirMi(okumaDurumu) && (
+            <button
+              onClick={baskaMagazadaAra}
+              disabled={oneriler.isFetching}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border
+                         border-current px-2 py-1 text-xs font-medium
+                         hover:bg-white/50 disabled:opacity-50 dark:hover:bg-black/20"
+            >
+              <Search size={13} />
+              {oneriler.isFetching ? 'Aranıyor…' : 'Başka mağazada ara'}
+            </button>
+          )}
+        </div>
+      )}
+
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold">{urun.ad}</h1>
+          <h1 className="text-xl font-semibold">
+            {urun.ad}
+            {urun.ad_gecici && (
+              <span
+                title="Ürün adı henüz linkten tahmin edildi; ilk okumada mağazadaki gerçek adla değişecek."
+                className="ml-2 align-middle text-xs font-normal text-slate-400"
+              >
+                (geçici ad)
+              </span>
+            )}
+          </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             {urun.guncel_satici ?? 'bilinmiyor'} ·{' '}
             {goreliZaman(urun.son_kontrol)}
@@ -219,7 +292,7 @@ export default function IzlemeDetay() {
         </p>
       )}
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4
+      <section id="kaynaklar" className="scroll-mt-4 rounded-lg border border-slate-200 bg-white p-4
                           dark:border-slate-800 dark:bg-slate-900">
         <h2 className="mb-3 text-sm font-medium">
           Kaynaklar ({urun.kaynaklar.length})

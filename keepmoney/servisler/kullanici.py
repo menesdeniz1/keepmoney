@@ -66,19 +66,39 @@ def giris(db: Session, eposta: str, parola: str) -> str:
     return jwt_uret(k.id, k.oturum_surumu or 0)
 
 
-def telegram_baglantisi(db: Session, kullanici: User, bot_adi: str) -> tuple[str, int]:
-    """Tek kullanımlık deep-link üretir: (baglanti, gecerlilik_dk).
+# Yeniden kullanım eşiği: kalan ömrü bundan kısa token'ı tekrar vermek,
+# kullanıcının kodu kopyalayıp Telegram'a geçerken süresinin dolmasına yol
+# açar. 60 sn, elle yapıştırma için yeterli pay.
+BAGLAMA_YENIDEN_KULLANIM_SN = 60
 
-    Kullanıcı hiçbir şey kopyalamaz; linke tıklar, bot `/start <token>` alır
-    ve chat_id'yi sunucu tarafında doğrulayıp yazar (bkz. MIMARI K7).
+
+def telegram_baglantisi(db: Session, kullanici: User,
+                        bot_adi: str) -> tuple[str, int, str, int]:
+    """Tek kullanımlık deep-link döner: (baglanti, gecerlilik_dk, kod, kalan_sn).
+
+    Kullanıcı linke tıklar ya da kodu bota yapıştırır; bot token'ı doğrulayıp
+    chat_id'yi sunucu tarafında yazar (bkz. MIMARI K7).
+
+    Süresi dolmamış ve kalan ömrü >= BAGLAMA_YENIDEN_KULLANIM_SN olan token
+    varsa AYNISI döner: Ayarlar sayfası yeniden açıldığında (ya da iki sekmede)
+    her istek yeni token üretseydi, kullanıcının elindeki/QR'daki kod sessizce
+    geçersiz kalırdı. Token yine tek kullanımlık; doğrulanınca silinir.
+    `kalan_sn` sunucuda hesaplanır — istemci saat kaymasından etkilenmez.
     """
     a = ayarlar()
-    token = baglama_tokeni()
-    kullanici.telegram_token = token
-    kullanici.telegram_token_biter = utc_simdi() + timedelta(
-        minutes=a.telegram_baglama_omru_dk)
-    db.commit()
-    return f"https://t.me/{bot_adi}?start={token}", a.telegram_baglama_omru_dk
+    simdi = utc_simdi()
+    token = kullanici.telegram_token
+    biter = kullanici.telegram_token_biter
+    if (not token or biter is None
+            or (biter - simdi).total_seconds() < BAGLAMA_YENIDEN_KULLANIM_SN):
+        token = baglama_tokeni()
+        biter = simdi + timedelta(minutes=a.telegram_baglama_omru_dk)
+        kullanici.telegram_token = token
+        kullanici.telegram_token_biter = biter
+        db.commit()
+    kalan_sn = int((biter - simdi).total_seconds())
+    return (f"https://t.me/{bot_adi}?start={token}",
+            a.telegram_baglama_omru_dk, token, kalan_sn)
 
 
 def telegram_dogrula(db: Session, token: str, chat_id: str) -> User | None:

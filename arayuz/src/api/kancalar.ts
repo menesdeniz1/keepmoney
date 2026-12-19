@@ -27,6 +27,7 @@ import type {
   SetGuncelleGirdi,
   UyariTuru,
 } from './tipler'
+import { tekYoklamaAraligi, yoklamaAraligi } from '../yardimcilar/okumaYoklama'
 
 /** Sorgu anahtarları tek yerde — yazım hatası kaynaklı "neden tazelenmiyor"
  *  hatalarının en yaygın sebebi dağınık anahtar dizileridir. */
@@ -56,8 +57,19 @@ export function useBen(): UseQueryResult<Kullanici> {
   })
 }
 
+/**
+ * Liste, bir ürün "ilk fiyat okunuyor / doğrulanıyor" hâlindeyken ~12 sn'de
+ * bir kendini tazeler, hiçbiri yoksa yoklamaz. Fonksiyon biçimi: TanStack
+ * Query her veri gelişinde yeniden sorar — son ürün okununca yoklama
+ * KENDİLİĞİNDEN durur. Karar saf yardımcıda (okumaYoklama.ts, testli).
+ * Sekme arka plandayken yoklanmaz (`refetchIntervalInBackground` varsayılanı).
+ */
 export function useIzlemeler(): UseQueryResult<Izleme[]> {
-  return useQuery({ queryKey: anahtar.izlemeler, queryFn: api.izlemeler })
+  return useQuery({
+    queryKey: anahtar.izlemeler,
+    queryFn: api.izlemeler,
+    refetchInterval: (sorgu) => yoklamaAraligi(sorgu.state.data),
+  })
 }
 
 /**
@@ -105,6 +117,8 @@ export function useIzleme(id: number): UseQueryResult<IzlemeDetay> {
     queryKey: anahtar.izleme(id),
     queryFn: () => api.izleme(id),
     enabled: Number.isFinite(id),
+    // Liste ile aynı kural, tek ürün için (bkz. useIzlemeler).
+    refetchInterval: (sorgu) => tekYoklamaAraligi(sorgu.state.data),
   })
 }
 

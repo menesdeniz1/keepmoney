@@ -1341,8 +1341,12 @@ def test_izleme_listesi_n_arti_bir_sorgu_yapmaz(istemci, db):
 
     assert len(y.json()) == 12
     secmeler = [s for s in sorgular if s.lstrip().upper().startswith("SELECT")]
-    # kullanıcı + izlemeler + ürünler = 3; N+1 olsaydı 14+ olurdu
-    assert len(secmeler) <= 4, f"{len(secmeler)} SELECT: {secmeler}"
+    # kullanıcı + izlemeler + ürünler + setler + KAYNAKLAR = 5; N+1 olsaydı
+    # 14+ olurdu. Kaynak sorgusu bilinçli eklendi: kart okuma durumunu
+    # (`okuma_durumu`) gösteriyor ve o kaynaklardan türetiliyor — ürün
+    # sayısından bağımsız, sabit TEK ek sorgu.
+    assert len(secmeler) <= 5, f"{len(secmeler)} SELECT: {secmeler}"
+    assert all("okuma_durumu" in w["urun"] for w in y.json())
 
 
 # ─────────────────── kıvılcım ucu (BACKLOG A5) ───────────────────
@@ -1605,9 +1609,11 @@ def test_firsatlar_ek_sorgu_acmaz(istemci, db):
 
     assert len(y.json()) == 10
     secmeler = [s for s in sorgular if s.lstrip().upper().startswith("SELECT")]
-    # kullanıcı + izlemeler+ürün JOIN'i + setler = 3; ürün sayısıyla artan
-    # bir sorgu olsaydı (N+1) 13+ olurdu.
-    assert len(secmeler) <= 4, f"{len(secmeler)} SELECT: {secmeler}"
+    # kullanıcı + izlemeler+ürün JOIN'i + setler + kaynaklar = 4; ürün
+    # sayısıyla artan bir sorgu olsaydı (N+1) 13+ olurdu. Kaynak sorgusu
+    # kartın `okuma_durumu` alanı için (ürün sayısından bağımsız, TEK sorgu).
+    assert len(secmeler) <= 5, f"{len(secmeler)} SELECT: {secmeler}"
+    assert sum("FROM sources" in s for s in secmeler) == 1, secmeler
 
 
 # ─────────────────── izleyen sayacı ───────────────────
@@ -2690,3 +2696,131 @@ def test_bos_uyelik_listesi_reddedilir(istemci):
     y = istemci.post(f"/api/setler/{s['id']}/uyeler", headers=b,
                      json={"izleme_idler": []})
     assert y.status_code == 422
+
+
+# ─────────────── Okuma durumu (kaynak + ürün özeti) ───────────────
+#
+# Kural servisler/urun.py::kaynak_okuma_durumu / urun_okuma_durumu'da.
+# "BEKLEMEDE" iki ayrı şeydi: hiç okunmadı (son_kontrol NULL) ve fiyat
+# okundu, ikinci okuma bekleniyor (worker'ın "beklemede" dalı). Arayüz
+# ikisini ayıramıyordu.
+
+def _okuma_durumlari(istemci, b, izleme_id):
+    liste = {w["id"]: w for w in istemci.get("/api/izlemeler", headers=b).json()}
+    detay = istemci.get(f"/api/izlemeler/{izleme_id}", headers=b).json()
+    return liste[izleme_id]["urun"], detay["urun"]
+
+
+def test_okuma_durumu_hic_okunmamis_kaynak_ILK_OKUMA(istemci, db):
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+    ozet, detay = _okuma_durumlari(istemci, b, i)
+    for u in (ozet, detay):
+        assert u["okuma_durumu"] == "ILK_OKUMA"
+        assert u["okuma_hata_serisi"] == 0
+        assert u["ad_gecici"] is True          # ad henüz URL'den türetildi
+    (k,) = detay["kaynaklar"]
+    assert k["durum"] == "BEKLEMEDE"           # ham durum geriye uyumlu kalıyor
+    assert k["okuma_durumu"] == "ILK_OKUMA"
+    assert k["hata_serisi"] == 0
+
+
+def test_okuma_durumu_ikinci_okuma_bekleyen_DOGRULANIYOR(istemci, db):
+    """worker.py: koruma katmanı "beklemede" dediğinde durum BEKLEMEDE olur
+    ama `son_kontrol` ve `bekleyen_fiyat` dolar."""
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+    k = db.query(Source).one()
+    k.son_kontrol = utc_simdi()
+    k.bekleyen_fiyat = 999.0
+    urun = db.query(Product).one()
+    urun.ad_gecici = False
+    db.commit()
+
+    ozet, detay = _okuma_durumlari(istemci, b, i)
+    for u in (ozet, detay):
+        assert u["okuma_durumu"] == "DOGRULANIYOR"
+        assert u["ad_gecici"] is False
+    assert detay["kaynaklar"][0]["okuma_durumu"] == "DOGRULANIYOR"
+
+
+def test_okuma_durumu_engelli_hata_serisini_tasir(istemci, db):
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+    k = db.query(Source).one()
+    k.durum, k.hata_serisi, k.son_kontrol = "ENGELLI", 3, utc_simdi()
+    db.commit()
+
+    ozet, detay = _okuma_durumlari(istemci, b, i)
+    for u in (ozet, detay):
+        assert u["okuma_durumu"] == "ENGELLI"
+        assert u["okuma_hata_serisi"] == 3
+    assert detay["kaynaklar"][0]["okuma_durumu"] == "ENGELLI"
+    assert detay["kaynaklar"][0]["hata_serisi"] == 3
+
+
+def test_okuma_durumu_OK_kaynak_bozugu_ezer(istemci, db):
+    """Bir kaynak OK ise fiyat güncel: kart alarm göstermemeli. Bozuk kaynak
+    detayda kaynak satırında görünmeye devam eder."""
+    from keepmoney.zaman import utc_simdi
+
+    b = kayit_ol(istemci)
+    i = istemci.post("/api/izlemeler", headers=b,
+                     json={"url": "https://magaza.com/a"}).json()["id"]
+    urun = db.query(Product).one()
+    a = db.query(Source).one()
+    a.durum, a.son_kontrol, a.son_fiyat = "OK", utc_simdi(), 1000
+    db.add(Source(product_id=urun.id, url="https://baska.com/a", host="baska.com",
+                  durum="ENGELLI", hata_serisi=4, son_kontrol=utc_simdi()))
+    db.commit()
+
+    ozet, detay = _okuma_durumlari(istemci, b, i)
+    for u in (ozet, detay):
+        assert u["okuma_durumu"] == "OK"
+        assert u["okuma_hata_serisi"] == 0
+    assert sorted(k["okuma_durumu"] for k in detay["kaynaklar"]) == ["ENGELLI", "OK"]
+
+
+@pytest.mark.parametrize("kaynaklar, beklenen", [
+    ([], (None, 0)),
+    ([("BEKLEMEDE", True, 2), ("ENGELLI", True, 5)], ("DOGRULANIYOR", 2)),
+    ([("STOKTA_YOK", True, 0), ("HATA", True, 7)], ("STOKTA_YOK", 0)),
+    ([("HATA", True, 2), ("BEKLEMEDE", False, 0)], ("HATA", 2)),
+    ([("HATA", True, 2), ("HATA", True, 6), ("OLU", True, 1)], ("OLU", 1)),
+    ([("HATA", True, 2), ("HATA", True, 6)], ("HATA", 6)),
+    ([("YENI_BIR_DURUM", True, 1), ("BEKLEMEDE", False, 0)], ("ILK_OKUMA", 0)),
+    ([("YENI_BIR_DURUM", True, 1)], ("YENI_BIR_DURUM", 1)),
+    ([("OK", True, 0), ("HATA", True, 9)], ("OK", 0)),
+])
+def test_urun_okuma_durumu_onceligi(kaynaklar, beklenen):
+    """Öncelik: OK > DOGRULANIYOR > STOKTA_YOK > ENGELLI > OLU > HATA >
+    ILK_OKUMA > bilinmeyen. Seri, SEÇİLEN durumdaki kaynakların en büyüğü."""
+    from types import SimpleNamespace
+
+    from keepmoney.servisler.urun import urun_okuma_durumu
+    from keepmoney.zaman import utc_simdi
+
+    urun = SimpleNamespace(sources=[
+        SimpleNamespace(durum=d, son_kontrol=utc_simdi() if okundu else None,
+                        hata_serisi=seri)
+        for d, okundu, seri in kaynaklar])
+    assert urun_okuma_durumu(urun) == beklenen
+
+
+def test_ad_gecici_null_olsa_da_sema_patlamaz(istemci, db):
+    """Sütun nullable; NULL eski satır listeyi 500'e düşürmemeli."""
+    b = kayit_ol(istemci)
+    istemci.post("/api/izlemeler", headers=b, json={"url": "https://magaza.com/a"})
+    urun = db.query(Product).one()
+    urun.ad_gecici = None
+    db.commit()
+    y = istemci.get("/api/izlemeler", headers=b)
+    assert y.status_code == 200
+    assert y.json()[0]["urun"]["ad_gecici"] is False

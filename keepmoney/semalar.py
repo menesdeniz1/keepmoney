@@ -8,23 +8,62 @@ verilmeli. İkisini tek sınıfa bindirmek, zamanla ya API'yi ya şemayı rehin 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, HttpUrl
+from pydantic import (
+    AfterValidator,
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    HttpUrl,
+    field_validator,
+)
+
+from .guvenlik import MAKS_PAROLA_BAYT
 
 # ─────────────────────────── Kimlik ───────────────────────────
 
 
+def _parola_bayt_siniri(parola: str) -> str:
+    # bcrypt'in sınırı BAYT; `max_length` ise KARAKTER sayar. Türkçe harfler
+    # (ğ, ş, ı, ö, ü, ç) UTF-8'de 2 bayt olduğundan 40 tane "ğ" karakter
+    # sınırından geçip hash aşamasında patlıyor ve kullanıcı 500 alıyordu.
+    # Sınır burada, girdinin doğrulandığı yerde ölçülürse cevap 422 olur.
+    if len(parola.encode("utf-8")) > MAKS_PAROLA_BAYT:
+        raise ValueError(
+            f"Parola en fazla {MAKS_PAROLA_BAYT} bayt olabilir. Türkçe harfler "
+            f"(ğ, ü, ş, ı, ö, ç) ikişer bayt sayılır; daha kısa bir parola seç.")
+    return parola
+
+
+# YENİ parola belirleyen uçlar (kayıt, sıfırlama) için. `max_length` bayt
+# sınırının zaten ima ettiği karakter üst sınırıdır; OpenAPI'de görünsün ve
+# aşırı uzun girdi UTF-8'e çevrilmeden elensin diye duruyor.
+YeniParola = Annotated[
+    str,
+    Field(min_length=8, max_length=MAKS_PAROLA_BAYT),
+    AfterValidator(_parola_bayt_siniri),
+]
+
+
 class KayitIstegi(BaseModel):
     eposta: EmailStr
-    # Üst sınır bcrypt'in 72 baytlık sessiz kesme davranışı yüzünden;
-    # alt sınır asgari makullük.
-    parola: str = Field(min_length=8, max_length=72)
+    # Üst sınır bcrypt'in 72 baytlık sessiz kesme davranışı yüzünden (BAYT,
+    # karakter değil — bkz. `YeniParola`); alt sınır asgari makullük.
+    parola: YeniParola
 
 
 class GirisIstegi(BaseModel):
     eposta: EmailStr
-    parola: str = Field(max_length=72)
+    # Bilinçli olarak BAYT sınırı YOK. 72 baytı aşan parola hiçbir zaman
+    # kaydedilemediği için `parola_dogrula` onu zaten reddeder ve cevap
+    # olağan 401 olur: başarısız deneme sayacına işlenir, "parola hatalı"
+    # dışında bir şey söylemez. Burada 422 dönmek giriş ucunun
+    # davranışını parolanın biçimine göre ayrıştırırdı ve hiçbir meşru
+    # kullanıcıya fayda sağlamazdı. Karakter sınırı yalnızca kaba boyut freni.
+    parola: str = Field(max_length=MAKS_PAROLA_BAYT)
 
 
 class TokenYaniti(BaseModel):
@@ -48,7 +87,7 @@ class ParolaSifirlamaIstegi(BaseModel):
 
 class ParolaSifirlamaUygulaIstegi(BaseModel):
     token: str = Field(min_length=16, max_length=200)
-    parola: str = Field(min_length=8, max_length=72)
+    parola: YeniParola
 
 
 class TokenIstegi(BaseModel):
@@ -61,14 +100,21 @@ class HesapSilmeIstegi(BaseModel):
 
     Oturumu çalınmış birinin hesabı silmesini zorlaştırır ve kullanıcının
     niyetini teyit eder.
+
+    Girişteki gibi BAYT sınırı yok: mevcut parola DOĞRULANIYOR, yeni parola
+    belirlenmiyor. Fazla uzun parola `parola_dogrula`'da reddedilir (403).
     """
-    parola: str = Field(max_length=72)
+    parola: str = Field(max_length=MAKS_PAROLA_BAYT)
 
 
 class TelegramBaglamaYaniti(BaseModel):
     """Kullanıcıya verilen deep-link. Chat ID elle girilmez."""
     baglanti: str
-    gecerlilik_dk: int
+    gecerlilik_dk: int              # toplam ömür
+    # Deep-link payload'ının kendisi: link açılmazsa kullanıcı bunu bota
+    # yapıştırır (`/start` yazması gerekmez, bkz. bot/uygulama.py).
+    kod: str = ""
+    kalan_sn: int = 0               # sunucuda hesaplanır, istemci saatinden bağımsız
 
 
 # ─────────────────────────── Ürün ───────────────────────────
@@ -83,6 +129,11 @@ class KaynakYaniti(BaseModel):
     satici: str | None = None
     son_fiyat: float | None = None
     durum: str
+    # Kullanıcıya gösterilecek okuma durumu: `durum`un "BEKLEMEDE"si
+    # ILK_OKUMA / DOGRULANIYOR diye ayrılmış hâli. Kural:
+    # servisler/urun.py::kaynak_okuma_durumu.
+    okuma_durumu: str
+    hata_serisi: int = 0            # ardışık HATA okuması (ENGELLI/OLU artırmaz)
     son_kontrol: datetime | None = None
     # Mağazaya gidiş linki. Ortaklık etiketi SAKLANAN url'ye değil buraya
     # eklenir (bkz. affiliate.py). `ortaklik` bayrağı arayüzde açıkça
@@ -163,6 +214,19 @@ class UrunOzet(BaseModel):
     medyan90: float | None = None
     yuzdelik: int | None = None
     gecmis_gun: int | None = None
+    # Ad henüz URL'den türetilmiş geçici ad (ilk başarılı taramada düşer).
+    ad_gecici: bool = False
+    # Ürün özeti okuma durumu — kural servisler/urun.py::urun_okuma_durumu.
+    # Liste ucunda kaynaklar bunun için `selectinload` ile TEK ek sorguda
+    # yüklenir (bkz. servisler/izleme.py::izlemeler).
+    okuma_durumu: str | None = None
+    okuma_hata_serisi: int = 0
+
+    @field_validator("ad_gecici", mode="before")
+    @classmethod
+    def _ad_gecici_bos(cls, v):
+        # Sütun nullable; eski satırlarda NULL doğrulamayı patlatmasın.
+        return bool(v)
 
 
 class KaynakSerisi(BaseModel):

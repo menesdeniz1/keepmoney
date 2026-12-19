@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from ... import semalar
 from ...ayarlar import ayarlar
 from ...eposta import postaci
-from ...guvenlik import jwt_uret
+from ...guvenlik import ParolaCokUzun, jwt_uret
 from ...servisler import kullanici as svc
 from ...zaman import tr_bugun
 from ..deps import DB, Kullanici, oturum_cerezi_sil, oturum_cerezi_yaz
@@ -27,6 +27,13 @@ from ..koruma import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["kimlik"])
+
+
+def _parola_cok_uzun(e: ParolaCokUzun) -> HTTPException:
+    """Savunma katmanı. Bayt sınırını normalde şema (`semalar.YeniParola`)
+    yakalar; şema gevşetilir ya da servis başka yoldan beslenirse hata yine
+    de 500 değil, kullanıcının düzeltebileceği bir 422 olarak dönsün."""
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
 
 def _yanit(k) -> dict:
@@ -49,6 +56,8 @@ def kayit(istek: semalar.KayitIstegi, http: Request, arka: BackgroundTasks,
         k = svc.kayit(db, istek.eposta, istek.parola)
     except svc.KimlikHatasi as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    except ParolaCokUzun as e:
+        raise _parola_cok_uzun(e) from e
 
     # Doğrulama bağlantısı ARKA PLANDA gider: SMTP yavaşsa kullanıcı kayıt
     # ekranında beklemesin. E-posta ulaşmazsa yeniden istenebilir.
@@ -94,7 +103,8 @@ def ben(k: Kullanici):
 
 @router.post("/telegram/baglanti", response_model=semalar.TelegramBaglamaYaniti)
 def telegram_baglanti(k: Kullanici, db: DB):
-    """Tek kullanımlık deep-link üretir. Kullanıcı chat ID kopyalamaz."""
+    """Tek kullanımlık deep-link (ve aynı kod) döner; geçerli token varsa
+    yeniden kullanılır. Kullanıcı chat ID kopyalamaz."""
     a = ayarlar()
     if not a.telegram_bot_token:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -102,8 +112,10 @@ def telegram_baglanti(k: Kullanici, db: DB):
     # Bot ADI token'dan türetilemez (token sayısal ID taşır), ayrı ayarlanır.
     # Sabit yazılıydı: başka adla kayıtlı bir bot kullanıldığında deep-link
     # yanlış hesaba gidiyor ve bağlama sessizce çalışmıyordu.
-    baglanti, omur = svc.telegram_baglantisi(db, k, a.telegram_bot_adi)
-    return {"baglanti": baglanti, "gecerlilik_dk": omur}
+    baglanti, omur, kod, kalan_sn = svc.telegram_baglantisi(
+        db, k, a.telegram_bot_adi)
+    return {"baglanti": baglanti, "gecerlilik_dk": omur,
+            "kod": kod, "kalan_sn": kalan_sn}
 
 
 @router.delete("/telegram", status_code=status.HTTP_204_NO_CONTENT)
@@ -177,6 +189,8 @@ def parola_sifirla(istek: semalar.ParolaSifirlamaUygulaIstegi,
         k = svc.parola_sifirla(db, istek.token, istek.parola)
     except svc.KimlikHatasi as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+    except ParolaCokUzun as e:
+        raise _parola_cok_uzun(e) from e
 
     # Sıfırlamadan sonra doğrudan oturum: kullanıcı yeni parolayı bir daha
     # yazmak zorunda kalmasın.

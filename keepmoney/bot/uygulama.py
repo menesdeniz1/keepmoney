@@ -24,6 +24,7 @@ from aiogram.types import (
 
 from ..ayarlar import ayarlar
 from ..db import SessionLocal
+from ..guvenlik import baglama_kodu_mu
 from ..servisler import izleme as izleme_svc
 from ..servisler import kullanici as kullanici_svc
 from ..servisler import urun as urun_svc
@@ -31,6 +32,10 @@ from . import kartlar
 
 log = logging.getLogger("keepmoney.bot")
 dp = Dispatcher()
+
+# Bütün komut cevapları HTML (bkz. kartlar.py baş yorumu). Tek sabit: bir
+# handler'ın yanlışlıkla Markdown'a dönmesi, kaçırılmış metni bozardı.
+HTML = "HTML"
 
 
 def _klavye(satirlar: list[list[dict]]) -> InlineKeyboardMarkup:
@@ -55,13 +60,21 @@ async def baslat_deep_link(mesaj: Message, command: CommandObject) -> None:
     Kullanıcı chat ID kopyalamaz (bkz. MIMARI K7): siteden aldığı tek
     kullanımlık token'ı bot doğrular ve chat_id'yi sunucu tarafında yazar.
     """
-    token = (command.args or "").strip()
+    await _bagla(mesaj, (command.args or "").strip())
+
+
+async def _bagla(mesaj: Message, kod: str) -> None:
+    """Kodu harcayıp sohbeti hesaba bağlar; sonucu kullanıcıya söyler.
+
+    `/start KOD` ve bağlı olmayan sohbette tek başına yapıştırılan KOD aynı
+    yoldan geçer — iki ayrı bağlama yolu iki farklı davranış demek olurdu.
+    """
     with SessionLocal() as db:
-        k = kullanici_svc.telegram_dogrula(db, token, str(mesaj.chat.id))
+        k = kullanici_svc.telegram_dogrula(db, kod, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.baglama_basarisiz(), parse_mode="Markdown")
+            await mesaj.answer(kartlar.baglama_basarisiz(), parse_mode=HTML)
             return
-        await mesaj.answer(kartlar.baglama_basarili(k.email), parse_mode="Markdown")
+        await mesaj.answer(kartlar.baglama_basarili(k.email), parse_mode=HTML)
 
 
 @dp.message(CommandStart())
@@ -69,12 +82,12 @@ async def baslat(mesaj: Message) -> None:
     k = await _kullanici(mesaj.chat.id)
     await mesaj.answer(
         kartlar.karsilama(k is not None, k.email if k else None),
-        parse_mode="Markdown")
+        parse_mode=HTML)
 
 
 @dp.message(Command("yardim"))
 async def yardim(mesaj: Message) -> None:
-    await mesaj.answer(kartlar.YARDIM, parse_mode="Markdown")
+    await mesaj.answer(kartlar.YARDIM, parse_mode=HTML)
 
 
 @dp.message(Command("liste"))
@@ -82,10 +95,10 @@ async def liste(mesaj: Message) -> None:
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
+            await mesaj.answer(kartlar.karsilama(False), parse_mode=HTML)
             return
         izlemeler = izleme_svc.izlemeler(db, k)
-        await mesaj.answer(kartlar.liste_metni(izlemeler), parse_mode="Markdown")
+        await mesaj.answer(kartlar.liste_metni(izlemeler), parse_mode=HTML)
 
 
 @dp.message(Command("durum"))
@@ -93,11 +106,11 @@ async def durum(mesaj: Message) -> None:
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
+            await mesaj.answer(kartlar.karsilama(False), parse_mode=HTML)
             return
         await mesaj.answer(
             kartlar.durum_metni(izleme_svc.izlemeler(db, k)),
-            parse_mode="Markdown")
+            parse_mode=HTML)
 
 
 @dp.callback_query(F.data.startswith("hd:"))
@@ -227,7 +240,7 @@ async def hedef_elle(cb: CallbackQuery) -> None:
     izleme_id = int(parcalar[0])
     await cb.message.answer(
         kartlar.hedef_iste_metni(izleme_id),
-        parse_mode="Markdown",
+        parse_mode=HTML,
         reply_markup=ForceReply(input_field_placeholder="örn. 45000"))
     await cb.answer()
 
@@ -244,14 +257,14 @@ async def hedef_yaniti(mesaj: Message) -> None:
 
     hedef = kartlar.sayi_coz(mesaj.text or "")
     if hedef is None:
-        await mesaj.answer("Anlamadım. Sadece sayı yaz: `45000`",
-                           parse_mode="Markdown")
+        await mesaj.answer("Anlamadım. Sadece sayı yaz: <code>45000</code>",
+                           parse_mode=HTML)
         return
 
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
+            await mesaj.answer(kartlar.karsilama(False), parse_mode=HTML)
             return
         try:
             izleme_svc.guncelle(db, k, izleme_id, hedef_fiyat=hedef)
@@ -260,7 +273,7 @@ async def hedef_yaniti(mesaj: Message) -> None:
             await mesaj.answer("Bu ürün listende yok.")
             return
         await mesaj.answer(kartlar.hedef_kondu_metni(w, hedef),
-                           parse_mode="Markdown",
+                           parse_mode=HTML,
                            reply_markup=_klavye(
                                kartlar.urun_klavyesi(w.id, w.aktif)))
 
@@ -310,7 +323,7 @@ async def link_ekle(mesaj: Message) -> None:
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
+            await mesaj.answer(kartlar.karsilama(False), parse_mode=HTML)
             return
 
         url, hedef = kartlar.link_ve_hedef(mesaj.text or "")
@@ -325,20 +338,40 @@ async def link_ekle(mesaj: Message) -> None:
             await mesaj.answer(f"⚠️ {e}")
             return
 
-        await mesaj.answer(kartlar.eklendi_metni(w, hedef), parse_mode="Markdown",
+        await mesaj.answer(kartlar.eklendi_metni(w, hedef), parse_mode=HTML,
                            reply_markup=_klavye(
                                kartlar.urun_klavyesi(w.id, w.aktif)))
 
 
 @dp.message(F.text)
 async def serbest_metin(mesaj: Message) -> None:
-    """Komut olmayan mesaj: ürün adıyla arama."""
+    """Komut olmayan mesaj: ürün adıyla arama.
+
+    Bağlı OLMAYAN sohbette tek başına bağlama koduna benzeyen metin (siteden
+    kopyalanan kod; desen `guvenlik.BAGLAMA_TOKENI_DESENI`) bağlama denemesi
+    sayılır: masaüstü Telegram'da ya da başka cihazda deep-link açılmıyor ve
+    kullanıcının `/start KOD` yazacağını bilmesi beklenemez. Bağlı sohbette
+    bu kontrol YOK — orada serbest metin her zaman arama (yeniden bağlamak
+    isteyen `/start KOD` kullanır). Link içeren mesajlar buraya hiç gelmez
+    (`link_ekle` önce kayıtlı), dolayısıyla sıralama değişmedi.
+    """
     with SessionLocal() as db:
         k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         if k is None:
-            await mesaj.answer(kartlar.karsilama(False), parse_mode="Markdown")
-            return
+            metin = mesaj.text or ""
+            if not baglama_kodu_mu(metin):
+                await mesaj.answer(kartlar.karsilama(False), parse_mode=HTML)
+                return
+        else:
+            metin = None
+    # Bağlama kendi oturumunu açar; okuma oturumu kapandıktan SONRA
+    # çağrılıyor ki SQLite'ta iki bağlantı aynı anda kilit beklemesin.
+    if metin is not None:
+        await _bagla(mesaj, metin.strip())
+        return
 
+    with SessionLocal() as db:
+        k = kullanici_svc.chat_id_ile(db, str(mesaj.chat.id))
         sorgu = (mesaj.text or "").casefold().strip()
         bulunan = [
             w for w in izleme_svc.izlemeler(db, k)
@@ -354,19 +387,25 @@ async def serbest_metin(mesaj: Message) -> None:
         metin = kartlar.urun_karti(
             w, None, baglam["yorum"] if baglam else "Henüz yeterli geçmiş yok.")
         await mesaj.answer(
-            metin, parse_mode="Markdown",
+            metin, parse_mode=HTML,
             reply_markup=_klavye(kartlar.urun_klavyesi(w.id, w.aktif)))
 
 
 class AiogramPostaci:
-    """`gonderici.Postaci` uygulaması — gerçek Telegram gönderimi."""
+    """`gonderici.Postaci` uygulaması — gerçek Telegram gönderimi.
+
+    YALNIZCA uyarı yolunda kullanılır (`zamanlayici` → `bekleyenleri_gonder`)
+    ve metni `kartlar.uyari_mesaji` üretir; o da HTML üretir. Bu yüzden
+    `parse_mode` burada HTML — botun komut cevapları da artık HTML, ama bu
+    sınıftan geçmezler.
+    """
 
     def __init__(self, bot: Bot):
         self.bot = bot
 
     async def gonder(self, chat_id: str, metin: str) -> bool:
         try:
-            await self.bot.send_message(chat_id, metin, parse_mode="Markdown")
+            await self.bot.send_message(chat_id, metin, parse_mode="HTML")
             return True
         except Exception as e:
             log.warning("Telegram gönderimi başarısız (chat=%s): %s", chat_id, e)

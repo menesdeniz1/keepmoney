@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, CheckCircle2, Plus, X } from 'lucide-react'
 
 import {
   useIzlemeEkle,
@@ -15,7 +16,9 @@ import IzlemeKarti from '../bilesenler/IzlemeKarti'
 import IzlemeTablosu from '../bilesenler/IzlemeTablosu'
 import ListeKontrol from '../bilesenler/ListeKontrol'
 import UstKutucuklar from '../bilesenler/UstKutucuklar'
+import { trFiyatCoz } from '../yardimcilar/bicim'
 import { useGenisEkran } from '../yardimcilar/genisEkran'
+import { bayatIzlemeler } from '../yardimcilar/okumaYoklama'
 import { efektifGorunum, gorunumBaslangici, GORUNUM_ANAHTARI, type GorunumTercihi } from '../yardimcilar/gorunum'
 import {
   baslangicSiralamasi,
@@ -47,6 +50,9 @@ export default function Panel() {
   const ekle = useIzlemeEkle()
   const [url, setUrl] = useState('')
   const [hedef, setHedef] = useState('')
+  // Az önce eklenen izleme: başarı notu + kartın vurgusu. Kullanıcı
+  // "eklendi mi, nerede, fiyat neden yok?" sorularını bu notla cevaplar.
+  const [yeniEklenen, setYeniEklenen] = useState<{ id: number } | null>(null)
   const [siralama, setSiralama] = useState<SiralamaSecenegi>(baslangicSiralamasi)
   const [suzgec, setSuzgec] = useState<SuzgecDurumu>(SUZGEC_BOS)
   const [gorunum, setGorunum] = useState<GorunumTercihi>(gorunumBaslangici)
@@ -99,22 +105,31 @@ export default function Panel() {
     }
   }
 
+  // tr-TR: "45.000" kırk beş bin (bkz. bicim.ts::trFiyatCoz). Boş = hedef yok.
+  const hedefSayi = trFiyatCoz(hedef)
+  const hedefHatali = hedef.trim() !== '' && hedefSayi == null
+
   function gonder(e: React.FormEvent) {
     e.preventDefault()
-    if (!url.trim()) return
+    if (!url.trim() || hedefHatali) return
+    setYeniEklenen(null)
     ekle.mutate(
       {
         url: url.trim(),
-        hedef_fiyat: hedef ? Number(hedef) : null,
+        hedef_fiyat: hedefSayi,
       },
       {
-        onSuccess: () => {
+        onSuccess: (izleme) => {
           setUrl('')
           setHedef('')
+          setYeniEklenen({ id: izleme.id })
         },
       },
     )
   }
+
+  // 24 saattir okunmayan ürünler (hiç okunmamışlar "ilk okuma"dır, sayılmaz).
+  const bayatlar = bayatIzlemeler(izlemeler)
 
   // BACKLOG A7: kartların her biri kendi "geçmiş biriktiriliyor" rozetini
   // gösteriyor (SinyalRozeti) ama 20 karttan 15'i sinyalsizse bunu tek tek
@@ -187,18 +202,33 @@ export default function Panel() {
           className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm
                      dark:border-slate-700 dark:bg-slate-950"
         />
-        <input
-          type="number"
-          min="1"
-          value={hedef}
-          onChange={(e) => setHedef(e.target.value)}
-          placeholder="Hedef ₺ (isteğe bağlı)"
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm
-                     sm:w-48 dark:border-slate-700 dark:bg-slate-950"
-        />
+        {/* `type="text"` + `inputMode="decimal"`: number kutusu "45.000"ı
+            45 okuyordu, "45.000,50"yi sessizce boşaltıyordu. */}
+        <div className="w-full sm:w-48">
+          <input
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-label="Hedef fiyat (isteğe bağlı)"
+            value={hedef}
+            onChange={(e) => setHedef(e.target.value)}
+            placeholder="Hedef ₺ (isteğe bağlı)"
+            aria-invalid={hedefHatali || undefined}
+            className={`w-full rounded-md border px-3 py-2 text-sm dark:bg-slate-950 ${
+              hedefHatali
+                ? 'border-red-400 dark:border-red-700'
+                : 'border-slate-300 dark:border-slate-700'
+            }`}
+          />
+          {hedefHatali && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              Fiyatı anlayamadım — örn. 45.000 ya da 45.000,50
+            </p>
+          )}
+        </div>
         <button
           type="submit"
-          disabled={ekle.isPending}
+          disabled={ekle.isPending || hedefHatali}
           className="inline-flex items-center justify-center gap-1.5 rounded-md
                      bg-slate-900 px-4 py-2 text-sm font-medium text-white
                      disabled:opacity-50 dark:bg-white dark:text-slate-900"
@@ -213,6 +243,54 @@ export default function Panel() {
                       dark:bg-red-950/50 dark:text-red-300">
           {ekle.error.message}
         </p>
+      )}
+
+      {yeniEklenen && !ekle.isError && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-2 rounded-md bg-green-50 px-3 py-2
+                     text-sm text-green-800 dark:bg-green-950/50 dark:text-green-300"
+        >
+          <p className="flex min-w-0 items-start gap-1.5">
+            <CheckCircle2 size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              Eklendi — ilk fiyat ~1 dk içinde okunacak.{' '}
+              <Link to={`/izleme/${yeniEklenen.id}`} className="font-medium underline">
+                Ürüne git
+              </Link>
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setYeniEklenen(null)}
+            aria-label="Bildirimi kapat"
+            className="shrink-0 opacity-70 hover:opacity-100"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* Madde 7 — fiyat 24 saatten eskiyse kullanıcı eski veriyle karar
+          vermesin. Hesap listeden (ek uç yok), bkz. okumaYoklama.ts. */}
+      {bayatlar.length > 0 && (
+        <div
+          role="status"
+          data-testid="bayat-bandi"
+          className="flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50
+                     px-3 py-2 text-sm text-amber-800 dark:border-amber-900
+                     dark:bg-amber-950/40 dark:text-amber-300"
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            {bayatlar.length} ürün 24 saatten uzun süredir okunamadı
+            {bayatlar.length <= 3 && (
+              <> ({bayatlar.map((i) => i.urun.ad).join(', ')})</>
+            )}
+            {' '}— gösterilen fiyatlar eskimiş olabilir. Sebep için ürün
+            sayfasındaki kaynaklara bak.
+          </span>
+        </div>
       )}
 
       {izlemeler && izlemeler.length > 0 && (
@@ -295,11 +373,12 @@ export default function Panel() {
           kivilcimlar={kivilcimlar}
           siralama={siralama}
           onSiralaDegistir={siralamaDegistir}
+          vurguluId={yeniEklenen?.id ?? null}
         />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {siraliIzlemeler.map((i) => (
-            <IzlemeKarti key={i.id} izleme={i} />
+            <IzlemeKarti key={i.id} izleme={i} vurgulu={i.id === yeniEklenen?.id} />
           ))}
         </div>
       )}

@@ -52,6 +52,8 @@ def izleme(db, urun_, hedef=None, aktif=True):
 def test_karsilama_bagli_degilse_yonlendirir():
     metin = kartlar.karsilama(False)
     assert "Ayarlar" in metin
+    assert "kodu kopyala ve buraya yapıştır" in metin
+    assert "/start yazman gerekmez" in metin
     assert "Chat ID kopyalaman gerekmiyor" in metin
 
 
@@ -222,32 +224,216 @@ async def test_tur_basina_limit(db):
         Alert.telegram_gonderildi.is_(False)).count() == 6
 
 
-# ─────────────────── Markdown enjeksiyonu ───────────────────
+# ─────────────────── HTML kaçırma (eski adı: Markdown enjeksiyonu) ───────────
+#
+# Komut cevapları da HTML (bkz. kartlar.py baş yorumu). Dış kaynaklı metin —
+# kazınmış ürün/satıcı adı, kullanıcının e-postası — `<`, `>`, `&` kaçırılmış
+# olmalı; Markdown karakterleri ise HAM kalmalı (HTML kipinde özel değiller,
+# ters eğik çizgi okunurluğu bozar).
 
-def test_urun_adindaki_markdown_kacirilir(db):
+
+def _gecerli_telegram_html(metin: str) -> bool:
+    """Telegram'ın kabul ettiği etiketler dışında etiket ve çıplak `<`/`&`
+    yok mu? Kaba ama yeterli: kaçırılmamış dış metin burada yakalanır."""
+    import re
+
+    govde = re.sub(r"</?(b|i|code)>", "", metin)
+    govde = re.sub(r"&(amp|lt|gt);", "", govde)
+    return "<" not in govde and ">" not in govde and "&" not in govde
+
+
+def test_urun_adindaki_html_kacirilir(db):
     """Ürün adı KAZINMIŞ HTML'den gelir — saldırganın kontrolünde.
     Kaçırılmazsa mağaza sayfası bot mesajına kimlik avı köprüsü sokabilir."""
-    w = izleme(db, urun(db, "[BEDAVA](https://kotu.site) *ürün*", fiyat=100))
+    w = izleme(db, urun(db, '<a href="https://kotu.site">BEDAVA</a> & *ürün*',
+                        fiyat=100))
     metin = kartlar.urun_karti(w, None, "yorum")
-    assert "\\[BEDAVA\\]" in metin
-    assert "\\*ürün\\*" in metin
-    # Ham köprü sözdizimi kalmamalı
-    assert "[BEDAVA](https://kotu.site)" not in metin
+    assert "&lt;a href=" in metin
+    assert "<a " not in metin
+    assert "*ürün*" in metin          # Markdown karakteri ham kalır
+    assert _gecerli_telegram_html(metin)
 
 
-def test_liste_metninde_de_kacirilir(db):
-    w = izleme(db, urun(db, "Ürün `kod` _italik_", fiyat=100))
-    metin = kartlar.liste_metni([w])
-    assert "\\`kod\\`" in metin
-    assert "\\_italik\\_" in metin
+def test_urun_karti_satici_adini_da_kacirir(db):
+    p = Product(ad="Ürün", guncel_fiyat=100, guncel_satici="A&B <Mağaza>")
+    db.add(p)
+    db.commit()
+    metin = kartlar.urun_karti(izleme(db, p), None, "yorum")
+    assert "A&amp;B &lt;Mağaza&gt;" in metin
+    assert _gecerli_telegram_html(metin)
 
 
-def test_md_kacir_tum_ozel_karakterleri_kapsar():
-    assert kartlar.md_kacir("_*`[]") == "\\_\\*\\`\\[\\]"
+@pytest.mark.parametrize("kurucu", ["liste", "eklendi", "hedef_kondu"])
+def test_diger_metinlerde_de_kacirilir(db, kurucu):
+    w = izleme(db, urun(db, "Ürün `kod` _italik_ [x] <b>&", fiyat=100), hedef=90)
+    metin = {
+        "liste": lambda: kartlar.liste_metni([w]),
+        "eklendi": lambda: kartlar.eklendi_metni(w, 90),
+        "hedef_kondu": lambda: kartlar.hedef_kondu_metni(w, 90),
+    }[kurucu]()
+    assert "`kod` _italik_ [x] &lt;b&gt;&amp;" in metin
+    assert "\\" not in metin        # eski Markdown kaçırması kalmamalı
+    assert _gecerli_telegram_html(metin)
 
 
-def test_normal_metin_bozulmaz():
-    assert kartlar.md_kacir("Kingston Beast 32GB DDR5") == "Kingston Beast 32GB DDR5"
+def test_eposta_alt_cizgisi_gecerli_html_uretir():
+    """ÖLÇÜLEN HATA: Markdown'da `ad_soyad@...` e-postası kaçırılmıyordu ve
+    Telegram "can't parse entities" ile reddediyordu — bağlama başarılı
+    olduğu hâlde kullanıcı onay mesajını hiç görmüyordu."""
+    for metin in (kartlar.baglama_basarili("ad_soyad<x>@ornek.com"),
+                  kartlar.karsilama(True, "ad_soyad<x>@ornek.com")):
+        assert "ad_soyad&lt;x&gt;@ornek.com" in metin
+        assert _gecerli_telegram_html(metin)
+
+
+def test_sabit_metinler_gecerli_html():
+    for metin in (kartlar.karsilama(False), kartlar.baglama_basarisiz(),
+                  kartlar.YARDIM, kartlar.hedef_iste_metni(3)):
+        assert _gecerli_telegram_html(metin)
+        assert "*" not in metin and "`" not in metin
+
+
+def test_uygulamada_markdown_parse_mode_kalmadi():
+    """Bir handler Markdown'a dönerse kaçırılmış metin (ör. `&amp;`) ham
+    görünür, kaçırılmamış `_` ise mesajı düşürür."""
+    import pathlib
+
+    kaynak = (pathlib.Path(__file__).resolve().parents[1] / "keepmoney" / "bot"
+              / "uygulama.py").read_text(encoding="utf-8")
+    assert 'parse_mode="Markdown"' not in kaynak
+
+
+# ── Bağlama: kodu `/start` olmadan yapıştırma ─────────────────────
+
+
+class _SahteMesaj:
+    """aiogram `Message`ının handler'ların kullandığı kadarı."""
+
+    def __init__(self, metin: str, chat_id: str = "555"):
+        from types import SimpleNamespace
+
+        self.text = metin
+        self.chat = SimpleNamespace(id=chat_id)
+        self.reply_to_message = None
+        self.cevaplar: list[tuple[str, dict]] = []
+
+    async def answer(self, metin, **kwargs):
+        self.cevaplar.append((metin, kwargs))
+
+
+@pytest.fixture
+def bot_db(motor, monkeypatch):
+    from keepmoney.bot import uygulama
+
+    monkeypatch.setattr(uygulama, "SessionLocal", sessionmaker(bind=motor))
+    return uygulama
+
+
+def _token_ver(db, eposta="ad_soyad@ornek.com", gecerli=True):
+    from datetime import timedelta
+
+    from keepmoney.guvenlik import baglama_tokeni
+    from keepmoney.zaman import utc_simdi
+
+    k = User(email=eposta, password_hash="x", telegram_token=baglama_tokeni(),
+             telegram_token_biter=utc_simdi() + timedelta(
+                 minutes=5 if gecerli else -1))
+    db.add(k)
+    db.commit()
+    return k
+
+
+def test_kod_deseni_ureticiyle_uyumlu():
+    """Desen elle yazılmadı, üreticiden türetildi; yine de üretilen her token
+    desene uymalı — uymazsa bot kodu hiç tanımaz."""
+    from keepmoney.guvenlik import BAGLAMA_TOKENI_UZUNLUK, baglama_kodu_mu, baglama_tokeni
+
+    for _ in range(500):
+        t = baglama_tokeni()
+        assert len(t) == BAGLAMA_TOKENI_UZUNLUK
+        assert baglama_kodu_mu(t) and baglama_kodu_mu(f"  {t}\n")
+    assert not baglama_kodu_mu("ekran kartı")
+    assert not baglama_kodu_mu(baglama_tokeni() + "x")
+    assert not baglama_kodu_mu("/start " + baglama_tokeni())
+
+
+@pytest.mark.asyncio
+async def test_bagli_olmayan_sohbette_ciplak_kod_baglar(bot_db, db):
+    k = _token_ver(db)
+    mesaj = _SahteMesaj(f" {k.telegram_token} ")
+
+    await bot_db.serbest_metin(mesaj)
+
+    db.expire_all()
+    k = db.query(User).filter(User.id == k.id).one()
+    assert k.telegram_chat_id == "555"
+    assert k.telegram_token is None            # tek kullanımlık
+    (metin, kw), = mesaj.cevaplar
+    assert "Hesabın bağlandı" in metin
+    assert "ad_soyad@ornek.com" in metin
+    assert kw["parse_mode"] == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_start_kod_hala_baglar(bot_db, db):
+    from types import SimpleNamespace
+
+    k = _token_ver(db)
+    mesaj = _SahteMesaj(f"/start {k.telegram_token}")
+
+    await bot_db.baslat_deep_link(mesaj, SimpleNamespace(args=k.telegram_token))
+
+    db.expire_all()
+    assert db.query(User).filter(User.id == k.id).one().telegram_chat_id == "555"
+    assert "Hesabın bağlandı" in mesaj.cevaplar[0][0]
+    assert mesaj.cevaplar[0][1]["parse_mode"] == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_suresi_dolmus_kod_acik_hata_verir(bot_db, db):
+    k = _token_ver(db, gecerli=False)
+    mesaj = _SahteMesaj(k.telegram_token)
+
+    await bot_db.serbest_metin(mesaj)
+
+    db.expire_all()
+    assert db.query(User).filter(User.id == k.id).one().telegram_chat_id is None
+    (metin, kw), = mesaj.cevaplar
+    assert "geçersiz ya da süresi dolmuş" in metin
+    assert kw["parse_mode"] == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_bagli_olmayan_sohbette_rastgele_metin_yardim_alir(bot_db, db):
+    _token_ver(db)
+    mesaj = _SahteMesaj("merhaba, fiyatlar ne alemde")
+
+    await bot_db.serbest_metin(mesaj)
+
+    (metin, kw), = mesaj.cevaplar
+    assert metin == kartlar.karsilama(False)
+    assert kw["parse_mode"] == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_bagli_sohbette_koda_benzeyen_metin_arama_olarak_kalir(bot_db, db):
+    """Bağlı sohbette serbest metin HER ZAMAN arama: koda benzese bile
+    bağlama denenmez (yeniden bağlamak için `/start KOD` var)."""
+    izleme(db, urun(db, "Ekran Kartı", fiyat=100))   # chat 99'a bağlı kullanıcı
+    k = _token_ver(db, eposta="baska@ornek.com")
+    mesaj = _SahteMesaj(k.telegram_token, chat_id="99")
+
+    await bot_db.serbest_metin(mesaj)
+
+    db.expire_all()
+    assert db.query(User).filter(User.id == k.id).one().telegram_chat_id is None
+    assert "ürün bulamadım" in mesaj.cevaplar[0][0]
+
+    mesaj = _SahteMesaj("ekran", chat_id="99")
+    await bot_db.serbest_metin(mesaj)
+    metin, kw = mesaj.cevaplar[0]
+    assert "<b>Ekran Kartı</b>" in metin
+    assert kw["parse_mode"] == "HTML"
 
 
 # ── Pazar derinliği: iki yüz AYNI bilgiyi göstermeli ─────────────
@@ -638,3 +824,108 @@ async def test_basarili_gonderim_sayaci_ARTIRMIYOR(db):
     uyari = db.query(Alert).one()
     assert uyari.telegram_gonderildi is True
     assert uyari.telegram_deneme == 0
+
+
+# ─────────────────── Uyarı mesajı: HTML kaçırma ───────────────────
+# Uyarının başlığı ve gövdesi ürün adını içerir; ürün adı ise mağaza
+# sayfasının başlığından KAZINIR (saldırganın/rastgele satıcının kontrolünde).
+# Eski hâli `*{baslik}*` + parse_mode="Markdown" idi ve hiç kaçırmıyordu:
+# adında `_`, `*`, `[`, `` ` `` geçen üründe Telegram "can't parse entities"
+# ile reddediyor, uyarı 5 denemeden sonra SESSİZCE düşüyordu; `[metin](url)`
+# biçimli bir ad ise bot mesajına köprü sokabiliyordu. Uyarı yolu artık HTML.
+
+class _Uyari:
+    def __init__(self, baslik: str, mesaj: str):
+        self.baslik = baslik
+        self.mesaj = mesaj
+
+
+@pytest.mark.parametrize("ad", [
+    "Kingston_Fury_Beast",
+    "*Süper* İndirim",
+    "[x](http://ornek)",
+    "Kasa `RGB`",
+])
+def test_uyari_mesaji_markdown_karakterlerini_ham_birakir(ad):
+    """HTML modunda Markdown karakterleri özel değil — olduğu gibi kalmalı,
+    ters bölüyle kirletilmemeli. Başlık <b> ile kalın."""
+    metin = kartlar.uyari_mesaji(_Uyari(f"🎯 {ad}", f"{ad} hedefin altında"))
+    assert metin == f"<b>🎯 {ad}</b>\n{ad} hedefin altında"
+
+
+def test_uyari_mesaji_html_ozel_karakterlerini_kacirir():
+    metin = kartlar.uyari_mesaji(
+        _Uyari("<script>alert(1)</script> & Co", "<a href='http://kotu'>tıkla</a> & al"))
+    assert metin == (
+        "<b>&lt;script&gt;alert(1)&lt;/script&gt; &amp; Co</b>\n"
+        "&lt;a href='http://kotu'&gt;tıkla&lt;/a&gt; &amp; al")
+    # Başlıktan sızan ham etiket kalmamalı — tek etiket bizim <b>'miz
+    assert "<script>" not in metin
+    assert "<a " not in metin
+
+
+def test_uyari_mesaji_baslik_etiketini_kapatamaz():
+    """Ad `</b>` içerse bile kalın bloğu erken kapatıp biçim enjekte edemez."""
+    metin = kartlar.uyari_mesaji(_Uyari("x</b><i>y", "m"))
+    assert metin == "<b>x&lt;/b&gt;&lt;i&gt;y</b>\nm"
+
+
+class _SahteBot:
+    def __init__(self, hata: Exception | None = None):
+        self.hata = hata
+        self.cagrilar: list[tuple[tuple, dict]] = []
+
+    async def send_message(self, *args, **kwargs):
+        self.cagrilar.append((args, kwargs))
+        if self.hata:
+            raise self.hata
+
+
+@pytest.mark.asyncio
+async def test_aiogram_postaci_html_parse_mode_ile_gonderir():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _SahteBot()
+    metin = kartlar.uyari_mesaji(_Uyari("🎯 a_b *c*", "[x](http://ornek) & <d>"))
+    assert await AiogramPostaci(bot).gonder("42", metin) is True
+    (args, kwargs), = bot.cagrilar
+    assert args == ("42", metin)
+    assert kwargs.get("parse_mode") == "HTML"
+
+
+@pytest.mark.asyncio
+async def test_aiogram_postaci_hatada_false_doner():
+    from keepmoney.bot.uygulama import AiogramPostaci
+
+    bot = _SahteBot(hata=RuntimeError("can't parse entities"))
+    assert await AiogramPostaci(bot).gonder("42", "m") is False
+
+
+@pytest.mark.asyncio
+async def test_gonderici_uyariyi_kacirilmis_html_olarak_iletir(db):
+    u = User(email="a@x.com", password_hash="x", telegram_chat_id="7")
+    db.add(u)
+    db.commit()
+    db.add(Alert(user_id=u.id, tur="HEDEF", baslik="🎯 A_B <C> & D",
+                 mesaj="[BEDAVA](https://kotu.site) hedefin altında"))
+    db.commit()
+
+    postaci = SahtePostaci()
+    assert await bekleyenleri_gonder(db, postaci) == 1
+    assert postaci.gonderilenler[0][1] == (
+        "<b>🎯 A_B &lt;C&gt; &amp; D</b>\n[BEDAVA](https://kotu.site) hedefin altında")
+
+
+@pytest.mark.asyncio
+async def test_liste_komutu_html_ile_calisir(bot_db, db):
+    """`/liste` kaynakları yüklemeden çalışmaya devam ediyor; ürün adındaki
+    `<`/`&` kaçırılıyor, Markdown karakterleri ham kalıyor."""
+    izleme(db, urun(db, "RAM <DDR5> & *hızlı*", fiyat=100), hedef=200)
+    mesaj = _SahteMesaj("/liste", chat_id="99")
+
+    await bot_db.liste(mesaj)
+
+    (metin, kw), = mesaj.cevaplar
+    assert "RAM &lt;DDR5&gt; &amp; *hızlı*" in metin
+    assert kw["parse_mode"] == "HTML"
+    assert _gecerli_telegram_html(metin)
