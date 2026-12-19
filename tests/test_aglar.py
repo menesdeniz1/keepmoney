@@ -94,3 +94,34 @@ def test_guvenli_mi_kisayolu(monkeypatch):
     monkeypatch.setattr(aglar, "_cozumle", lambda h: ["93.184.216.34"])
     assert aglar.guvenli_mi("https://iyi.com/x") is True
     assert aglar.guvenli_mi("https://127.0.0.1/x") is False
+
+
+# ── Paylaşılan adres alanı (CGNAT, RFC 6598) ────────────────────
+# 100.64.0.0/10 ne `is_private` ne `is_reserved`: eski açık liste bunu
+# geçiriyordu. Oysa operatör/bulut iç ağıdır (ör. Tailscale, bazı VPC
+# kurulumları) ve dışarıdan erişilemeyen servisler burada oturur.
+
+@pytest.mark.parametrize("url", [
+    "https://100.64.0.1/",
+    "https://100.127.255.254/",
+    # IPv4-mapped IPv6: aynı CGNAT adresi IPv6 kılığında da geçmemeli.
+    "https://[::ffff:100.64.0.1]/",
+    "https://[::ffff:127.0.0.1]/",
+])
+def test_cgnat_ve_esdegerleri_engellenir(url):
+    assert aglar.url_sorunu(url) is not None
+
+
+def test_cgnata_cozulen_ad_engellenir(monkeypatch):
+    monkeypatch.setattr(aglar, "_cozumle", lambda h: ["100.64.0.1"])
+    assert aglar.url_sorunu("https://masum.com/x") is not None
+
+
+@pytest.mark.parametrize("url", [
+    "https://8.8.8.8/",
+    "https://[::ffff:8.8.8.8]/",
+    "https://[2606:4700:4700::1111]/",
+])
+def test_halka_acik_adresler_hala_gecer(url):
+    """`is_global` eklenince meşru adresler elenmemeli."""
+    assert aglar.url_sorunu(url) is None

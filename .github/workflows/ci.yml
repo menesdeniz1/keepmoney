@@ -121,7 +121,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt playwright
+      - run: pip install -r requirements.txt playwright==1.65.2
       - run: playwright install --with-deps chromium
       - name: Playwright entegrasyon testleri
         run: pytest -q tests/test_playwright.py
@@ -148,7 +148,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt playwright
+      - run: pip install -r requirements.txt playwright==1.65.2
       - run: playwright install --with-deps chromium
       - name: Uçtan uca akışlar
         run: pytest -q tests/test_e2e_arayuz.py
@@ -197,6 +197,24 @@ jobs:
   # bir imaj "yeşil" görünürdü.
   imaj:
     runs-on: ubuntu-latest
+    # Aşağıdaki "uygulama ayağa kalkıyor" sınaması SQLite ile koşuyor; bu
+    # yüzden imajda Postgres sürücüsünün (psycopg) EKSİK olduğu hiç
+    # görülmedi — compose ise `postgresql+psycopg` kullanıyor. Gerçek bir
+    # Postgres'e karşı imajın İÇİNDEN göç koşturuluyor.
+    services:
+      veritabani:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: keepmoney
+          POSTGRES_PASSWORD: keepmoney
+          POSTGRES_DB: keepmoney
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U keepmoney"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
 
@@ -216,6 +234,20 @@ jobs:
               p.chromium.launch(headless=True).close()
           print('chromium açıldı')
           "
+
+      # Postgres sürücüsü imajda mı ve göçler imajın içinden Postgres'e
+      # uygulanabiliyor mu? `--network host`: servis konteyneri host'un
+      # 5432'sine yayınlı, imaj ona 127.0.0.1 üzerinden ulaşır.
+      - name: Postgres sürücüsü ve göçler (imaj içinden)
+        run: |
+          docker run --rm --network host \
+            -e KEEPMONEY_ORTAM=test \
+            -e KEEPMONEY_JWT_GIZLI_ANAHTAR="$KEEPMONEY_JWT_GIZLI_ANAHTAR" \
+            -e KEEPMONEY_VERITABANI_URL=postgresql+psycopg://keepmoney:keepmoney@127.0.0.1:5432/keepmoney \
+            keepmoney:ci sh -c "
+              python -c 'import psycopg, sqlalchemy; sqlalchemy.create_engine(\"postgresql+psycopg://\"); print(\"psycopg\", psycopg.__version__)' \
+              && alembic upgrade head
+            "
 
       - name: Uygulama ayağa kalkıyor mu
         run: |

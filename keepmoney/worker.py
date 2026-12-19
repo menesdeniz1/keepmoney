@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from . import analiz, ayikla, karar, olcumler, siteler
@@ -25,7 +26,7 @@ from .fiyat import kisa_tl, tl
 from .models import Alert, DomainHealth, PriceReading, Product, Source, Watch
 from .robots import RobotsKapisi
 from .throttle import HostThrottle
-from .zaman import sessiz_saat_mi, tr_bugun, utc_simdi
+from .zaman import TR, sessiz_saat_mi, tr_bugun, tr_gun, utc_simdi
 
 log = logging.getLogger("keepmoney.worker")
 
@@ -119,8 +120,20 @@ class Tarayici:
         """
         olcumler.kaynak_okuma.labels(domain=host, sonuc=sonuc).inc()
 
-        kayit = (self.db.query(DomainHealth)
-                 .filter(DomainHealth.domain == host).one_or_none())
+        # Önce oturumda BEKLEYEN (henüz flush edilmemiş) satıra bakılır.
+        # Üretim oturumu `autoflush=False` (db.py): aynı ürün taramasında aynı
+        # host'tan ikinci kaynak okunduğunda aşağıdaki sorgu ilk turda eklenen
+        # satırı görmüyor, ikinci bir `DomainHealth` ekleniyordu. `domain`
+        # UNIQUE olduğundan flush IntegrityError ile TÜM ürün taramasını
+        # düşürüyordu. `add`'den sonra flush etmek yerine bu yol seçildi:
+        # flush, o ana kadar biriken alakasız değişiklikleri de yazar ve
+        # oradaki bir hatayı bu yardımcıya taşır; `db.new` taraması ise ek
+        # SQL olmadan yalnızca bu oturumun kendi eklediğini bulur.
+        kayit = next((n for n in self.db.new
+                      if isinstance(n, DomainHealth) and n.domain == host), None)
+        if kayit is None:
+            kayit = (self.db.query(DomainHealth)
+                     .filter(DomainHealth.domain == host).one_or_none())
         if kayit is None:
             kayit = DomainHealth(domain=host, basarili=0, basarisiz=0)
             self.db.add(kayit)
@@ -391,7 +404,8 @@ class Tarayici:
                 urun.yuzdelik = baglam.yuzdelik
 
         sonuc.uretilen_uyari += self.uyari_uret(
-            urun, eski_fiyat, gecmis, baglam=baglam)
+            urun, eski_fiyat, gecmis, baglam=baglam,
+            fiyat_taze=fiyat_okundu_bu_tur)
         if en_iyi is None or en_iyi.fiyat is None:
             sonuc.uretilen_uyari += self._bozuk_kaynak_uyar(urun)
         urun.kontrol_araligi_dk = self._sonraki_aralik(urun, gecmis)
@@ -472,13 +486,37 @@ class Tarayici:
                 log.exception("Ürün taranamadı: %s", urun.ad)
                 sonuc.hatalar.append(f"{urun.ad}: {type(e).__name__}: {e}")
                 self.db.rollback()
+                self._hatali_urunu_ertele(urun)
         return sonuc
+
+    def _hatali_urunu_ertele(self, urun: Product) -> None:
+        """Taraması patlayan ürünü `ARALIK_MIN_DK` sonraya erteler.
+
+        Rollback `sonraki_kontrol`'ü geçmişteki eski değerinde bırakır; ürün
+        bir sonraki turda (dakikada bir) yeniden seçilir ve büyük olasılıkla
+        aynı hatayla yine düşerdi: log seli + her tur boşa harcanan bütçe.
+        En sık tarama aralığı kadar ertelemek, hatanın geçici olma ihtimaline
+        de makul bir şans tanır.
+
+        Rollback'ten sonra `urun` expired durumdadır; atama yalnızca bu tek
+        sütunu UPDATE eder, gerekirse satır yeniden yüklenir. Bu yazma da
+        düşerse (kilit, bağlantı kopması) tur kesilmez: ürün eski davranışa,
+        bir sonraki turda yeniden denenmeye düşer.
+        """
+        try:
+            urun.sonraki_kontrol = utc_simdi() + timedelta(minutes=ARALIK_MIN_DK)
+            self.db.commit()
+        except Exception:
+            log.exception("Hatalı ürün ertelenemedi (id=%s)",
+                          inspect(urun).identity)
+            self.db.rollback()
 
     # ── uyarı üretimi ────────────────────────────────────────────
 
     def uyari_uret(self, urun: Product, eski_fiyat: float | None,
                    gecmis: list[analiz.Okuma] | None = None,
-                   baglam: analiz.Baglam | None = None) -> int:
+                   baglam: analiz.Baglam | None = None,
+                   fiyat_taze: bool = True) -> int:
         """Ürünün fiyatı güncellendikten sonra izleyicilere uyarı üretir.
 
         Uyarı KİŞİSELDİR: aynı fiyat düşüşü, hedefi 50.000 olan kullanıcı için
@@ -489,6 +527,11 @@ class Tarayici:
         `Product` sütunlarına geçirir. Burada `baglam=None` verilirse (örn.
         bu metot tek başına çağrılırsa) kendi hesabını yapar — eski davranış
         korunur.
+
+        `fiyat_taze=False`: bu tur hiçbir kaynaktan fiyat okunamadı,
+        `urun.guncel_fiyat` önceki turdan kalan BAYAT değer. O zaman bu
+        ürünün fiyatına dayanan uyarılar (HEDEF/YÜZDE/DIP/SAHTE_İNDİRİM)
+        üretilmez, bkz. `_watch_uyarilari`.
         """
         fiyat = urun.guncel_fiyat
         if fiyat is None:
@@ -503,12 +546,14 @@ class Tarayici:
         for w in self.db.query(Watch).filter(
                 Watch.product_id == urun.id, Watch.aktif.is_(True)).all():
             uretilen += self._watch_uyarilari(
-                w, urun, fiyat, eski_fiyat, baglam, dip_kirildi, onceki_dip)
+                w, urun, fiyat, eski_fiyat, baglam, dip_kirildi, onceki_dip,
+                fiyat_taze)
         return uretilen
 
     def _watch_uyarilari(self, w: Watch, urun: Product, fiyat: float,
                          eski_fiyat: float | None, baglam, dip_kirildi: bool,
-                         onceki_dip: float | None) -> int:
+                         onceki_dip: float | None,
+                         fiyat_taze: bool = True) -> int:
         simdi = utc_simdi()
 
         if w.sustur_bitis and w.sustur_bitis > simdi:
@@ -533,6 +578,17 @@ class Tarayici:
         # sabah kendiliğinden tetiklenir); ACİL geçer.
         if not acil and sessiz_saat_mi(SESSIZ_BASLANGIC, SESSIZ_BITIS):
             return 0
+
+        # Bayat fiyatla fiyat uyarısı ÜRETİLMEZ: mağazadaki fiyat çoktan
+        # değişmiş olabilir; "hedefte!" diyip kullanıcıyı boşa yollamak,
+        # hiç dememekten kötü. Set uyarısı BİLEREK dışarıda: o, üyelerin
+        # SAKLI fiyatlarının toplamıdır (diğer üyeler bu tur hiç taranmıyor)
+        # ve bu ürünün okunamaması o hesabın doğasını değiştirmez — davranışı
+        # olduğu gibi korunur. Bu kontrol sustur/sessiz saat kontrollerinden
+        # SONRA duruyor ki set uyarısı onlara eskisi gibi tabi kalsın.
+        # KAYNAK_BOZUK zaten `urun_tara`da bu metottan ayrı çağrılıyor.
+        if not fiyat_taze:
+            return self._set_uyarisi(w, simdi)
 
         uretilen = 0
 
@@ -567,7 +623,10 @@ class Tarayici:
             uretilen += 1
 
         # Hedefe inmese bile haber değeri olan olay — ürünün ana vaadi bu.
-        elif dip_kirildi and onceki_dip and baglam and baglam.gun_sayisi >= 7:
+        # Günlük sınır (`_bugun_dip_var_mi`) koşulun SONUNDA: sorgu yalnızca
+        # DIP gerçekten üretilecekken çalışır.
+        elif (dip_kirildi and onceki_dip and baglam and baglam.gun_sayisi >= 7
+              and not self._bugun_dip_var_mi(w, simdi)):
             sure = baglam.en_dusuk_gun
             baslik = (f"📉 {urun.ad} son {sure} günün en düşüğünde"
                       if sure >= 7 else f"📉 {urun.ad} dip kırdı")
@@ -586,6 +645,35 @@ class Tarayici:
 
         uretilen += self._set_uyarisi(w, simdi)
         return uretilen
+
+    def _bugun_dip_var_mi(self, w: Watch, simdi: datetime) -> bool:
+        """Bu izleme için bugün (TÜRKİYE günü) DIP uyarısı üretildi mi?
+
+        `analiz.dip_kirildi_mi` bugünü hariç tutup ÖNCEKİ günlerin dibine
+        bakar: fiyat gün içinde o dibin altında kaldıkça her tur True döner
+        ve DIP her taramada yeniden üretiliyordu. Haber değeri "bugün dip
+        kırıldı"dır; gün içinde tekrar etmesi gürültü.
+
+        Sayaç olarak `alerts` tablosu kullanılır, `son_bildirim_ts` DEĞİL:
+        o alan HEDEF/YÜZDE'nin yeniden kurma penceresidir; DIP onu
+        güncelleseydi aynı gün gelen HEDEF uyarısını bastırırdı. Göç de
+        gerekmez. Gün sınırı Türkiye gece yarısıdır (kullanıcının "bugün"ü,
+        bkz. zaman.py) — UTC'de 21:00/22:00.
+
+        Oturum `autoflush=False`: bu oturumda eklenip henüz flush edilmemiş
+        DIP satırı sorguda görünmez, o yüzden `db.new` de taranır.
+        """
+        gun_basi = (datetime.combine(tr_gun(simdi), time.min, tzinfo=TR)
+                    .astimezone(UTC).replace(tzinfo=None))
+        if any(isinstance(n, Alert) and n.watch_id == w.id and n.tur == "DIP"
+               and n.created_at is not None and n.created_at >= gun_basi
+               for n in self.db.new):
+            return True
+        return self.db.query(
+            self.db.query(Alert)
+            .filter(Alert.watch_id == w.id, Alert.tur == "DIP",
+                    Alert.created_at >= gun_basi)
+            .exists()).scalar()
 
     def _hatirlatma_zamani(self, w: Watch, fiyat: float, simdi: datetime,
                            acil: bool) -> bool:

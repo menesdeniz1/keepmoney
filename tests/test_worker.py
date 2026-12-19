@@ -1226,3 +1226,295 @@ def test_bozuk_sebebi_erisim_ile_ayristirma_hatasini_AYIRIYOR(db):
     uyari = db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").one()
     assert "fiyat bulunamıyor" in uyari.mesaj
     assert "sayfaya erişilemiyor" not in uyari.mesaj
+
+
+# ---------- tur hata yolu (Y7) ----------
+
+def _patlayan_ve_saglam_urun(db):
+    """İki ürün: biri `urun_tara`da patlayacak, diğeri sağlam.
+
+    Patlayan ürün çok izlenen yapıldı ki turda ÖNCE seçilsin: hata yolunun
+    turun kalanını düşürmediği ancak arkasında bir ürün varsa görülebilir.
+    """
+    _, saglam, _, _, t = kur(db, fiyat="1000", ad="Sağlam")
+    patlayan = Product(ad="Patlayan", izleyen_sayisi=99,
+                       sonraki_kontrol=utc_simdi() - timedelta(minutes=5))
+    db.add(patlayan)
+    db.commit()
+
+    gercek = t.urun_tara
+
+    def urun_tara(urun, sonuc=None):
+        if urun.id == patlayan.id:
+            # Rollback'in gerçekten bir şeyi geri aldığı görülsün diye önce
+            # yazılmamış bir değişiklik bırakılıyor.
+            urun.guncel_fiyat = 1.0
+            raise RuntimeError("sahte: ayrıştırıcı patladı")
+        return gercek(urun, sonuc)
+
+    t.urun_tara = urun_tara
+    return patlayan, saglam, t
+
+
+def test_patlayan_urun_sonraki_turda_yeniden_secilmez(db):
+    """Eskiden hata yolunda yalnızca rollback yapılıyordu: `sonraki_kontrol`
+    geçmişte kalıyor, ürün dakikada bir yeniden taranıyor ve her seferinde
+    aynı hatayla düşüyordu — hem log seli hem boşa harcanan tarama bütçesi."""
+    patlayan, saglam, t = _patlayan_ve_saglam_urun(db)
+
+    sonuc = t.tur_calistir()
+
+    assert len(sonuc.hatalar) == 1
+    assert sonuc.taranan_urun == 1, "sağlam ürün yine taranmalı"
+    db.expire_all()
+    assert patlayan.guncel_fiyat is None, "yarım kalan değişiklik geri alınmalı"
+    beklenen = utc_simdi() + timedelta(minutes=ARALIK_MIN_DK)
+    assert patlayan.sonraki_kontrol is not None
+    assert abs((patlayan.sonraki_kontrol - beklenen).total_seconds()) < 60
+
+    ikinci = t.taranacak_urunler()
+    assert patlayan not in ikinci
+    assert saglam not in ikinci
+
+
+def test_hata_yolunun_kendi_yazmasi_patlarsa_tur_devam_eder(db, monkeypatch):
+    """Ertelemeyi yazan commit de düşebilir (DB kilidi, bağlantı kopması).
+    O zaman bile turun kalanı taranmalı; ürün en kötü eski davranışa (bir
+    sonraki turda yeniden denenmeye) düşer."""
+    patlayan, saglam, t = _patlayan_ve_saglam_urun(db)
+
+    gercek_commit = db.commit
+    cagri = {"n": 0}
+
+    def ilk_commit_patlar():
+        cagri["n"] += 1
+        if cagri["n"] == 1:
+            raise RuntimeError("sahte: commit düştü")
+        return gercek_commit()
+
+    monkeypatch.setattr(db, "commit", ilk_commit_patlar)
+
+    sonuc = t.tur_calistir()
+
+    assert sonuc.taranan_urun == 1, "hata yolundaki düşüş turu kesmemeli"
+    assert saglam.guncel_fiyat == 1000
+    db.expire_all()
+    assert patlayan.sonraki_kontrol < utc_simdi(), "erteleme yazılamadı"
+
+
+# ---------- domain sağlığı, üretim oturum ayarıyla (O1) ----------
+
+def test_ayni_hosttan_iki_kaynak_tek_domain_sagligi_satiri(motor):
+    """Üretim oturumu `autoflush=False` (keepmoney/db.py). Bu ayarda aynı
+    ürün taramasındaki ikinci `_sonucu_kaydet` sorgusu henüz flush edilmemiş
+    ilk `DomainHealth`'i görmüyor ve ikinci bir satır ekliyordu; `domain`
+    UNIQUE olduğu için flush IntegrityError ile tüm ürün taramasını
+    düşürüyordu. Varsayılan `db` fikstürü autoflush=True olduğundan bu test
+    bilerek kendi oturumunu kuruyor."""
+    from keepmoney.models import DomainHealth
+
+    db = sessionmaker(bind=motor, autocommit=False, autoflush=False)()
+    try:
+        u = User(email="a@x.com", password_hash="x")
+        p = Product(ad="Ürün", izleyen_sayisi=1)
+        db.add_all([u, p])
+        db.commit()
+        url1, url2 = "https://magaza.com/a", "https://magaza.com/b"
+        db.add_all([
+            Source(product_id=p.id, url=url1, host="magaza.com"),
+            Source(product_id=p.id, url=url2, host="magaza.com"),
+            Watch(user_id=u.id, product_id=p.id),
+        ])
+        db.commit()
+        t = Tarayici(db, SahteCekici({url1: urun_sayfasi("900"),
+                                      url2: urun_sayfasi("950")}),
+                     HostThrottle(min_gap=0))
+
+        sonuc = t.tur_calistir()
+
+        assert sonuc.hatalar == []
+        assert p.guncel_fiyat == 900
+        d = db.query(DomainHealth).one()
+        assert d.domain == "magaza.com"
+        assert d.basarili == 2
+        assert d.basarisiz == 0
+    finally:
+        db.close()
+
+
+# ---------- DIP uyarısı: izleme başına Türkiye gününde bir kez (Y6) ----------
+# Bu bölüm "şimdi"yi DONDURUP İLERLETİYOR: Türkiye gün sınırı (UTC 21:00)
+# gerçek saatle test edilemez. Worker'ın `utc_simdi`/`tr_bugun`u ve
+# analiz'in `tr_bugun`u (dip ve bağlam hesabındaki "bugün") aynı saate
+# bağlanır; okumalar da, uyarı `created_at`'i de bu saatle yazılır.
+
+class _DonukSaat:
+    def __init__(self, an: datetime):
+        self.an = an
+
+    def __call__(self) -> datetime:
+        return self.an
+
+
+def _saati_dondur(monkeypatch, an: datetime) -> _DonukSaat:
+    from keepmoney import analiz
+    from keepmoney import worker as wm
+    from keepmoney.zaman import tr_gun
+
+    saat = _DonukSaat(an)
+    monkeypatch.setattr(wm, "utc_simdi", saat)
+    monkeypatch.setattr(wm, "tr_bugun", lambda: tr_gun(saat.an))
+    monkeypatch.setattr(analiz, "tr_bugun", lambda: tr_gun(saat.an))
+    return saat
+
+
+# 14 Ağustos, Türkiye saatiyle 23:00 — gün sınırına bir saat var.
+DIP_BASLANGIC_UTC = datetime(2026, 8, 14, 20, 0)
+
+
+def _dip_kurulumu(db, monkeypatch, hedef=None, yeniden_kur_gun=None):
+    """10 gün boyunca 1.000'de duran ürün; bugün dibi kırmaya hazır."""
+    saat = _saati_dondur(monkeypatch, DIP_BASLANGIC_UTC)
+    _, p, s, w, t = kur(db, fiyat="900", hedef=hedef)
+    w.yeniden_kur_gun = yeniden_kur_gun
+    for gun in range(10, 0, -1):
+        db.add(PriceReading(source_id=s.id, product_id=p.id, fiyat=1000.0,
+                            ts=saat.an - timedelta(days=gun)))
+    db.commit()
+    return saat, p, s, w, t
+
+
+def _dip_sayisi(db):
+    return db.query(Alert).filter(Alert.tur == "DIP").count()
+
+
+def test_dip_ayni_turkiye_gununde_tek_kez_uretilir(db, monkeypatch):
+    """`analiz.dip_kirildi_mi` BUGÜNÜ HARİÇ tutup önceki günlerin dibine
+    bakıyor: fiyat gün içinde dibin altında kaldıkça her tur True döner. DIP
+    dalının bekleme süresi olmadığından her taramada (en sık 30 dk'da bir)
+    aynı haber yeniden üretiliyordu."""
+    saat, p, s, _, t = _dip_kurulumu(db, monkeypatch)
+
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 1
+
+    saat.an += timedelta(minutes=40)                  # TR 23:40, aynı gün
+    t.cekici.sayfalar[s.url] = urun_sayfasi("880")    # dip yine kırıldı
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 1
+
+
+def test_dip_turkiye_gece_yarisindan_sonra_yeniden_uretilir(db, monkeypatch):
+    """Sınır UTC değil Türkiye gece yarısı (UTC 21:00). UTC 21:10'da UTC
+    günü hâlâ 14 Ağustos'tur; UTC gününe bakan bir sınır burada DIP'i
+    yanlışlıkla bastırırdı."""
+    saat, p, s, _, t = _dip_kurulumu(db, monkeypatch)
+    t.urun_tara(p)
+    saat.an += timedelta(minutes=40)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("880")
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 1
+
+    saat.an = datetime(2026, 8, 14, 21, 10)           # TR 15 Ağustos 00:10
+    t.cekici.sayfalar[s.url] = urun_sayfasi("850")    # dünkü 880 dibi kırıldı
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 2
+
+
+def test_dip_siniri_hedef_uyarisini_etkilemez(db, monkeypatch):
+    """DIP sınırı alerts tablosuna bakar, HEDEF'in bekleme sayacına
+    (`son_bildirim_ts`) DOKUNMAZ. Dokunsaydı aynı gün gelen HEDEF uyarısı
+    bastırılırdı."""
+    saat, p, s, w, t = _dip_kurulumu(db, monkeypatch, hedef=800)
+
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 1
+    assert w.son_bildirim_ts is None
+
+    saat.an += timedelta(minutes=40)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("750")    # hedefin altı
+    t.urun_tara(p)
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 1
+    assert _dip_sayisi(db) == 1
+
+
+def test_yeniden_kur_hic_secen_izleme_dip_almaya_devam_eder(db, monkeypatch):
+    """`yeniden_kur_gun == 0` HEDEF/YÜZDE eşik uyarısının yeniden kurulmasını
+    kapatır (`_hatirlatma_zamani`); DIP ayrı bir olay bildirimidir ve kendi
+    günlük sınırına tabidir. Tamamen susturmak için `sustur_bitis` var."""
+    saat, p, s, _, t = _dip_kurulumu(db, monkeypatch, yeniden_kur_gun=0)
+    t.urun_tara(p)
+    saat.an = datetime(2026, 8, 14, 21, 10)
+    t.cekici.sayfalar[s.url] = urun_sayfasi("850")
+    t.urun_tara(p)
+    assert _dip_sayisi(db) == 2
+
+
+# ---------- okunamayan turda bayat fiyatla uyarı yok (O2) ----------
+
+def test_okunamayan_turda_bayat_fiyatla_hedef_uyarisi_uretilmez(db):
+    """Fiyat bu tur okunamadıysa `urun.guncel_fiyat` önceki turdan kalan
+    bayat değerdir. Kullanıcı hedefini sonradan yükseltince (ya da ürüne
+    yeni izleme eklenince) bayat fiyat "hedefte!" uyarısı üretiyordu;
+    mağazada fiyat çoktan değişmiş olabilir."""
+    _, p, s, w, t = kur(db, fiyat="45000")
+    t.urun_tara(p)
+
+    w.hedef_fiyat = 50000
+    db.commit()
+    t.cekici.sayfalar.pop(s.url)                      # bu tur okunamıyor
+    t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+
+
+def test_okunamayan_turda_bozuk_kaynak_uyarisi_hala_uretilir(db):
+    """Fiyat uyarıları atlanırken fiyattan bağımsız KAYNAK_BOZUK
+    (`_bozuk_kaynak_uyar`) çalışmaya devam etmeli: okunamamanın kendisi
+    haberdir."""
+    _, p, s, w, t = kur(db, fiyat="45000")
+    t.urun_tara(p)
+    w.hedef_fiyat = 50000
+    db.commit()
+    t.cekici.sayfalar.pop(s.url)
+
+    for _ in range(3):                                # BOZUK_HATA_ESIGI
+        t.urun_tara(p)
+
+    assert db.query(Alert).filter(Alert.tur == "KAYNAK_BOZUK").count() == 1
+    assert db.query(Alert).filter(Alert.tur == "HEDEF").count() == 0
+
+
+def test_okunamayan_turda_set_uyarisi_davranisi_degismez(db):
+    """Set uyarısı zaten üyelerin SAKLI fiyatlarıyla (diğer ürünler bu tur
+    taranmıyor bile) hesaplanır; bu ürünün okunamaması onu değiştirmez.
+    O2 düzeltmesi bilerek yalnızca bu ürünün fiyatına dayanan uyarıları
+    keser."""
+    u = User(email="a@x.com", password_hash="x")
+    db.add(u)
+    db.commit()
+    st = WatchSet(user_id=u.id, ad="PC", hedef_butce=50000)
+    db.add(st)
+    db.commit()
+    urunler = []
+    for ad in ("CPU", "GPU"):
+        p = Product(ad=ad, izleyen_sayisi=1)
+        db.add(p)
+        db.commit()
+        db.add(Source(product_id=p.id, url=f"https://m.com/{ad}", host="m.com"))
+        db.add(Watch(user_id=u.id, product_id=p.id, setler=[st]))
+        db.commit()
+        urunler.append(p)
+    t = Tarayici(db, SahteCekici({"https://m.com/CPU": urun_sayfasi("30000"),
+                                  "https://m.com/GPU": urun_sayfasi("60000")}),
+                 HostThrottle(min_gap=0))
+    for p in urunler:
+        t.urun_tara(p)
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 0
+
+    st.hedef_butce = 100000
+    db.commit()
+    t.cekici.sayfalar.pop("https://m.com/CPU")
+    t.urun_tara(urunler[0])
+
+    assert db.query(Alert).filter(Alert.tur == "SET_HEDEF").count() == 1

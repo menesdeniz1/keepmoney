@@ -51,7 +51,9 @@ structlog>=24.4
 prometheus-client>=0.21
 
 # Postgres (üretim). SQLite geliştirmede yeterli, ek paket gerektirmez.
-# psycopg[binary]>=3.2   (üretim: Postgres — CI'da gerçek Postgres'e karşı test ediliyor)
+# psycopg[binary]>=3.2   BURADA KASITLI OLARAK YOK: Docker imajında Dockerfile
+#   AYRI bir `pip install` adımıyla kuruyor; CI'daki `postgres` işi de aynı
+#   kısıtla ayrıca kuruyor. Elle Postgres'e bağlanacaksan kendin kur.
 
 # Telegram botu (isteğe bağlı bileşen — token yoksa devre dışı kalır)
 aiogram>=3.15

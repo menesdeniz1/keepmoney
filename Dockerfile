@@ -28,6 +28,13 @@ RUN pip install --no-cache-dir --upgrade pip setuptools
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+# Postgres sürücüsü. compose.yaml `postgresql+psycopg://` kullanıyor ama
+# psycopg requirements.txt'de YOK (yerel/SQLite kurulum onu istemiyor) —
+# imaj Postgres'e bağlanamıyordu. Ayrı adım: requirements'a girmeden yalnızca
+# imaja eklenir. Kısıt CI'daki `postgres` işiyle AYNI (`>=3.2`): testlerin
+# sınadığı sürüm aralığıyla imajın taşıdığı aralık ayrışmasın.
+RUN pip install "psycopg[binary]>=3.2"
+
 # Tarayıcı motoru. İMAJI ~400 MB BÜYÜTÜR ve buna rağmen zorunludur: akakçe,
 # cimri, trendyol ve amazon kuralları `render: true` istiyor. Playwright
 # olmadan çekim zinciri sessizce `requests`e düşüyor ve o kaynaklardan HİÇ
@@ -48,7 +55,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 # slim imajda yoktur ve `playwright install` daha çalışmadan düşer.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir playwright \
+    && pip install --no-cache-dir playwright==1.65.2 \
     && playwright install --with-deps chromium \
     && chmod -R a+rX /opt/pw-browsers
 

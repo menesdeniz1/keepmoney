@@ -42,7 +42,10 @@ TELEGRAM_AZAMI_DENEME = 5
 
 class Postaci(Protocol):
     """Gönderim arayüzü. Testler sahte bir uygulama verir — gerçek ağa
-    çıkmadan tüm akış doğrulanabilsin."""
+    çıkmadan tüm akış doğrulanabilsin.
+
+    Sözleşme: `metin` Telegram HTML'idir (`kartlar.uyari_mesaji` çıktısı,
+    kaçırılmış). Uygulama onu `parse_mode="HTML"` ile göndermelidir."""
 
     async def gonder(self, chat_id: str, metin: str) -> bool: ...
 

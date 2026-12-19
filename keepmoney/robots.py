@@ -12,8 +12,9 @@ TASARIM:
   • Sonuç host başına ÖNBELLEKLENİR: her fiyat okumasında robots.txt
     indirmek, korumaya çalıştığımız yükü ikiye katlardı. Başarısız denemeler
     KISA ömürlü önbelleklenir — geçici bir arıza bir günlük yasağa dönüşmesin.
-  • İndirme SSRF kapısından geçer (`aglar.guvenli_mi`) — robots.txt de sonuçta
-    kullanıcının verdiği bir adrese yapılan istektir.
+  • İndirme SSRF kapısından geçer (`aglar.dogrula`) — robots.txt de sonuçta
+    kullanıcının verdiği bir adrese yapılan istektir. Yönlendirmeler ELLE
+    izlenir ve her sıçrama yeniden doğrulanır; gövde sınırlı okunur.
 
 NEDEN KENDİ İNDİRMEMİZ (gerçek bir hatadan öğrenildi):
   `RobotFileParser.read()` iki şeyi birden yanlış yapıyordu.
@@ -43,11 +44,11 @@ from __future__ import annotations
 import threading
 import time
 import urllib.robotparser
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
-from .aglar import guvenli_mi
+from .aglar import MAKS_YONLENDIRME, GuvensizHedef, dogrula, guvenli_mi
 from .ayarlar import ayarlar
 from .gunluk import log
 
@@ -67,6 +68,16 @@ HATA_ONBELLEK_SN = 15 * 60
 
 ZAMAN_ASIMI_SN = 10
 
+# robots.txt için okunacak azami bayt. Genel sayfa sınırı (`MAKS_GOVDE_BAYT`,
+# 5 MB) burada fazla cömert: RFC 9309 §2.5 tarayıcının en az 500 KiB
+# ayrıştırmasını ister, Google da tam bu sınırda keser. Daha fazlasını okumak
+# yalnızca bellek harcar — sınırın ötesindeki kurallar zaten yok sayılır.
+ROBOTS_MAKS_BAYT = 500 * 1024
+
+
+class _CokFazlaYonlendirme(Exception):
+    """Yönlendirme zinciri `MAKS_YONLENDIRME`'yi aştı."""
+
 
 def _kimlik() -> str:
     """Dürüst bot kimliği: kim olduğumuz ve nereden ulaşılacağı.
@@ -78,6 +89,22 @@ def _kimlik() -> str:
     return f"{BOT_ADI}/1.0 (+{ayarlar().site_adresi})"
 
 
+def _sinirli_oku(yanit) -> bytes:
+    """Gövdeyi en fazla `ROBOTS_MAKS_BAYT` kadar okur, fazlasını atar.
+
+    `yanit.text` tüm gövdeyi belleğe alırdı: dev bir robots.txt (ya da
+    sıkıştırma bombası) worker'ı düşürebilir. Sınırdan önceki kurallar
+    yine uygulanır — Google'ın davranışı da budur.
+    """
+    parcalar, toplam = [], 0
+    for parca in yanit.iter_content(chunk_size=64 * 1024):
+        parcalar.append(parca)
+        toplam += len(parca)
+        if toplam >= ROBOTS_MAKS_BAYT:
+            break
+    return b"".join(parcalar)[:ROBOTS_MAKS_BAYT]
+
+
 class RobotsKapisi:
     """Host başına robots.txt kuralları. Süreç ömrü boyunca tekil olmalı."""
 
@@ -87,6 +114,34 @@ class RobotsKapisi:
         # host → (okuyucu | None, ne zaman alındı, ömür). None = kural yok.
         self._onbellek: dict[str, tuple[object | None, float, float]] = {}
 
+    @staticmethod
+    def _indir(url: str) -> tuple[int, bytes]:
+        """robots.txt'yi indirir; (durum kodu, gövde) döner.
+
+        Yönlendirmeler ELLE izlenir (bkz. `cekici._yonlendirmeli_cek`):
+        `allow_redirects=True` ile yalnızca ilk adres doğrulanmış olurdu ve
+        halka açık bir host 302 ile 169.254.169.254'e sapıp SSRF kapısını
+        atlatabilirdi. Her sıçrama — ilki dahil — `dogrula`dan geçer.
+
+        Güvensiz hedefte `GuvensizHedef`, zincir uzunsa `_CokFazlaYonlendirme`.
+        """
+        for _ in range(MAKS_YONLENDIRME + 1):
+            dogrula(url)
+            yanit = requests.get(
+                url, headers={"User-Agent": _kimlik()},
+                timeout=ZAMAN_ASIMI_SN, allow_redirects=False, stream=True)
+            try:
+                if yanit.is_redirect or yanit.is_permanent_redirect:
+                    hedef = yanit.headers.get("location")
+                    if not hedef:
+                        return yanit.status_code, b""
+                    url = urljoin(url, hedef)
+                    continue
+                return yanit.status_code, _sinirli_oku(yanit)
+            finally:
+                yanit.close()
+        raise _CokFazlaYonlendirme(url)
+
     def _oku(self, taban: str) -> tuple[object | None, float]:
         """robots.txt indirir.
 
@@ -94,29 +149,36 @@ class RobotsKapisi:
         """
         url = f"{taban}/robots.txt"
         try:
-            yanit = requests.get(
-                url, headers={"User-Agent": _kimlik()},
-                timeout=ZAMAN_ASIMI_SN, allow_redirects=True)
+            kod, govde = self._indir(url)
+        except GuvensizHedef as e:
+            # İç ağa sapan yönlendirme: dosya "okunamadı" sayılır. Kısa
+            # önbellek — kalıcı bir karar vermek için yeterli bilgi yok ve
+            # asıl çekim zaten kendi SSRF kapısından geçecek.
+            logger.warning("robots_guvensiz_hedef", taban=taban, hata=str(e))
+            return None, HATA_ONBELLEK_SN
         except Exception as e:
             logger.debug("robots_okunamadi", taban=taban, hata=str(e))
             return None, HATA_ONBELLEK_SN
 
-        if yanit.status_code == 200:
+        if kod == 200:
             okuyucu = urllib.robotparser.RobotFileParser()
-            okuyucu.parse(yanit.text.splitlines())
+            # RFC 9309 §2.3: robots.txt UTF-8'dir. Sınırda bölünen çok baytlı
+            # karakter `replace` ile yutulur, ayrıştırmayı bozmaz.
+            okuyucu.parse(govde.decode("utf-8", errors="replace").splitlines())
             return okuyucu, self.onbellek_omru
 
-        if 400 <= yanit.status_code < 500:
+        if 400 <= kod < 500 and kod != 429:
             # RFC 9309 §2.3.1.3: dosya yoksa/erişilemiyorsa kısıtlama BEYAN
             # EDİLMEMİŞTİR. 403 çoğu zaman WAF'ın bilinmeyen istemciyi
             # elemesidir, sitenin taramaya dair bir kararı değil.
-            logger.info("robots_beyan_yok", taban=taban,
-                        kod=yanit.status_code)
+            # 429 bu gruba GİRMEZ: "yavaşla" demektir, "dosya yok" değil.
+            # 24 saat önbelleklemek, geçici bir hız sınırını bir gün boyunca
+            # kuralları hiç okumamaya çevirirdi.
+            logger.info("robots_beyan_yok", taban=taban, kod=kod)
             return None, self.onbellek_omru
 
-        # 5xx / 429: geçici. Kısa önbellek, yakında yeniden dene.
-        logger.warning("robots_gecici_hata", taban=taban,
-                       kod=yanit.status_code)
+        # 5xx / 429 / gövdesiz yönlendirme: geçici. Kısa önbellek.
+        logger.warning("robots_gecici_hata", taban=taban, kod=kod)
         return None, HATA_ONBELLEK_SN
 
     def _okuyucu_getir(self, taban: str):
