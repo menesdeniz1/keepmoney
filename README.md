@@ -142,7 +142,7 @@ cd arayuz && npm run lint && npm test && npm run build     # frontend
 
 Built by Mücahid Enes Deniz by directing AI coding agents (Claude Code). He set the requirements and design decisions and merged the work through pull requests; most commits carry a `Co-Authored-By: Claude` trailer.
 
-KeepMoney grew out of [`tracker`](https://github.com/menesdeniz1/tracker), a single-user Telegram price bot, and an earlier web prototype.
+KeepMoney grew out of `tracker`, a single-user Telegram price bot, and an earlier web prototype.
 
 ## Türkçe
 
