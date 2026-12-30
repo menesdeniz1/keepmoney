@@ -6,6 +6,12 @@ It has a web dashboard, a Telegram bot and a command-line tool, all backed by th
 
 **Status:** personal project that runs locally or with Docker Compose. It is not offered as a hosted service. The interface, code comments and detailed docs are in Turkish; this page is the English overview.
 
+![Dashboard listing six tracked products with their price signal, distance to target and a 90-day trend line](docs/images/dashboard.png)
+
+![Product page with a price verdict, 90-day low, median and the price history chart](docs/images/product.png)
+
+*The Turkish interface with sample products and prices.*
+
 ## Features
 
 - **Price context:** 90-day low and median, all-time low, trend, and a plain-language verdict for each product.
